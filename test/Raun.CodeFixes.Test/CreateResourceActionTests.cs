@@ -56,6 +56,8 @@ public sealed class CreateResourceActionTests
     [Theory]
     [InlineData("Steps.g.cs")]
     [InlineData("Steps.generated.cs")]
+    [InlineData("Steps.g.i.cs")]
+    [InlineData("Steps.designer.cs")]
     public async Task Does_not_edit_generated_source(string fileName)
     {
         using var host = new CodeFixTestHost(Source, fileName);
@@ -110,4 +112,5 @@ public sealed class CreateResourceActionTests
         var providers = container.GetExports<Microsoft.CodeAnalysis.CodeFixes.CodeFixProvider>();
         Assert.IsType<CreateResourceActionCodeFixProvider>(Assert.Single(providers));
     }}
+
 

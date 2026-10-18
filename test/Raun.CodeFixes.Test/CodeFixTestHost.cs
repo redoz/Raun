@@ -16,6 +16,10 @@ internal sealed class CodeFixTestHost : IDisposable
             public abstract class Phase { }
             public abstract class When : Phase { }
             public abstract class ResourceAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter)]
+            public abstract class ResourceLinkAttribute<TResource, TAction> : System.Attribute where TAction : ResourceAttribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter)]
+            public sealed class ResourceKeyAttribute<TResource> : System.Attribute { }
             public enum ResourceEffect { Create, Read, Update, Delete }
             [System.AttributeUsage(System.AttributeTargets.Class)]
             public sealed class ResourceActionDefinitionAttribute(ResourceEffect effect) : System.Attribute
@@ -31,7 +35,8 @@ internal sealed class CodeFixTestHost : IDisposable
         }
         """;
     private readonly AdhocWorkspace workspace = new();
-    internal Document Document { get; }
+    private readonly DocumentId documentId;
+    internal Document Document => workspace.CurrentSolution.GetDocument(documentId)!;
 
     internal CodeFixTestHost(string source, string fileName = "Steps.cs")
     {
@@ -44,7 +49,7 @@ internal sealed class CodeFixTestHost : IDisposable
         project = project.AddDocument("Contract.cs", Contract).Project;
         var document = project.AddDocument(fileName, SourceText.From(source), filePath: fileName);
         Assert.True(workspace.TryApplyChanges(document.Project.Solution));
-        Document = workspace.CurrentSolution.GetDocument(document.Id)!;
+        documentId = document.Id;
     }
 
     internal async Task<IReadOnlyList<CodeAction>> ActionsAsync(CodeFixProvider provider, Document? document = null)
@@ -75,5 +80,14 @@ internal sealed class CodeFixTestHost : IDisposable
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
     }
 
+    internal Document AddSource(string fileName, string source)
+    {
+        var added = Document.Project.AddDocument(fileName, source, filePath: fileName);
+        Assert.True(workspace.TryApplyChanges(added.Project.Solution));
+        return workspace.CurrentSolution.GetDocument(added.Id)!;
+    }
+
     public void Dispose() => workspace.Dispose();
 }
+
+

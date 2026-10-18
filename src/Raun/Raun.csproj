@@ -34,6 +34,9 @@
     it (see Directory.Build.props) and packing it under its own folder.
   -->
   <ItemGroup>
+    <!-- Editor code actions ship beside the compiler component; never reference them at runtime. -->
+    <ProjectReference Include="..\Raun.CodeFixes\Raun.CodeFixes.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
     <ProjectReference Include="..\Raun.Generator\Raun.Generator.csproj"
                       ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
@@ -60,10 +63,19 @@
              Properties="TargetFramework=netstandard2.0;Configuration=$(Configuration)">
       <Output TaskParameter="TargetOutputs" ItemName="_RaunGeneratorPath" />
     </MSBuild>
+    <MSBuild Projects="..\Raun.CodeFixes\Raun.CodeFixes.csproj" Targets="GetTargetPath"
+             Properties="TargetFramework=netstandard2.0;Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_RaunCodeFixesPath" />
+    </MSBuild>
     <ItemGroup>
+      <!-- The IDE supplies Workspaces and composition. Shipping those alongside the analyzer
+           would pollute compiler host resolution; only our editor assembly belongs here. -->
+      <TfmSpecificPackageFile Include="@(_RaunCodeFixesPath)"
+                              PackagePath="analyzers/dotnet/roslyn$(RaunRoslynVersion)/cs" />
       <TfmSpecificPackageFile Include="@(_RaunGeneratorPath)"
                               PackagePath="analyzers/dotnet/roslyn$(RaunRoslynVersion)/cs" />
     </ItemGroup>
   </Target>
 
 </Project>
+
