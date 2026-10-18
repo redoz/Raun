@@ -12,4 +12,8 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <ProjectReference Include="../../src/Raun.CodeFixes/Raun.CodeFixes.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Raun/Raun.csproj" />
+    <ProjectReference Include="../../src/Raun.Generator/Raun.Generator.csproj" />
+  </ItemGroup>
 </Project>

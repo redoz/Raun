@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Text;
+using Raun.Generator;
 
 namespace Raun.CodeFixes;
 
@@ -14,12 +15,6 @@ namespace Raun.CodeFixes;
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CreateResourceActionCodeFixProvider)), Shared]
 public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
 {
-    private static readonly (string Effect, string Base)[] Effects =
-    [
-        ("Create", "CreatedAttribute"), ("Read", "ReadAttribute"),
-        ("Update", "UpdatedAttribute"), ("Delete", "DeletedAttribute"),
-    ];
-
     public override ImmutableArray<string> FixableDiagnosticIds => ["CS0246", "CS0234"];
 
     // Creating declarations needs collision checks across usages; BatchFixer can duplicate types.
@@ -30,20 +25,21 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
         var state = await GetStateAsync(context.Document, context.Span, context.CancellationToken).ConfigureAwait(false);
         if (state is null)
             return;
-        foreach (var (effect, baseName) in Effects)
+        var within = state.Model.GetDeclaredSymbol(state.Attribute.FirstAncestorOrSelf<MethodDeclarationSyntax>()!, context.CancellationToken)!.ContainingType;
+        foreach (var action in ResourceActionChoices.Get(state.Model.Compilation, within, deriving: true))
         {
-            var baseType = state.Model.Compilation.GetTypeByMetadataName("Raun." + baseName);
-            if (baseType is null || baseType.IsSealed || baseType.IsAbstract)
-                continue;
-            context.RegisterCodeFix(CodeAction.Create(
-                $"Create {state.Name} as a {effect} action",
-                cancellationToken => CreateAsync(context.Document, context.Span, state.Name, baseName, cancellationToken),
-                $"Raun.CreateAction:{state.Name}:{effect}"), context.Diagnostics);
+            var baseId = action.AttributeType.GetDocumentationCommentId()!;
+            var builtin = action.AttributeType.ContainingNamespace.ToDisplayString() == "Raun"
+                && action.AttributeType.ContainingAssembly.Name == "Raun";
+            var title = builtin ? $"Create {state.Name} as a {action.Effect} action"
+                : $"Create {state.Name} from {action.AttributeType.Name} ({action.Effect})";
+            context.RegisterCodeFix(CodeAction.Create(title,
+                cancellationToken => CreateAsync(context.Document, context.Span, state.Name, baseId, cancellationToken),
+                $"Raun.CreateAction:{state.Name}:{baseId}"), context.Diagnostics);
         }
     }
-
     private static async Task<Document> CreateAsync(Document original, TextSpan span, string name,
-        string baseName, CancellationToken cancellationToken)
+        string baseId, CancellationToken cancellationToken)
     {
         var document = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         // A saved action must not act on a different token after intervening edits.
@@ -53,9 +49,12 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
         var state = await GetStateAsync(document, span, cancellationToken).ConfigureAwait(false);
         if (state is null || state.Name != name)
             return document;
+        if (DocumentationCommentId.GetFirstSymbolForDeclarationId(baseId, state.Model.Compilation) is not INamedTypeSymbol baseType
+            || baseType.IsSealed || !ResourceCodeModel.TryGetAction(state.Model.Compilation, baseType, out _))
+            return document;
         var declaration = SyntaxFactory.ClassDeclaration(name)
             .AddModifiers(SyntaxFactory.Token(SyntaxKind.PublicKeyword), SyntaxFactory.Token(SyntaxKind.SealedKeyword))
-            .AddBaseListTypes(SyntaxFactory.SimpleBaseType(SyntaxFactory.ParseTypeName("global::Raun." + baseName)))
+            .AddBaseListTypes(SyntaxFactory.SimpleBaseType(SyntaxFactory.ParseTypeName(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))))
             .WithAdditionalAnnotations(Formatter.Annotation);
         SyntaxNode root = state.Root;
         var ns = state.Attribute.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault();
@@ -64,15 +63,8 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
             : root.ReplaceNode(ns, ns.AddMembers(declaration));
         var changed = document.WithSyntaxRoot(root);
         var model = await changed.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
-        var oldErrors = state.Model.Compilation.GetDiagnostics(cancellationToken)
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .GroupBy(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
-            .ToDictionary(g => g.Key, g => g.Count());
-        var introducesErrors = model!.Compilation.GetDiagnostics(cancellationToken)
-            .Where(d => d.Severity == DiagnosticSeverity.Error)
-            .GroupBy(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
-            .Any(g => !oldErrors.TryGetValue(g.Key, out var count) || g.Count() > count);
-        return introducesErrors ? document : changed;
+        return ResourceEditSafety.IntroducesCompilerErrors(state.Model.Compilation, model!.Compilation, cancellationToken)
+            ? document : changed;
     }
 
     private static async Task<ActionState?> GetStateAsync(Document document, TextSpan span,
@@ -84,7 +76,7 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
         if (root is null)
             return null;
         var attribute = root.FindNode(span).FirstAncestorOrSelf<AttributeSyntax>();
-        if (attribute?.Name is not IdentifierNameSyntax identifier
+        if (attribute is null
             || attribute.ArgumentList is { Arguments.Count: > 0 }
             || attribute.Parent is not AttributeListSyntax { Target.Identifier.RawKind: (int)SyntaxKind.ReturnKeyword }
             || attribute.Parent.Parent is not MethodDeclarationSyntax method)
@@ -95,7 +87,15 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
                 { ReturnsVoid: false, IsStatic: false, DeclaredAccessibility: Accessibility.Public } methodSymbol)
             return null;
         var phase = model.Compilation.GetTypeByMetadataName("Raun.Phase");
-        if (phase is null || !IsDerivedFrom(methodSymbol.ContainingType, phase))
+        if (phase is null || !IsDerivedFrom(methodSymbol.ContainingType, phase)
+            || !ResourceCodeModel.TryGetReturn(model.Compilation, methodSymbol, out _))
+            return null;
+        var identifier = attribute.Name as IdentifierNameSyntax;
+        if (attribute.Name is QualifiedNameSyntax { Right: IdentifierNameSyntax right } qualified
+            && model.GetSymbolInfo(qualified.Left, cancellationToken).Symbol is INamespaceSymbol space
+            && SymbolEqualityComparer.Default.Equals(space, methodSymbol.ContainingNamespace))
+            identifier = right;
+        if (identifier is null)
             return null;
         var name = identifier.Identifier.ValueText;
         // An explicitly suffixed usage needs an actual suffixed type; never create a peer container.
@@ -124,5 +124,3 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
         internal string Name { get; } = name;
     }
 }
-
-

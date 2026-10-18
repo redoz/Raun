@@ -65,7 +65,23 @@ public sealed class EditorPackagingTests
               <ItemGroup><PackageReference Include="Raun" Version="{{version}}" /></ItemGroup>
             </Project>
             """);
-        await File.WriteAllTextAsync(Path.Combine(consumer, "Consumer.cs"), "public sealed class ConsumerSteps : Raun.When { public int Value() => 42; }");
+        const string consumerSource = """
+            public sealed record Patient(string Id) : Raun.IResource<Patient>
+            {
+                public static Raun.ResourceKey KeyFor(Patient value) => new(value.Id);
+            }
+            public sealed class Booked : Raun.CreatedAttribute
+            {
+                public sealed class PatientAttribute : Raun.ResourceLinkAttribute<Patient, Raun.ReadAttribute> { }
+            }
+            public sealed class ConsumerSteps : Raun.When
+            {
+                [return: Booked]
+                public System.Threading.Tasks.Task<Patient> Book([Booked.Patient] Patient patient)
+                    => System.Threading.Tasks.Task.FromResult(patient);
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Combine(consumer, "Consumer.cs"), consumerSource);
         var packageCache = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
         var cache = Path.Combine(output, "consumer-packages", Guid.NewGuid().ToString("N"));
@@ -82,9 +98,17 @@ public sealed class EditorPackagingTests
         var deps = await File.ReadAllTextAsync(Path.Combine(consumer, "bin", "Debug", "net10.0", "Consumer.deps.json"));
         Assert.DoesNotContain("Workspaces", deps);
         Assert.DoesNotContain("Raun.CodeFixes", deps);
+        await File.WriteAllTextAsync(Path.Combine(consumer, "Consumer.cs"),
+            consumerSource.Replace("[Booked.Patient]", "[Raun.Read]", StringComparison.Ordinal));
+        var diagnosticOutput = await RunDotnetAsync(consumer, false, "build", "Consumer.csproj", "--no-restore", "-p:UseSharedCompilation=false");
+        Assert.Contains("RAUN036", diagnosticOutput);
+        Assert.DoesNotContain("CS8032", diagnosticOutput);
     }
 
-    private static async Task RunDotnetAsync(string workingDirectory, params string[] arguments)
+    private static Task<string> RunDotnetAsync(string workingDirectory, params string[] arguments)
+        => RunDotnetAsync(workingDirectory, true, arguments);
+
+    private static async Task<string> RunDotnetAsync(string workingDirectory, bool expectSuccess, params string[] arguments)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo("dotnet")
         {
@@ -98,10 +122,11 @@ public sealed class EditorPackagingTests
         var error = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, await output + Environment.NewLine + await error);
+        var combined = await output + Environment.NewLine + await error;
+        Assert.True((process.ExitCode == 0) == expectSuccess, combined);
+        return combined;
     }
 
     private static string RepositoryRoot([CallerFilePath] string path = "")
         => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, "..", ".."));
 }
-

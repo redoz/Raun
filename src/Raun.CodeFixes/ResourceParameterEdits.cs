@@ -13,6 +13,7 @@ namespace Raun.CodeFixes;
 /// <summary>Applies a selected parameter representation without inventing values at its callers.</summary>
 internal static class ResourceParameterEdits
 {
+    internal const string ChangedMethodAnnotation = "Raun.AddResourceParameter";
     internal static async Task<Document> AddAsync(Document document, TextSpan methodSpan, string preferredName,
         string valueType, string markerType, string? keyResourceType, CancellationToken cancellationToken)
     {
@@ -22,6 +23,10 @@ internal static class ResourceParameterEdits
         var model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
         if (root?.FindNode(methodSpan) is not MethodDeclarationSyntax method
             || model?.GetDeclaredSymbol(method, cancellationToken) is not IMethodSymbol symbol)
+            return document;
+        if (symbol.ContainingType.AllInterfaces.SelectMany(type => type.GetMembers()).OfType<IMethodSymbol>()
+            .Any(member => SymbolEqualityComparer.Default.Equals(
+                symbol.ContainingType.FindImplementationForInterfaceMember(member), symbol)))
             return document;
         var name = preferredName;
         var suffix = 2;
@@ -40,7 +45,10 @@ internal static class ResourceParameterEdits
         for (var i = 0; i < method.ParameterList.Parameters.Count; i++)
         {
             var existing = method.ParameterList.Parameters[i];
-            if (existing.Default is not null || existing.Modifiers.Any(SyntaxKind.ParamsKeyword))
+            if (existing.Default is not null || existing.Modifiers.Any(SyntaxKind.ParamsKeyword)
+                || (i == method.ParameterList.Parameters.Count - 1
+                    && SymbolEqualityComparer.Default.Equals(symbol.Parameters[i].Type,
+                        model.Compilation.GetTypeByMetadataName("System.Threading.CancellationToken"))))
             {
                 insertionIndex = i;
                 break;
@@ -58,9 +66,13 @@ internal static class ResourceParameterEdits
             var callerRoot = await caller.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
             var invocation = callerRoot?.FindNode(reference.Location.SourceSpan).FirstAncestorOrSelf<InvocationExpressionSyntax>();
             if (invocation is null)
-                continue; // Method-group conversions remain ordinary compiler errors after a signature change.
+                return document; // Method groups can silently rebind to another overload.
             var callerModel = await caller.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
-            if (callerModel?.GetOperation(invocation, cancellationToken) is not IInvocationOperation operation)
+            var callerOperation = callerModel?.GetOperation(invocation, cancellationToken);
+            if (callerOperation is INameOfOperation)
+                continue;
+            if (callerOperation is not IInvocationOperation operation
+                || !SymbolEqualityComparer.Default.Equals(operation.TargetMethod.OriginalDefinition, symbol.OriginalDefinition))
                 return document;
             var rewritten = NameExistingArguments(invocation, operation);
             if (rewritten is null)
@@ -73,7 +85,7 @@ internal static class ResourceParameterEdits
             bySpan[invocation.Span] = operation;
         }
 
-        var methodAnnotation = new SyntaxAnnotation();
+        var methodAnnotation = new SyntaxAnnotation(ChangedMethodAnnotation, symbol.GetDocumentationCommentId());
         var callAnnotation = new SyntaxAnnotation();
         foreach (var id in calls.Keys.Concat([document.Id]).Distinct())
         {
@@ -175,7 +187,3 @@ internal static class ResourceParameterEdits
     }
     private static string Escape(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 }
-
-
-
-

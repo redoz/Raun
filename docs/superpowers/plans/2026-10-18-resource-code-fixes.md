@@ -1,6 +1,6 @@
 # Resource authoring code fixes Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Provide previewable usage-first resource authoring actions without guessing effects, identities, bindings, or caller values.
 
@@ -34,22 +34,22 @@
 
 **Interfaces:** Consumes compiler CS0246/CS0234 diagnostics in supported return-attribute contexts and built-in Raun action symbols. Produces exported CodeFixProvider with explicit Create/Read/Update/Delete alternatives, no Fix All, suffix-free action declarations in the usage namespace.
 
-- [ ] Write tests for each effect, namespace/qualification, unrelated contexts, collisions, generated source and idempotence. Assert applied changes compile and preserve unrelated source.
-- [ ] Run test project, observe expected missing-provider/action failure.
-- [ ] Implement minimal provider and semantic edit validation using current document.
-- [ ] Run test project: all pass with zero warnings.
-- [ ] Commit foundation with conventional subject and explanatory body.
+- [x] Write tests for each effect, namespace/qualification, unrelated contexts, collisions, generated source and idempotence. Assert applied changes compile and preserve unrelated source.
+- [x] Run test project, observe expected missing-provider/action failure.
+- [x] Implement minimal provider and semantic edit validation using current document.
+- [x] Run test project: all pass with zero warnings.
+- [x] Commit foundation with conventional subject and explanatory body.
 
 ### Task 2: Nested role scaffolding and canonical identity
 
-**Files:** Create src/Raun.CodeFixes/{CreateResourceRoleCodeFixProvider.cs,ResourceAuthoringEdits.cs}; test/Raun.CodeFixes.Test/CreateResourceRoleTests.cs.
+**Files:** Create src/Raun.CodeFixes/{CreateResourceRoleCodeFixProvider.cs,ResourceDeclarationEdits.cs}; test/Raun.CodeFixes.Test/CreateResourceRoleTests.cs.
 
 **Interfaces:** Consumes core ResourceCodeModel.TryGetParameter(Compilation,IParameterSymbol,out ResourceParameterInfo?) and TryGetAction(Compilation,INamedTypeSymbol,out ResourceActionInfo?). Produces editable nested marker : ResourceLinkAttribute<TResource,TAction>, chosen by an explicit target-action alternative.
 
-- [ ] Write failing tests for self/mapped/key/collection identity, unknown string refusal, target-action choices, deterministic partial insertion, generated/metadata owner refusal and stale/collision safety.
-- [ ] Observe red tests, implement provider against agreed facade, rerun green.
-- [ ] Verify generated declarations with real analyzer when core arrives; fixture success alone leaves integration pending.
-- [ ] Commit green work.
+- [x] Write failing tests for self/mapped/key/collection identity, unknown string refusal, target-action choices, deterministic partial insertion, generated/metadata owner refusal and stale/collision safety.
+- [x] Observe red tests, implement provider against agreed facade, rerun green.
+- [x] Verify generated declarations with real analyzer when core arrives; fixture success alone leaves integration pending.
+- [x] Commit green work.
 
 ### Task 3: Missing-role binding and signature edits
 
@@ -57,10 +57,10 @@
 
 **Interfaces:** Consumes RAUN036, properties Raun.OwnerId, Raun.RoleName, Raun.ExpectedResourceId, Raun.MarkerId, Raun.Source; facade schema and parameter identities. Produces previewable unique batch bindings, incremental named ambiguity choices, and zero-candidate signature additions. No unsafe Fix All.
 
-- [ ] Write failing tests for unique mapped/key/collection bindings, explicit multiple choices, preserved existing/raw bindings, no-match parameter/typed-key additions, collision-free names and optional/params/cancellation placement.
-- [ ] Verify untouched callers retain values and only expected missing-argument diagnostics after signature addition.
-- [ ] Observe red, implement current-document recomputation and minimal edits, rerun green.
-- [ ] Run real analyzer assertions and commit.
+- [x] Write failing tests for unique mapped/key/collection bindings, explicit multiple choices, preserved existing/raw bindings, no-match parameter/typed-key additions, collision-free names and optional/params/cancellation placement.
+- [x] Verify untouched callers retain values and only expected missing-argument diagnostics after signature addition.
+- [x] Observe red, implement current-document recomputation and minimal edits, rerun green.
+- [x] Run real analyzer assertions and commit.
 
 ### Task 4: Packaging and verification
 
@@ -68,8 +68,10 @@
 
 **Interfaces:** Consumes exported provider DLL. Produces Raun NuGet editor asset with private build-order dependency, plus evidence of MEF export, package layout and compiler/runtime dependency isolation.
 
-- [ ] Test packaging layout, MEF discovery, absence of runtime Workspaces reference and compiler loading of packaged analyzers.
-- [ ] Run dotnet pack and isolated packaged-consumer build, inspect results. Do not infer native IDE support from Roslyn unit tests.
-- [ ] Run dotnet build Raun.slnx (zero warnings) and dotnet test Raun.slnx; record any environment-only sample limitation.
-- [ ] Request one final independent review, fix material findings with regression tests, record unsupported native IDE checks.
-- [ ] Commit verified work; report any actual outstanding core dependency rather than marking project complete.
+- [x] Test packaging layout, MEF discovery, absence of runtime Workspaces reference and compiler loading of packaged analyzers.
+- [x] Run dotnet pack and isolated packaged-consumer build, inspect results. Do not infer native IDE support from Roslyn unit tests.
+- [x] Run dotnet build Raun.slnx (zero warnings) and dotnet test Raun.slnx; record any environment-only sample limitation.
+- [x] Request one final independent review, fix material findings with regression tests, record unsupported native IDE checks.
+- [x] Commit verified work; report any actual outstanding core dependency rather than marking project complete.
+
+Execution evidence and explicit host/safety limits are recorded in `2026-10-18-resource-code-fixes-validation.md`. Native IDE verification is unavailable; no universal host-support claim is made.

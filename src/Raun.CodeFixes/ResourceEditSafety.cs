@@ -4,6 +4,28 @@ namespace Raun.CodeFixes;
 
 internal static class ResourceEditSafety
 {
+    internal static bool IntroducesCompilerErrors(Compilation before, Compilation after, CancellationToken cancellationToken)
+    {
+        var oldErrors = before.GetDiagnostics(cancellationToken)
+            .Where(d => d.Severity == DiagnosticSeverity.Error)
+            .GroupBy(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
+            .ToDictionary(g => g.Key, g => g.Count());
+        return after.GetDiagnostics(cancellationToken)
+            .Where(d => d.Severity == DiagnosticSeverity.Error)
+            .GroupBy(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
+            .Any(g => !oldErrors.TryGetValue(g.Key, out var count) || g.Count() > count);
+    }
+
+    internal static bool IsStepMethod(IMethodSymbol method, Compilation compilation)
+    {
+        if (method.IsStatic || method.DeclaredAccessibility != Accessibility.Public)
+            return false;
+        var phase = compilation.GetTypeByMetadataName("Raun.Phase");
+        for (var current = method.ContainingType; current is not null; current = current.BaseType)
+            if (SymbolEqualityComparer.Default.Equals(current, phase))
+                return true;
+        return false;
+    }
     internal static async Task<bool> IsEditableAsync(Document document, CancellationToken cancellationToken)
     {
         var path = document.FilePath ?? document.Name;

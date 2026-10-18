@@ -8,11 +8,15 @@ public sealed class CreateResourceActionTests
     private const string Source = """
         using Raun;
         namespace Clinic;
+        public sealed record Patient(string Id) : IResource<Patient>
+        {
+            public static ResourceKey KeyFor(Patient value) => new(value.Id);
+        }
         public sealed class Steps : When
         {
             // Keep this comment and the caller's domain value.
             [return: Booked]
-            public string Book(string patient) => patient;
+            public System.Threading.Tasks.Task<Patient> Book([Read] Patient patient) => System.Threading.Tasks.Task.FromResult(patient);
         }
         """;
 
@@ -23,20 +27,21 @@ public sealed class CreateResourceActionTests
     [InlineData("Delete", "Raun.DeletedAttribute")]
     public async Task Creates_only_the_explicitly_chosen_effect(string effect, string baseType)
     {
-        using var host = new CodeFixTestHost(Source);
+        using var host = new CodeFixTestHost(Source, useCore: true);
         var provider = new CreateResourceActionCodeFixProvider();
         var actions = await host.ActionsAsync(provider);
         Assert.Equal(4, actions.Count);
         var action = Assert.Single(actions, a => a.Title == $"Create Booked as a {effect} action");
         var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
+        await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var compilation = (await changed.Project.GetCompilationAsync())!;
         var declaration = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetTypeByMetadataName("Clinic.Booked"));
         Assert.Equal(baseType, declaration.BaseType!.ToDisplayString());
         Assert.Null(compilation.GetTypeByMetadataName("Clinic.BookedAttribute"));
         var text = (await changed.GetTextAsync()).ToString();
         Assert.Contains("// Keep this comment and the caller's domain value.", text);
-        Assert.Contains("Book(string patient) => patient", text);
+        Assert.Contains("Book([Read] Patient patient) => System.Threading.Tasks.Task.FromResult(patient)", text);
         Assert.Empty(await host.ActionsAsync(provider, changed));
         Assert.Null(provider.GetFixAllProvider());
     }
@@ -49,7 +54,7 @@ public sealed class CreateResourceActionTests
     [InlineData("public sealed class Steps : Raun.When { [return: Booked(42)] public string Book() => \"value\"; }")]
     public async Task Does_not_offer_unrelated_or_unsupported_declarations(string source)
     {
-        using var host = new CodeFixTestHost(source);
+        using var host = new CodeFixTestHost(source, useCore: true);
         Assert.Empty(await host.ActionsAsync(new CreateResourceActionCodeFixProvider()));
     }
 
@@ -60,7 +65,7 @@ public sealed class CreateResourceActionTests
     [InlineData("Steps.designer.cs")]
     public async Task Does_not_edit_generated_source(string fileName)
     {
-        using var host = new CodeFixTestHost(Source, fileName);
+        using var host = new CodeFixTestHost(Source, fileName, useCore: true);
         Assert.Empty(await host.ActionsAsync(new CreateResourceActionCodeFixProvider()));
     }
 
@@ -70,13 +75,17 @@ public sealed class CreateResourceActionTests
         using var host = new CodeFixTestHost("""
             namespace Clinic
             {
+                public sealed record Patient(string Id) : global::Raun.IResource<Patient>
+                {
+                    public static global::Raun.ResourceKey KeyFor(Patient value) => new(value.Id);
+                }
                 public sealed class Steps : global::Raun.When
                 {
                     [return: Booked]
-                    public string Book() => "value";
+                    public System.Threading.Tasks.Task<Patient> Book() => System.Threading.Tasks.Task.FromResult(new Patient("id"));
                 }
             }
-            """);
+            """, useCore: true);
         var actions = await host.ActionsAsync(new CreateResourceActionCodeFixProvider());
         var changed = await CodeFixTestHost.ApplyAsync(actions[0], host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
@@ -89,14 +98,14 @@ public sealed class CreateResourceActionTests
     public async Task Does_not_offer_generated_header_or_colliding_declarations(string prefix)
     {
         var source = prefix + "public sealed class Steps : Raun.When { [return: Booked] public string Book() => \"value\"; }";
-        using var host = new CodeFixTestHost(source);
+        using var host = new CodeFixTestHost(source, useCore: true);
         Assert.Empty(await host.ActionsAsync(new CreateResourceActionCodeFixProvider()));
     }
 
     [Fact]
     public async Task Saved_action_refuses_a_changed_document()
     {
-        using var host = new CodeFixTestHost(Source);
+        using var host = new CodeFixTestHost(Source, useCore: true);
         var actions = await host.ActionsAsync(new CreateResourceActionCodeFixProvider());
         var newer = host.Document.WithText(Microsoft.CodeAnalysis.Text.SourceText.From(Source.Replace("Booked", "Reserved", StringComparison.Ordinal)));
         Assert.True(newer.Project.Solution.Workspace.TryApplyChanges(newer.Project.Solution));
@@ -110,7 +119,54 @@ public sealed class CreateResourceActionTests
         using var container = new System.Composition.Hosting.ContainerConfiguration()
             .WithAssembly(typeof(CreateResourceActionCodeFixProvider).Assembly).CreateContainer();
         var providers = container.GetExports<Microsoft.CodeAnalysis.CodeFixes.CodeFixProvider>();
-        Assert.IsType<CreateResourceActionCodeFixProvider>(Assert.Single(providers));
-    }}
+        Assert.Contains(providers, provider => provider is CreateResourceActionCodeFixProvider);
+        Assert.Contains(providers, provider => provider is CreateResourceRoleCodeFixProvider);
+    }
 
+    [Theory]
+    [InlineData("string", "\"opaque\"")]
+    [InlineData("System.Threading.Tasks.Task", "System.Threading.Tasks.Task.CompletedTask")]
+    [InlineData("int", "42")]
+    public async Task Refuses_a_return_without_canonical_resource_identity(string type, string expression)
+    {
+        using var host = new CodeFixTestHost($"public sealed class Steps : Raun.When {{ [return: Booked] public {type} Book() => {expression}; }}", useCore: true);
+        Assert.Empty(await host.ActionsAsync(new CreateResourceActionCodeFixProvider()));
+    }
 
+    [Fact]
+    public async Task Can_choose_a_valid_existing_domain_action_base()
+    {
+        using var host = new CodeFixTestHost(Source + "\npublic class Registered : Raun.CreatedAttribute { }", useCore: true);
+        var actions = await host.ActionsAsync(new CreateResourceActionCodeFixProvider());
+        var action = Assert.Single(actions, action => action.Title == "Create Booked from Registered (Create)");
+        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+        Assert.Equal("Clinic.Registered", (await changed.Project.GetCompilationAsync())!.GetTypeByMetadataName("Clinic.Booked")!.BaseType!.ToDisplayString());
+    }
+
+    [Theory]
+    [InlineData("Clinic.Booked")]
+    [InlineData("global::Clinic.Booked")]
+    public async Task Respects_qualified_usage_in_the_selected_namespace(string usage)
+    {
+        using var host = new CodeFixTestHost(Source.Replace("[return: Booked]", "[return: " + usage + "]", StringComparison.Ordinal), useCore: true);
+        var actions = await host.ActionsAsync(new CreateResourceActionCodeFixProvider());
+        Assert.Equal(4, actions.Count);
+        var changed = await CodeFixTestHost.ApplyAsync(actions[0], host.Document);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+        await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
+        Assert.NotNull((await changed.Project.GetCompilationAsync())!.GetTypeByMetadataName("Clinic.Booked"));
+    }
+
+    [Fact]
+    public async Task Can_choose_an_accessible_domain_action_from_metadata()
+    {
+        using var host = new CodeFixTestHost(Source, useCore: true);
+        await host.AddMetadataAsync("namespace Clinic; public class Registered : Raun.CreatedAttribute { }");
+        var action = Assert.Single(await host.ActionsAsync(new CreateResourceActionCodeFixProvider()),
+            candidate => candidate.Title == "Create Booked from Registered (Create)");
+        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+        await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
+    }
+}

@@ -222,6 +222,9 @@
           "System.Runtime.CompilerServices.Unsafe": "6.1.2"
         }
       },
+      "raun.generator": {
+        "type": "Project"
+      },
       "Microsoft.CodeAnalysis.CSharp": {
         "type": "CentralTransitive",
         "requested": "[5.9.0, )",

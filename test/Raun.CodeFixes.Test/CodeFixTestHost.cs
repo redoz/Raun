@@ -3,13 +3,16 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
+using Microsoft.CodeAnalysis.Diagnostics;
+using System.Collections.Immutable;
+using Raun.Generator.Analysis;
 using Xunit;
 
 namespace Raun.CodeFixes.Test;
 
 internal sealed class CodeFixTestHost : IDisposable
 {
-    // Interim compilation contract; replace with real core references at integration.
+    // Isolated syntax-edit fixture. Provider tests opt into the real runtime and analyzer.
     private const string Contract = """
         namespace Raun
         {
@@ -38,15 +41,17 @@ internal sealed class CodeFixTestHost : IDisposable
     private readonly DocumentId documentId;
     internal Document Document => workspace.CurrentSolution.GetDocument(documentId)!;
 
-    internal CodeFixTestHost(string source, string fileName = "Steps.cs")
+    internal CodeFixTestHost(string source, string fileName = "Steps.cs", bool useCore = false)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-            .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path));
+            .Split(Path.PathSeparator).Where(path => useCore || Path.GetFileName(path) != "Raun.dll")
+            .Select(path => MetadataReference.CreateFromFile(path));
         var project = workspace.AddProject("Authoring", LanguageNames.CSharp)
             .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .WithParseOptions(new CSharpParseOptions(LanguageVersion.Preview))
             .AddMetadataReferences(references);
-        project = project.AddDocument("Contract.cs", Contract).Project;
+        if (!useCore)
+            project = project.AddDocument("Contract.cs", Contract).Project;
         var document = project.AddDocument(fileName, SourceText.From(source), filePath: fileName);
         Assert.True(workspace.TryApplyChanges(document.Project.Solution));
         documentId = document.Id;
@@ -58,7 +63,10 @@ internal sealed class CodeFixTestHost : IDisposable
         var compilation = (await document.Project.GetCompilationAsync())!;
         var tree = await document.GetSyntaxTreeAsync();
         var actions = new List<CodeAction>();
-        foreach (var diagnostic in compilation.GetDiagnostics().Where(d =>
+        var diagnostics = compilation.GetDiagnostics();
+        if (provider.FixableDiagnosticIds.Any(id => id.StartsWith("RAUN", StringComparison.Ordinal)))
+            diagnostics = diagnostics.AddRange(await compilation.WithAnalyzers([new ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync());
+        foreach (var diagnostic in diagnostics.Where(d =>
                      d.Location.SourceTree == tree && provider.FixableDiagnosticIds.Contains(d.Id)))
         {
             await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic,
@@ -71,13 +79,21 @@ internal sealed class CodeFixTestHost : IDisposable
     {
         var operations = await action.GetOperationsAsync(CancellationToken.None);
         var change = Assert.Single(operations.OfType<ApplyChangesOperation>());
-        return change.ChangedSolution.GetDocument(document.Id)!;
+        Assert.True(document.Project.Solution.Workspace.TryApplyChanges(change.ChangedSolution));
+        return document.Project.Solution.Workspace.CurrentSolution.GetDocument(document.Id)!;
     }
 
     internal static async Task AssertCompilesAsync(Document document)
     {
         var compilation = (await document.Project.GetCompilationAsync())!;
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    internal static async Task AssertAnalyzerCleanAsync(Document document)
+    {
+        var compilation = (await document.Project.GetCompilationAsync())!;
+        var diagnostics = await compilation.WithAnalyzers([new ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
     }
 
     internal Document AddSource(string fileName, string source)
@@ -87,7 +103,17 @@ internal sealed class CodeFixTestHost : IDisposable
         return workspace.CurrentSolution.GetDocument(added.Id)!;
     }
 
+    internal async Task AddMetadataAsync(string source)
+    {
+        var existing = (await Document.Project.GetCompilationAsync())!;
+        var library = CSharpCompilation.Create("DomainActions", [CSharpSyntaxTree.ParseText(source)], existing.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var emitted = library.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        var project = Document.Project.AddMetadataReference(MetadataReference.CreateFromImage(stream.ToArray()));
+        Assert.True(workspace.TryApplyChanges(project.Solution));
+    }
+
     public void Dispose() => workspace.Dispose();
 }
-
-

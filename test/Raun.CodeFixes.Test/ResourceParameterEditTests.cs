@@ -123,7 +123,9 @@ public sealed class ResourceParameterEditTests
             """);
         var changed = await AddAsync(host, "patient");
         Assert.Contains("/* user intent */", (await changed.GetTextAsync()).ToString());
-    }    [Fact]
+    }
+
+    [Fact]
     public async Task Preserves_callers_in_other_source_documents()
     {
         using var host = new CodeFixTestHost(Declarations + "public sealed class Steps : Raun.When { public Patient Book(int count = 1) => new Patient(); }");
@@ -146,7 +148,9 @@ public sealed class ResourceParameterEditTests
         var changed = await AddAsync(host, "patient");
         Assert.Equal(source, (await changed.Project.Solution.GetDocument(caller.Id)!.GetTextAsync()).ToString());
         Assert.Equal((await host.Document.GetTextAsync()).ToString(), (await changed.GetTextAsync()).ToString());
-    }    [Fact]
+    }
+
+    [Fact]
     public async Task Refuses_signature_change_that_redirects_a_caller_to_another_overload()
     {
         using var host = new CodeFixTestHost(Declarations + """
@@ -170,8 +174,37 @@ public sealed class ResourceParameterEditTests
         using var host = new CodeFixTestHost(Declarations + "public sealed class Steps : Raun.When { public Patient Book() => new Patient(); }", "Steps.g.i.cs");
         var changed = await AddAsync(host, "patient");
         Assert.Equal((await host.Document.GetTextAsync()).ToString(), (await changed.GetTextAsync()).ToString());
-    }}
+    }
 
-
-
-
+    [Fact]
+    public async Task Refuses_method_group_that_can_rebind_to_another_overload()
+    {
+        using var host = new CodeFixTestHost(Declarations + """
+            public sealed class Steps : Raun.When
+            {
+                public Patient Book(string value) => new Patient();
+                public Patient Book(object value) => new Patient();
+                public System.Func<string, Patient> Caller() => Book;
+            }
+            """);
+        var method = (await host.Document.GetSyntaxRootAsync())!.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Book" && m.ParameterList.Parameters[0].Type!.ToString() == "string");
+        var changed = await ResourceParameterEdits.AddAsync(host.Document, method.Span, "patient", "global::Patient",
+            "global::Booked.PatientAttribute", null, CancellationToken.None);
+        Assert.Equal((await host.Document.GetTextAsync()).ToString(), (await changed.GetTextAsync()).ToString());
+    }
+    [Fact]
+    public async Task Inserts_required_parameter_before_trailing_cancellation_token()
+    {
+        using var host = new CodeFixTestHost(Declarations + """
+            public sealed class Steps : Raun.When
+            {
+                public Patient Book(System.Threading.CancellationToken cancellationToken) => new Patient();
+            }
+            """);
+        var changed = await AddAsync(host, "patient");
+        var method = (await changed.GetSyntaxRootAsync())!.DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        Assert.Equal(new[] { "patient", "cancellationToken" }, method.ParameterList.Parameters.Select(p => p.Identifier.ValueText));
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+    }
+}

@@ -1,48 +1,53 @@
-# Resource code-fix foundation validation and integration ledger
+# Resource code-fix validation and integration ledger
 
-Status: independent editor foundation implemented; whole authoring project is **not complete**. No package has been published. The core redesign is being implemented separately.
+Status: the Roslyn authoring implementation is integrated with the core CRUD/link model and uses normal project references. Native IDE host validation remains unperformed. No package has been published.
 
-## Verified independent scope
+## Implemented behavior
 
-- Separate netstandard2.0 Raun.CodeFixes assembly; compiler/runtime do not reference Workspaces or the editor assembly.
-- Exported C# action provider offers explicit Create/Read/Update/Delete choices for unresolved return attributes in step classes. No English-name inference, generated source edits, unsafe Fix All or declaration overwrite.
-- Declaration edits compile against a realistic future-contract fixture. Nested roles use the explicitly supplied resource identity and target action; they do not resolve identities themselves.
-- Signature-edit primitive adds a selected value or typed-key representation with a role marker, avoids name collisions and inserts before optional/params parameters. Caller expressions retain their values and bindings through named arguments; expanded params values stay in an explicit array. It never supplies the new argument. Ordinary callers retain the expected missing-argument compiler errors.
-- Recursive/nested invocation edits, argument comments, other source documents and generated caller refusal have regression tests.
-- Actual NuGet package test composes the packaged editor DLL through MEF, checks runtime/generator PE references and nuspec dependencies, restores a consumer with a fresh isolated package cache and source mapping, and builds that consumer with shared compilation disabled. Workspaces/composition DLLs are not shipped; the IDE provides them.
+- Separate netstandard2.0 `Raun.CodeFixes` assembly exports three C# providers. Compiler/runtime dependencies exclude Workspaces and the editor assembly.
+- Unresolved return attributes offer explicit Create/Read/Update/Delete choices and valid accessible domain-action bases, including referenced domain assemblies. Generated action names are suffix-free. No effect is inferred from English names.
+- Unresolved nested roles use core canonical identity for values, mapped DTO/rows, typed keys and supported collections. Target actions are explicit choices. Source partial classes use the first editable declaration by path/span. Proposed declarations are checked for compiler-error changes and valid core metadata.
+- RAUN036 offers a batch for unique compatible parameters and named choices for ambiguous candidates. Shared candidates across roles do not receive an automatic tie-break. Existing packaged and raw bindings are preserved; an existing explicit action receives a raw link instead of a competing action marker.
+- Zero candidates offer a typed parameter with the declared representation and role marker, or a string plus ResourceKey metadata for identity-only resources. Names avoid collisions. Required parameters precede optional parameters, params arrays and a trailing cancellation token.
+- Signature actions surface reference counts. Existing positional arguments become named arguments while retaining expressions and comments; expanded params values remain in an explicit array. The fix never supplies the new argument. Missing arguments remain ordinary compiler errors for the user to resolve.
+- Signature changes refuse generated references, unsupported method-group references, overload redirection, virtual/override/abstract/partial methods and interface implementations. Harmless nameof references are retained.
+- Saved actions recompute current semantic state; changed originating text refuses stale application. Cross-document mapping changes are covered. Fix All is disabled for all providers.
 
-## Evidence
+## Shared core contract
 
-- Baseline f493024: `dotnet build Raun.slnx`: 0 warnings, 0 errors.
-- Baseline `dotnet test Raun.slnx --no-build`: 1753 total; 1746 passed; 7 skipped.
-- Current `dotnet test --project test/Raun.CodeFixes.Test/Raun.CodeFixes.Test.csproj`: 35 passed, 0 failed, 0 skipped. Includes real pack/consumer/packaged-MEF checks.
-- Test-first evidence: no-provider failures before CRUD scaffolding; missing nested marker compilation errors before role edits; signature tests failed before parameter edits; package test failed before editor DLL inclusion. Nested-call/comment and generated-caller regressions also ran red before correction.
-- Solution check before review corrections: build 0 warnings/errors; full test 1783 total, 1776 passed, 7 skipped. Independent review found generated-caller rebinding, overload fallback and inconsistent generated-target guards; all reproduced with six red cases and corrected. Focused suite after corrections: 35 passed.
+Core commit `3537a48f48bc4db06d95f2aaac9c376cc564a329` was cherry-picked here as `bc87e17`. No temporary DLL references or binaries are committed. The editor consumes `Raun.Generator.ResourceCodeModel`:
 
-## Core contract agreed with integration owner
-
-`Raun.Generator.ResourceCodeModel` is compiler-only. Its implementation must reuse core normalization rather than copy semantic logic into the editor:
-
-- `TryGetParameter(Compilation, IParameterSymbol, out ResourceParameterInfo?)`.
-- `TryGetReturn(Compilation, IMethodSymbol, out ResourceParameterInfo?)`, unwrapping supported Task/ValueTask returns. Existing ResourceKey annotations are parameter-only; plain string returns remain unsupported.
+- `TryGetParameter(Compilation, IParameterSymbol, out ResourceParameterInfo?)` and `TryGetReturn(Compilation, IMethodSymbol, out ResourceParameterInfo?)`.
 - `TryGetAction(Compilation, INamedTypeSymbol, out ResourceActionInfo?)`.
-- Parameter info: ValueType, CanonicalType, IsKey, IsCollection, IsIdentityOnly.
-- Action info: AttributeType, Effect (Create/Read/Update/Delete), Roles.
-- Role info: OwnerType, MarkerType, Name, ResourceType, CanonicalType, ActionType, IsIdentityOnly.
-- `RAUN036`, one diagnostic per missing role on the owner application, with properties `Raun.OwnerId`, `Raun.RoleName`, `Raun.ExpectedResourceId`, `Raun.MarkerId`, `Raun.Source`. Symbol IDs are DocumentationCommentId strings; source is a parameter name or `$return`.
+- `GetParameterAction(Compilation, IParameterSymbol, out ResourceActionInfo?)`, returning None, Valid or Invalid, preserves existing normalized effects.
+- Parameter fields: ValueType, CanonicalType, IsKey, IsCollection, IsIdentityOnly.
+- Action fields: AttributeType, Effect and Roles. Role fields: OwnerType, MarkerType, Name, ResourceType, CanonicalType, ActionType and IsIdentityOnly.
+- RAUN036 properties: Raun.OwnerId, Raun.RoleName, Raun.ExpectedResourceId, Raun.MarkerId and Raun.Source. IDs are DocumentationCommentId strings; source is a parameter name or `$return`.
 
-## Required work before claiming project completion
+Core normalization owns identity, mappings, action validity and missing bindings. The editor runs the real analyzer when recomputing missing roles; it does not maintain a second semantic resolver.
 
-1. Reference the real compiler-only facade. Gate action creation on supported canonical return identity and valid action definitions; offer selected existing domain-action bases. Replace fixture-only assertions with real runtime/analyzer assertions.
-2. Implement nested-role provider with explicit target-action choices, canonical DTO/row/key/collection matching, deterministic editable partial insertion and noneditable-owner alternatives. The syntax primitive is already available.
-3. Implement RAUN036 binding provider: batch unique matches, explicit parameter choices for ambiguity, preserve existing packaged/raw bindings, zero-candidate signature choices (including identity-only typed keys), and current-document recomputation. Never attach a marker beside a conflicting explicit action.
-4. Integrate signature primitive into a previewable action which surfaces affected references. Validate overload/override/partial-method and delegate-reference safety before exposing signature changes broadly. Batch role additions must avoid duplicate or unintended shared parameters.
-5. Run real analyzer and generator assertions, full solution checks after core integration, and native IDE host checks where available. This foundation's fixture tests cannot substitute for these gates.
+## Packaging proof
 
-## Explicit limitations and ownership decisions
+The package test performs a real pack, composes the packaged editor exports through MEF, checks package asset paths and PE/nuspec references, restores a consumer into a fresh isolated package cache, and builds with shared compilation disabled. A valid nested-role consumer compiles; removing its binding produces RAUN036 from the packaged analyzer without CS8032 load failures. Workspaces and composition DLLs are not shipped and do not appear in runtime dependency output.
 
-- Native Visual Studio lightbulb discovery/preview and ReSharper integration have **not** been tested. Roslyn MEF composition plus a compiler consumer build are narrower evidence.
-- Existing `RaunRoslynVersion=5.3` packaging/floor comments differ from the centrally pinned Roslyn 5.9 dependencies. Parent owns the coherent floor correction; editor stays beside generator in the same selected directory to avoid splitting selection.
-- No VSIX or new published package was introduced. No migration fixes, release, tag or push.
-- Future-contract fixtures are confined to the test project. There are no competing production definitions of the core redesign.
+This proves Roslyn composition and compiler isolation for the tested host. It does not establish Visual Studio or ReSharper lightbulb discovery, preview or application.
 
+## Verification evidence
+
+- Baseline f493024: solution build 0 warnings/errors; 1753 tests, 1746 passed, 7 skipped.
+- Foundation commits: `c23f3e6` and `b568c90`. Foundation solution check: 1783 total, 1776 passed, 7 skipped; focused suite after its review corrections: 35 passed.
+- Core-backed focused suite: 68 passed before the additional metadata-owner binding assertion. Includes compiler/analyzer assertions and real NuGet packaging/consumer checks.
+- Integrated `dotnet build Raun.slnx`: 0 warnings, 0 errors.
+- Integrated `dotnet test Raun.slnx --no-build`: 1821 total, 1814 passed, 7 expected skips, 0 failed (92 seconds), including Appointment and Aspire samples.
+- Test-first regressions cover earlier caller edits moving the target method, cross-document mappings making a saved choice unique, unsupported marker constructors/accessibility, method-group overload fallback, interface implementation signatures and trailing cancellation-token placement. Each failed before correction.
+- Independent review examined the foundation and combined providers. Material findings received behavioral regression tests and fixes; final follow-up verdict: sound with the documented refusal boundaries; no remaining blocking findings.
+
+## Explicit boundaries
+
+- Native Visual Studio and ReSharper host validation has not been performed. No VSIX or separate editor package was introduced.
+- A missing role on a metadata-only/generated owner is refused: raw Link cannot add an absent schema role. The core owner approved this safety boundary instead of implicitly deriving and retargeting an action. A user-owned derived action can be authored explicitly. Existing declared metadata-owner roles are supported.
+- Unknown runtime-fluent mappings and opaque strings are not guessed. Plain string returns lack typed-key metadata and are unsupported.
+- Existing correct role bindings exclude that parameter from automatic reuse for another missing role. Additional zero-candidate roles receive separate parameter proposals.
+- Unsafe signature shapes are refused rather than fabricated. Caller arguments, domain setup and external API changes remain the user's responsibility.
+- `RaunRoslynVersion=5.3` package-folder/floor comments differ from centrally pinned Roslyn 5.9 dependencies. The integration owner owns the coherent floor correction; editor and generator deliberately remain together in the existing selected directory.
+- No migration fixes, release, tag, push or publication. Primitive syntax tests retain isolated fixture definitions; provider tests use the real runtime, facade and analyzer.

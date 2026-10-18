@@ -11,5 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Raun.CodeFixes.Test" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Raun.Generator/Raun.Generator.csproj" PrivateAssets="all" />
+  </ItemGroup>
 </Project>
-
