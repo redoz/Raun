@@ -328,6 +328,11 @@ function render(name,data){const file=path.join(out,name+'.html');fs.writeFileSy
  await page.waitForTimeout(1000);
  assert.ok(await titleOpacity()<.3,'Resting on the timing area fades step text');
  assert.ok(await page.evaluate(()=>Number(getComputedStyle(document.querySelector('[data-step="flow-0"] .gantt-bar')).opacity))>.05,'Timing bars stay visible while text fades');
+ const steadyOpacity=await page.evaluate(()=>['.scenario-status','.step-offset','.step-duration'].map(selector=>{
+  const node=document.querySelector('[data-step="flow-0"] .step-head '+selector);let opacity=1;
+  for(let n=node;n && n!==document.body;n=n.parentElement)opacity*=Number(getComputedStyle(n).opacity);
+  return [selector,opacity];}));
+ for(const [selector,opacity] of steadyOpacity)assert.ok(opacity>.9,'The step node and its timings do not fade with the text: '+selector+' '+opacity);
  const titleText=await page.evaluate(()=>{const text=document.createRange();text.selectNodeContents(document.querySelector('[data-step="flow-2"] .dn'));const box=text.getBoundingClientRect();return {x:box.left+4,y:(box.top+box.bottom)/2};});
  await page.mouse.move(titleText.x,titleText.y);await page.waitForTimeout(400);
  assert.ok(await titleOpacity()>.9,'Pointing at a step title brings the text back');

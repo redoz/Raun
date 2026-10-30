@@ -572,9 +572,10 @@
   .gantt-wait{position:absolute;inset-block:0;pointer-events:none;opacity:.35;background:repeating-linear-gradient(135deg,var(--muted) 0 1px,transparent 1px 4px)}
   .gantt-wait.is-hovered{opacity:.6}
   :root.timing-off :is(.gantt-bar,.gantt-wait,.gantt-joins){visibility:hidden}
-  /* gantt focus: resting on the timing fades step text after a beat (back at once on leave) */
-  .scenario-drill .step-head>*{transition:opacity .2s ease}
-  :root:not(.timing-off) .scenario-drill.gantt-focus .step-head>*{opacity:.2;transition:opacity .3s ease .5s}
+  /* gantt focus: resting on the timing fades step text after a beat (back at once on leave); the
+     step node and its timings stay, since they are what the bars are read against */
+  .scenario-drill .step-head>:is(.stw,.dn),.scenario-drill .step-evidence{transition:opacity .2s ease}
+  :root:not(.timing-off) .scenario-drill.gantt-focus :is(.step-head>:is(.stw,.dn),.step-evidence){opacity:.2;transition:opacity .3s ease .5s}
   .step-head .step-duration{display:inline-block;min-width:48px;text-align:right}
   .step-prerequisites{grid-row:4;display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 9px;grid-column:3/-1;margin-top:6px;color:var(--muted);font:12px/1.5 var(--sans);min-width:0}
   .predecessor-link{background:none;border:0;padding:0;color:var(--ink);text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:2px;font:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
