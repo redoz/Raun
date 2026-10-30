@@ -103,6 +103,14 @@ function render(name,data){const file=path.join(out,name+'.html');fs.writeFileSy
  for(const width of [1200,560]){
   await page.setViewportSize({width,height:1100});
   assert.ok(await notedRow.evaluate(row=>{const track=row.querySelector('.gantt-track').getBoundingClientRect(),note=row.querySelector('.step-notes').getBoundingClientRect();return track.top<=note.top && track.bottom>=note.bottom;}),'Non-matrix timing backgrounds include multiline notes');
+  // Sync markers sit in the middle of their row's timing band, which a note makes taller than the heading.
+  await page.waitForFunction(()=>document.querySelector('.gantt-join-marker[data-source-step="flow-0"]'));
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const centring=await page.evaluate(()=>Array.from(document.querySelectorAll('.gantt-join-marker'),marker=>{
+   const box=marker.getBoundingClientRect(),track=document.querySelector('.step-entry[data-step="'+marker.dataset.sourceStep+'"] .gantt-track').getBoundingClientRect();
+   return {step:marker.dataset.sourceStep,offset:(box.top+box.bottom)/2-(track.top+track.bottom)/2};}));
+  assert.equal(centring.length,2);
+  for(const {step,offset} of centring)assert.ok(Math.abs(offset)<=1,'Sync marker is centred on its row at width '+width+': '+step+' off by '+offset);
  }
  await notedRow.locator('.step-logs-toggle').click();await notedRow.evaluate(async row=>{await row.stepAnimation?.finished;});
  assert.ok(await notedRow.evaluate(row=>row.querySelector('.gantt-track').getBoundingClientRect().bottom<=row.querySelector('.step-body').getBoundingClientRect().top),'Expanded logs remain outside the summary timing background');

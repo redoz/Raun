@@ -2363,9 +2363,11 @@
             const release=track.left-origin.left+track.width*Math.max(0,Math.min(1,latest/scale));
             const queued=Number.isFinite(latest) && start-release>=3,x=queued ? release : start;
             const marks=[...sources,row].map(participant=>{
-              const head=participant.querySelector('.step-head').getBoundingClientRect();
+              // Centred on the row's timing band (the bar and sync line span it), not the heading,
+              // which sits high in the band once a note adds lines below it.
+              const box=participant.querySelector('.gantt-track').getBoundingClientRect();
               const source=byId.get(participant.dataset.step);
-              return {source,y:(head.top+head.bottom)/2-origin.top,box:participant.querySelector('.gantt-track').getBoundingClientRect(),
+              return {source,y:(box.top+box.bottom)/2-origin.top,box,
                 kind:participant===row ? 'join' : latest!==-Infinity && end(source)===latest ? 'last' : 'finished'};
             });
             return {join,drawn:{x,start,queued,track,marks}};
