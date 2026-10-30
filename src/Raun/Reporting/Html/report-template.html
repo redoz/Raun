@@ -234,7 +234,7 @@
   .message-resource{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;text-decoration-line:underline;text-decoration-style:solid;text-decoration-color:color-mix(in srgb,var(--resource-color,var(--muted)) 50%,var(--muted));text-underline-offset:2px;text-decoration-thickness:1px}
   .message-resource:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   .message-resource.hl{background:var(--ink);color:var(--surface)}
-  .resource-hover{position:fixed;inset:auto;margin:0;z-index:100;display:block;width:fit-content;min-width:min(220px,calc(100vw - 24px));max-width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:10px;background:var(--surface);color:var(--ink);border:1px solid var(--border-strong);box-shadow:0 6px 24px #0003;font:12px/1.4 var(--sans);text-align:left;white-space:normal}
+  .resource-hover{position:fixed;inset:auto;margin:0;z-index:100;display:block;width:fit-content;min-width:min(420px,calc(100vw - 24px));max-width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:10px;background:var(--surface);color:var(--ink);border:1px solid var(--border-strong);box-shadow:0 6px 24px #0003;font:12px/1.4 var(--sans);text-align:left;white-space:normal}
   .resource-hover-title{display:flex;align-items:baseline;gap:6px;white-space:nowrap;font-weight:600;font-size:13px}
   .resource-hover-type{max-width:50%;flex:none;overflow:hidden;text-overflow:ellipsis}
   .resource-hover-id{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font:12px var(--mono)}
@@ -243,7 +243,7 @@
   .resource-json-key{color:color-mix(in srgb,var(--ph-given) 75%,var(--ink))}.resource-json-string{color:color-mix(in srgb,var(--ph-then) 75%,var(--ink))}.resource-json-number,.resource-json-boolean{color:color-mix(in srgb,var(--ph-when) 75%,var(--ink))}.resource-json-null,.resource-json-punctuation{color:var(--muted)}
   .resource-json-token:hover{background:var(--surface-hover);box-shadow:0 1px 0 currentColor}.resource-json-token:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
   .resource-hover [data-copy-state="copied"]{background:var(--pass-bg);color:var(--pass-text)}.resource-hover [data-copy-state="failed"]{background:var(--fail-bg);color:var(--fail-text)}
-  .resource-hover-actions{align-items:center}.resource-hover-actions .resource-copy-object{display:inline-flex;align-items:center;justify-content:center;padding:5px;color:var(--muted);margin-left:auto}.resource-copy-object svg{fill:none;stroke:currentColor;stroke-width:1.25}
+  .resource-hover-actions{align-items:center;flex-wrap:wrap}.resource-hover-actions .resource-copy-status{margin-right:auto;color:var(--muted)}
   .resource-copy-status{width:66px;flex:none;color:var(--muted);font-size:11px}
   .resource-hover-event{display:block;margin-top:6px;color:var(--muted)}
   .resource-hover-empty,.resource-hover-truncated{display:block;margin:8px 0;color:var(--muted)}
@@ -2065,12 +2065,15 @@
           (chip.dataset.resourceEvent ? '<span class="resource-hover-event">'+esc(chip.dataset.resourceEvent)+'</span>' : '')+
           (captured===null ? '<span class="resource-hover-empty">No captured data</span>' : '<pre>'+display+'</pre>')+
           (truncated ? '<span class="resource-hover-truncated">Captured data is truncated</span>' : '')+
-          '<span class="resource-hover-actions"><button type="button" data-resource-copy="id">Copy ID</button><span class="resource-copy-status" role="status" aria-live="polite"></span><button type="button" class="resource-copy-object" data-resource-copy="data" aria-label="Copy entire object" title="Copy entire object"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1"/><path d="M3 11H2V2h8v1"/></svg></button></span>';
-        const copyId=card.querySelector('[data-resource-copy="id"]'),copyData=card.querySelector('[data-resource-copy="data"]');
-        copyData.disabled=captured===null;
+          '<span class="resource-hover-actions"><span class="resource-copy-status" role="status" aria-live="polite"></span>'+
+          '<button type="button" data-resource-copy="id" title="Copy the resource key">Copy ID</button>'+
+          '<button type="button" data-resource-copy="label" title="Copy the readable label">Copy label</button>'+
+          '<button type="button" data-resource-copy="data" title="Copy the captured object">Copy JSON</button></span>';
+        const copyId=card.querySelector('[data-resource-copy="id"]'),copyLabel=card.querySelector('[data-resource-copy="label"]'),copyData=card.querySelector('[data-resource-copy="data"]');
+        copyData.disabled=captured===null;copyLabel.disabled=!resource.label;
         for(const button of card.querySelectorAll('[data-resource-copy]'))button.addEventListener("click",async event=>{
           event.stopPropagation();
-          const value=button===copyId ? String(resource.key) : button===copyData ? formatResourceSnapshot(captured,true) : button.getAttribute("data-copy-text");
+          const value=button===copyId ? String(resource.key) : button===copyLabel ? resource.label : button===copyData ? formatResourceSnapshot(captured,true) : button.getAttribute("data-copy-text");
           if(value===null)return;
           clearTimeout(button.copyFeedbackTimer);
           if(button.copyFeedbackTitle===undefined)button.copyFeedbackTitle=button.getAttribute("title");

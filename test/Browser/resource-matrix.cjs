@@ -466,7 +466,7 @@ const renderFixture = (name, data) => {
     await value.focus();await value.press('Enter');
     assert.equal(await page.evaluate(()=>window.resourceCopies.at(-1)),valueText,'Keyboard activation copies a raw string value');
     const beforeCopy=await inspector.boundingBox();
-    await inspector.getByRole('button',{name:'Copy entire object'}).click();
+    await inspector.getByRole('button',{name:'Copy JSON'}).click();
     const whole=await page.evaluate(()=>window.resourceCopies.at(-1));
     assert.deepEqual(JSON.parse(whole),JSON.parse(editEffect.data),'Whole object copy retains complete captured evidence');
     assert.ok(whole.includes('\n'),'Whole object copy is formatted JSON');

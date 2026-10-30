@@ -280,6 +280,31 @@ test('resource hover shows captured reference data, preserves highlighting and c
  dispatchDocument('keydown',chip,'Escape');assert.equal(p.querySelector('.resource-hover'),null);
 });
 
+test('resource hover offers copy ID, label and JSON side by side, and is wide enough to read',async()=>{
+ const copied=[];scope.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+ const labelled={...resource,id:'labelled',label:'Alice Andersson'};
+ const current=step('copy',{text:'Alice',parts:[{text:'Alice',resourceId:labelled.id,data:'{"name":"Alice"}'}]});
+ const p=scope.buildScenarioDrill({...scenario,resources:[labelled],steps:[current]});
+ p.querySelector('[data-message-resource]').dispatch('mouseover');
+ const card=p.querySelector('.resource-hover');
+ const buttons=card.querySelector('.resource-hover-actions').querySelectorAll('button');
+ assert.deepEqual(buttons.map(b=>b.getAttribute('data-resource-copy')),['id','label','data']);
+ assert.deepEqual(buttons.map(nodeText),['Copy ID','Copy label','Copy JSON']);
+ for(const button of buttons)button.dispatch('click');await new Promise(setImmediate);
+ assert.deepEqual(copied,[labelled.key,'Alice Andersson',JSON.stringify({name:'Alice'},null,2)]);
+ dispatchDocument('keydown',card,'Escape');
+
+ const unlabelled=step('plain',{text:'Seed',parts:[{text:'Seed',resourceId:resource.id}]});
+ const q=scope.buildScenarioDrill({...scenario,steps:[unlabelled]});
+ q.querySelector('[data-message-resource]').dispatch('mouseover');
+ assert.ok(q.querySelector('[data-resource-copy="label"]').disabled,'nothing to copy without a label');
+ dispatchDocument('keydown',q.querySelector('.resource-hover'),'Escape');
+
+ const rule=template.match(/\.resource-hover\{[^}]*\}/)[0];
+ assert.match(rule,/max-width:min\(640px,/);
+ assert.match(rule,/min-width:min\(420px,/);
+});
+
 test('identity-only resource focus never borrows data from another reference',()=>{
  const other={...resource,id:'other'};
  const current=step('focus',{text:'id',parts:[{text:'id',resourceId:resource.id}]});
