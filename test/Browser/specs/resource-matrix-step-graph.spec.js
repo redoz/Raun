@@ -1,0 +1,135 @@
+// The step graph beside the matrix: each step's timing strip, and the prerequisite links between
+// steps. Links must follow the recorded prerequisites exactly: forks, joins, guarded branches,
+// nesting, and long chains, without inventing links between siblings or through merges.
+const { test, expect } = require('../support/fixtures');
+const {
+  SAMPLE,
+  NESTED_PREREQUISITES,
+  scenarioNamed,
+  withScenarios,
+  nestedDependencyScenario,
+  longChainScenario,
+} = require('../support/resource-matrix');
+
+test.use({ viewport: { width: 1400, height: 1000 } });
+
+/** Renders a report holding only `scenario`, opens its card, and returns the report page. */
+async function openScenario(openReport, sample, scenario, name) {
+  const report = await openReport({ model: withScenarios(sample, scenario), name });
+  await report.card(scenario.displayName).open();
+  return report;
+}
+
+/** Every prerequisite link on the page (or under `scope`) as [from, to] step indexes. */
+const prerequisiteLinks = (page, scope = '') =>
+  page
+    .locator(`${scope} .predecessor-link`)
+    .evaluateAll((links) => links.map((link) => [Number(link.dataset.from), Number(link.dataset.to)]));
+
+/** The left edge of every visible step status square. */
+const statusSquareLefts = (page) =>
+  page
+    .locator('.step-head > .scenario-status')
+    .evaluateAll((nodes) =>
+      nodes.filter((node) => node.getBoundingClientRect().height > 0).map((node) => node.getBoundingClientRect().left),
+    );
+
+/** The left edge and width of every step title. */
+const titleSpans = (page) =>
+  page
+    .locator('.step-entry .dn')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => ({ left: node.getBoundingClientRect().left, width: node.getBoundingClientRect().width })),
+    );
+
+test.describe('parallel arrange', () => {
+  const openParallel = (openReport, sample) =>
+    openScenario(openReport, sample, scenarioNamed(sample, SAMPLE.parallelArrange), 'step-timing');
+
+  test('has a timing strip per ordinary step, and prerequisites that keep the fork and join', async ({
+    openReport,
+    sample,
+    page,
+  }) => {
+    await openParallel(openReport, sample);
+
+    await expect(page.locator('.step-entry:not(.step-lifecycle) .step-gantt')).toHaveCount(5);
+    // Links from step 0 (the lifecycle setup) are left out: every step depends on it.
+    const links = (await prerequisiteLinks(page, '.step-entry:not(.step-lifecycle)')).filter(([from]) => from !== 0);
+    expect(links, 'named prerequisites keep the fork and join, with no sibling links').toEqual([
+      [1, 2],
+      [1, 3],
+      [2, 4],
+      [3, 4],
+      [4, 5],
+    ]);
+  });
+
+  test('keeps the status squares of all steps in one column', async ({ openReport, sample, page }) => {
+    await openParallel(openReport, sample);
+
+    const lefts = await statusSquareLefts(page);
+    for (const left of lefts) expect(left).toBe(lefts[0]);
+  });
+
+  test('does not move step titles while tracing prerequisites', async ({ openReport, sample, page }) => {
+    await openParallel(openReport, sample);
+    const before = await titleSpans(page);
+
+    await page.locator('.step-gantt').nth(2).hover();
+
+    expect(await titleSpans(page)).toEqual(before);
+    await page.screenshot({ path: test.info().outputPath('step-timing.png'), fullPage: true });
+  });
+});
+
+for (const name of [SAMPLE.priorityBooking, SAMPLE.bookingOutcomes]) {
+  test(`'${name}' groups its if/switch arms, folds untaken ones and keeps every real prerequisite`, async ({
+    openReport,
+    sample,
+    page,
+  }) => {
+    const scenario = scenarioNamed(sample, name);
+    await openScenario(
+      openReport,
+      sample,
+      scenario,
+      `step-branches-${scenario.scenarioId.replaceAll(/[^a-z0-9]/gi, '-')}`,
+    );
+
+    expect(
+      await page.locator('.flow-branch').count(),
+      'real if/switch arms have branch regions',
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      await page.locator('.flow-toggle[aria-expanded="false"]').count(),
+      'untaken branches are folded',
+    ).toBeGreaterThan(0);
+    // A value merge that did not fail only joins arms; links pass through it rather than to it.
+    const transparent = new Set(
+      scenario.steps.filter((step) => step.isValueMerge && step.status !== 'failed').map((step) => step.index),
+    );
+    const expected = scenario.steps.flatMap((step) =>
+      step.dependsOn.filter((from) => !transparent.has(from)).map((from) => [from, step.index]),
+    );
+    expect(
+      await prerequisiteLinks(page),
+      'guard, ordering and branch prerequisites stay, without synthetic merge links',
+    ).toEqual(expected);
+  });
+}
+
+test('nested forks and joins keep every actual prerequisite link', async ({ openReport, sample, page }) => {
+  await openScenario(openReport, sample, nestedDependencyScenario(sample), 'step-dependencies-nested');
+
+  expect(await prerequisiteLinks(page)).toEqual(
+    NESTED_PREREQUISITES.flatMap((sources, to) => sources.map((from) => [from, to])),
+  );
+});
+
+test('a 30-step chain gets one link per edge and a timing strip per step', async ({ openReport, sample, page }) => {
+  await openScenario(openReport, sample, longChainScenario(sample), 'step-timing-wide');
+
+  await expect(page.locator('.predecessor-link'), 'prerequisite controls scale with actual edges').toHaveCount(29);
+  await expect(page.locator('.step-gantt'), 'every step keeps the same bounded time axis').toHaveCount(30);
+});

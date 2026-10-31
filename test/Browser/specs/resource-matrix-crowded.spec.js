@@ -1,0 +1,280 @@
+// Failures, and scenarios with more lanes than fit. Thirteen lanes (the crowded fixture) fold into
+// one activity column; the activity column opens the full lanes in a popover laid over the card.
+// The viewer can also fold or unfold the lanes with a card tool, and that choice is remembered.
+const { expectNear } = require('../support/layout');
+const { test, expect } = require('../support/fixtures');
+const { MATRIX_VIEWPORT, WIDE_VIEWPORT, failureFixture, crowdedFixture } = require('../support/resource-matrix');
+const {
+  laneColors,
+  cardSize,
+  lanesOverlayAlignment,
+  lanesDistanceFromCard,
+  appBarHitBesideLanes,
+  recordScrollPositions,
+  recordedScrollPositions,
+  settledScrollLeft,
+  clickTwiceAtOnce,
+  nextFrames,
+} = require('../support/resource-matrix-measure');
+
+test.use({ viewport: MATRIX_VIEWPORT });
+
+test('a failed step still opens its evidence by itself beside the matrix', async ({ openReport, sample, page }) => {
+  await openReport({ model: failureFixture(sample), name: 'resource-matrix-failure' });
+
+  await expect(page.locator('.step-entry.status-failed.open .exc')).toBeVisible();
+  await page.locator('.card').screenshot({ path: test.info().outputPath('resource-matrix-failure.png') });
+});
+
+/** The crowded fixture, opened; with its scenario model and the locators the checks use. */
+async function openCrowded(openReport, sample, page) {
+  const model = crowdedFixture(sample);
+  await openReport({ model, name: 'resource-matrix-crowded' });
+  const scenario = model.scenarios[0];
+  const lanes = page.getByRole('dialog', { name: `Resource lanes for ${scenario.displayName}` });
+  return { scenario, lanes, scroller: lanes.locator('.matrix-scroll') };
+}
+
+/** Clicks the first activity cell that shows a count, which opens the lanes popover. */
+async function openLanes(page, lanes) {
+  await page.locator('.matrix-summary').filter({ hasText: /[0-9]/ }).first().click();
+  await expect(lanes, 'activity opens a resource lane popover').toBeVisible();
+}
+
+/** The popover lies exactly over the card (within 2px), row for row, with no scroll of its own. */
+async function expectLanesOverCard(lanes) {
+  const geometry = await lanesOverlayAlignment(lanes);
+  const detail = JSON.stringify(geometry);
+  expectNear(geometry.top, 0, { under: 2 }, `the overlay sits on the scenario: ${detail}`);
+  expectNear(geometry.height, 0, { under: 2 }, `the overlay matches the scenario's height: ${detail}`);
+  for (const row of geometry.rows) {
+    expectNear(row.top, 0, { under: 2 }, `overlay lanes stay aligned with the step rows: ${detail}`);
+    expectNear(row.height, 0, { under: 2 }, `overlay lanes stay aligned with the step rows: ${detail}`);
+  }
+  expect(geometry.verticalOverflow, 'the overlay has no separate vertical scroll').toBeLessThan(2);
+}
+
+/** Waits until the popover has followed the card again (its `edge` within 2px of the card's). */
+const lanesFollowCard = (page, edge) =>
+  expect.poll(async () => (await lanesDistanceFromCard(page))[edge]).toBeLessThan(2);
+
+const reportScroller = (page) => page.locator('.report-view:has(>.tests-narrative)');
+
+test('crowded lanes fold into one activity column', async ({ openReport, sample, page }) => {
+  await openCrowded(openReport, sample, page);
+  await expect(page.locator('.matrix-compact')).toHaveCount(1);
+});
+
+test('the lanes popover stays laid over the card while the report scrolls and steps open', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  const { lanes } = await openCrowded(openReport, sample, page);
+  const firstStepToggle = page.locator('.card .scenario-scroll .step-logs-toggle').first();
+  await openLanes(page, lanes);
+  await expectLanesOverCard(lanes);
+
+  await test.step('scrolling the report moves the popover with the card, never over the app bar', async () => {
+    await reportScroller(page).evaluate((node) => (node.scrollTop += 180));
+    await lanesFollowCard(page, 'top');
+    await expectLanesOverCard(lanes);
+    expect(await appBarHitBesideLanes(lanes), 'the scrolling overlay cannot cover the toolbar').toBe(true);
+  });
+  await test.step("opening and closing a step's logs resizes the popover with the card", async () => {
+    await firstStepToggle.focus();
+    await page.keyboard.press('Enter');
+    await lanesFollowCard(page, 'height');
+    await expectLanesOverCard(lanes);
+    await firstStepToggle.focus();
+    await page.keyboard.press('Enter');
+    await lanesFollowCard(page, 'height');
+  });
+  await test.step('scrolling back brings it back to the top of the card', async () => {
+    await reportScroller(page).evaluate((node) => (node.scrollTop = 0));
+    await lanesFollowCard(page, 'top');
+  });
+});
+
+test('opening the lanes does not change the main report layout', async ({ openReport, sample, page }) => {
+  const { lanes } = await openCrowded(openReport, sample, page);
+  const sizeBefore = await cardSize(page.locator('.card'));
+
+  await openLanes(page, lanes);
+
+  expect(await cardSize(page.locator('.card'))).toEqual(sizeBefore);
+});
+
+test('the popover keeps every lane, and a lane in it can be selected and cleared', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  const { scenario, lanes } = await openCrowded(openReport, sample, page);
+  await openLanes(page, lanes);
+  const lane = lanes.locator('.matrix-resource').first();
+
+  await expect(lanes.locator('.matrix-resource'), 'every resource identity is there').toHaveCount(
+    scenario.resources.length,
+  );
+  await lane.click();
+  await expect(lane).toHaveAttribute('aria-pressed', 'true');
+  await lane.click();
+  await expect(lane, 'clicking the same lane clears its selection').toHaveAttribute('aria-pressed', 'false');
+});
+
+test('the popover gives every lane its own colour and scrolls sideways', async ({ openReport, sample, page }) => {
+  const { scenario, lanes, scroller } = await openCrowded(openReport, sample, page);
+  await openLanes(page, lanes);
+
+  const colors = await laneColors(lanes.locator('.matrix-resource'));
+  expect(new Set(colors).size, 'resource colours do not wrap around the palette').toBe(scenario.resources.length);
+  expect(await scroller.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+});
+
+test.describe('the arrow buttons of the popover', () => {
+  async function openLanesWithSelection(openReport, sample, page) {
+    const { lanes, scroller } = await openCrowded(openReport, sample, page);
+    await openLanes(page, lanes);
+    const lane = lanes.locator('.matrix-resource').first();
+    await lane.click();
+    return {
+      lane,
+      scroller,
+      columnWidth: await lane.evaluate((node) => node.getBoundingClientRect().width),
+      right: lanes.getByRole('button', { name: 'Scroll resource lanes right' }),
+      left: lanes.getByRole('button', { name: 'Scroll resource lanes left' }),
+    };
+  }
+
+  test('scroll one whole column per press, animated, keeping the selection', async ({ openReport, sample, page }) => {
+    const { lane, scroller, columnWidth, right, left } = await openLanesWithSelection(openReport, sample, page);
+    await recordScrollPositions(scroller);
+
+    await right.click();
+    await expect(lane, 'scrolling keeps the selected resource').toHaveAttribute('aria-pressed', 'true');
+    expect(await settledScrollLeft(scroller), 'right advances exactly one whole column').toBe(columnWidth);
+    const passed = await recordedScrollPositions(scroller);
+    expect(
+      passed.some((offset) => offset > 0 && offset < columnWidth),
+      'the scroll animates through positions in between',
+    ).toBe(true);
+
+    await left.click();
+    expect(await settledScrollLeft(scroller), 'left returns exactly one whole column').toBe(0);
+  });
+
+  test('move a whole column at once when reduced motion is preferred', async ({ openReport, sample, page }) => {
+    const { scroller, columnWidth, right } = await openLanesWithSelection(openReport, sample, page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    await right.click();
+
+    expect(await scroller.evaluate((node) => node.scrollLeft)).toBe(columnWidth);
+  });
+
+  test('count every press, however fast', async ({ openReport, sample, page }) => {
+    const { scroller, columnWidth, right, left } = await openLanesWithSelection(openReport, sample, page);
+
+    await clickTwiceAtOnce(right);
+    expect(await settledScrollLeft(scroller), 'two rapid presses move two columns').toBe(columnWidth * 2);
+    await clickTwiceAtOnce(left);
+    expect(await settledScrollLeft(scroller), 'two rapid left presses come back as far').toBe(0);
+  });
+});
+
+test('Escape dismisses the popover and gives focus back to the activity column', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  const { lanes } = await openCrowded(openReport, sample, page);
+  await openLanes(page, lanes);
+
+  await lanes.locator('.matrix-event').first().focus();
+  await page.keyboard.press('Escape');
+
+  await expect(page.locator('.matrix-lanes-popover:popover-open')).toHaveCount(0);
+  expect(
+    await page.locator('.matrix-summary').evaluateAll((nodes) => nodes.some((node) => node === document.activeElement)),
+    'dismissal restores keyboard focus',
+  ).toBe(true);
+});
+
+test('a click outside dismisses the popover without stealing focus', async ({ openReport, sample, page }) => {
+  await openCrowded(openReport, sample, page);
+  await page.locator('.matrix-summary-header').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.matrix-lanes-popover:popover-open')).toHaveCount(1);
+
+  await page.locator('.tests-class-name').click();
+
+  await expect(page.locator('.matrix-lanes-popover')).toHaveCount(0);
+  await expect(page.locator('.tests-class-name')).toBeFocused();
+});
+
+test.describe('the lanes toggle', () => {
+  const toggle = (page) => page.locator('.card-tools .matrix-toggle');
+  const inlineLanes = (page) => page.locator('.card .matrix-resource:visible');
+  /** Lets the report use all of a wide window. */
+  const unlimitedWidth = (page) => page.locator('.tests-narrative').evaluate((node) => (node.style.maxWidth = 'none'));
+
+  /** Expanded lanes are all inline and, when they do not fit, scroll the card sideways. */
+  async function expectExpandedLanesScroll(page, scenario) {
+    const size = await page.locator('.card .scenario-scroll').evaluate((node) => ({
+      scroll: node.scrollWidth,
+      client: node.clientWidth,
+    }));
+    expect(size.scroll, `expanded lanes that do not fit scroll sideways: ${JSON.stringify(size)}`).toBeGreaterThan(
+      size.client,
+    );
+    await expect(inlineLanes(page), 'every lane is inline while expanded').toHaveCount(scenario.resources.length);
+  }
+
+  test('with room, lanes are inline; folding them is remembered, and an unfold holds when room shrinks', async ({
+    openReport,
+    sample,
+    page,
+  }) => {
+    const { scenario } = await openCrowded(openReport, sample, page);
+    await page.setViewportSize(WIDE_VIEWPORT);
+    await unlimitedWidth(page);
+
+    await expect(page.locator('.matrix-compact')).toHaveCount(0);
+    await expect(inlineLanes(page), 'lanes return inline when there is room').toHaveCount(scenario.resources.length);
+    // The viewer can fold lanes that fit (room for the steps) and unfold lanes that do not (scrolling).
+    await expect(toggle(page)).toHaveAttribute('aria-label', 'Collapse resources');
+    await toggle(page).click();
+    await expect(page.locator('.matrix-compact')).toHaveCount(1);
+    await expect(page.locator('.card'), 'folding the lanes keeps the scenario open').not.toHaveClass(/\bcollapsed\b/);
+    await expect(toggle(page)).toHaveAttribute('aria-label', 'Expand resources');
+
+    await page.reload();
+    await unlimitedWidth(page);
+    await expect(
+      page.locator('.matrix-compact'),
+      'folded lanes stay folded after a reload, even with room',
+    ).toHaveCount(1);
+
+    await toggle(page).click();
+    await expect(page.locator('.matrix-compact')).toHaveCount(0);
+    await page.setViewportSize(MATRIX_VIEWPORT);
+    await nextFrames(page);
+    expect(await page.locator('.matrix-compact').count(), 'an explicit unfold holds when the room shrinks').toBe(0);
+    await expectExpandedLanesScroll(page, scenario);
+  });
+
+  test('without a stored choice, lanes that do not fit fold by themselves and can be unfolded', async ({
+    openReport,
+    sample,
+    page,
+  }) => {
+    const { scenario } = await openCrowded(openReport, sample, page);
+
+    await expect(page.locator('.matrix-compact')).toHaveCount(1);
+    await expect(toggle(page)).toHaveAttribute('aria-label', 'Expand resources');
+    await toggle(page).click();
+    await expect(page.locator('.matrix-compact')).toHaveCount(0);
+    await expectExpandedLanesScroll(page, scenario);
+  });
+});

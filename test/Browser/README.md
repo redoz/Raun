@@ -1,43 +1,67 @@
-# Resource matrix browser checks
+# Report JavaScript tests
 
-The browser checks load the default report with real AppointmentTests data.
-The CI and release workflows run them before packing. Install the pinned tools with `npm ci` in this directory, then `npx playwright install chromium`.
-The checks require Node.js, the Playwright module, and its Chromium browser. These are development
-tools only. The shipped report is self-contained and has no JavaScript dependencies.
-If Playwright is installed elsewhere, expose it through NODE_PATH. To use an existing Chromium
-executable, set PLAYWRIGHT_CHROMIUM_EXECUTABLE to its path.
+Tests for the self-contained HTML report (`src/Raun/Reporting/Html/report-template.html`). The tools
+here are for development only; the shipped report has no JavaScript dependencies.
 
-Generate a sample report with the normal AppointmentTests command plus --report-html, then run:
+| Folder     | What                                                                                                  | Runs with                           |
+| ---------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `specs/`   | Browser tests: the real report in headless Chromium, filled with the AppointmentTests sample's data   | `npm test` (Playwright Test)        |
+| `unit/`    | Unit tests: slices of the template's script run in Node against a small fake DOM                      | `npm run test:unit` (`node --test`) |
+| `support/` | Shared pieces of the browser tests: fixtures, report page objects, layout measuring, fixture builders |                                     |
+| `tools/`   | `report-perf.js`, a load-time profiler; it measures, it does not assert                               | `node tools/report-perf.js`         |
 
-    node test/Browser/resource-matrix.cjs /absolute/path/to/raun-report.html
-    node test/Browser/scenario-flow.cjs /absolute/path/to/raun-report.html
+## How a browser test gets its report
 
-An optional second argument selects the output directory. The default is artifacts/resource-matrix.
-The command preserves every sample row and its order, and it checks ordinary lists for no-resource
-scenarios. It also verifies resource selection, captured snapshots, detail expansion, grouping,
-failure evidence, and mobile access to the resource columns. It writes previews and screenshots
-to the output directory.
+The tests never run Raun. The AppointmentTests sample produces a report once; `support/report-file.js`
+takes the model JSON out of it and writes it into the report template **in this checkout**. So a run
+always checks the current template against real sample results. Tests that need a case the sample
+does not have (a failure, a crowded scenario) copy the sample model, change it, and say so in the
+fixture builder's comment; they never change the sample's own results.
 
-Failure, crowded-resource, and differing title/event snapshot cases are named fixtures
-derived from the sample. They do not change the sample's actual results.
+Each test opens its own report page, so tests do not depend on one another and can run in any order.
+An uncaught error in the page fails the test. Nothing is retried: a flaky check fails the run.
 
-`coverage-view.cjs` checks the Coverage view with the sample's own coverage: the whole-run score, the flow's
-width and type size, keyboard drill-down to source, sorting, band filtering, collector notes, and phone layout:
+## Running
 
-    node test/Browser/coverage-view.cjs /absolute/path/to/raun-report.html
+Once, in this folder:
 
-`scenario-tags.cjs` checks the tag filter with the sample's own tags: every tag offered once, card
-chips without the tag every scenario shares, either-of selection, the filter kept in and restored
-from the URL, such as `?tag=area:users`, a stale tag from another run, and phone layout:
+    npm ci
+    npx playwright install chromium
 
-    node test/Browser/scenario-tags.cjs /absolute/path/to/raun-report.html
+Produce the sample report (from the repository root):
 
-The scenario-flow checks cover the shared timing axis, observed parallel overlap, joins, nested if/switch
-branches, untaken alternatives, named prerequisites, keyboard navigation and narrow layouts.
+    dotnet run --project samples/AppointmentTests/AppointmentTests.csproj -- --report-html --results-directory "$PWD/artifacts/matrix-sample"
 
-`report-perf.cjs` profiles report loading at scale. It clones the sample's scenarios to the requested
-count, renders them with the current template, and prints time to settled, Chromium's script, layout
-and style totals, and CPU time by function. Each figure is the median over the runs. The script writes
-CPU profiles to the output directory, artifacts/report-perf by default, for inspection in DevTools:
+Then, in this folder:
 
-    node test/Browser/report-perf.cjs /absolute/path/to/raun-report.html --scenarios 300 --runs 3
+    RAUN_SAMPLE_REPORT=../../artifacts/matrix-sample/raun-report.html npm test
+    npm run test:unit
+    npm run lint
+
+`npx playwright test specs/scenario-tags.spec.js` runs one file; `--grep "phone"` runs the tests whose
+name matches. Screenshots, the rendered pages and traces of failed tests land in
+`artifacts/browser-tests`; `npx playwright show-report ../../artifacts/browser-report` opens the run's report.
+
+Environment:
+
+- `RAUN_SAMPLE_REPORT` (required for `npm test`): the sample's `raun-report.html`.
+- `RAUN_REPORT_TEMPLATE`: use another template instead of the one in `src/`. To check that a test
+  can fail, break a copy of the template and point this at it.
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE`: use an existing Chromium instead of Playwright's download.
+
+## Profiling load time
+
+    node tools/report-perf.js /absolute/path/to/raun-report.html --scenarios 300 --runs 3
+
+Clones the sample's scenarios to the requested count, renders them with the current template (or
+`--template`), and prints time to settled, Chromium's script, layout and style totals, and CPU time
+by function (medians over the runs). CPU profiles land in `--out` (default `artifacts/report-perf`)
+for a closer look in DevTools.
+
+## Writing tests here
+
+`npm run lint` runs in CI. Prettier owns the layout. ESLint limits function length (60 lines),
+statements (25), nesting depth (3) and complexity (10). When a test grows past that, name its
+parts as helpers or page objects in `support/` instead of silencing the rule. Name each test as a
+sentence about the behaviour it checks. Keep comments about _why_ a layout rule exists next to the
+check that guards it.

@@ -1,7 +1,17 @@
 {
   "name": "raun-report-browser-tests",
   "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:unit": "node --test \"unit/**/*.test.js\"",
+    "lint": "prettier --check . && eslint .",
+    "format": "prettier --write . && eslint --fix ."
+  },
   "devDependencies": {
-    "playwright": "1.61.0"
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.61.0",
+    "eslint": "10.13.0",
+    "globals": "17.13.0",
+    "prettier": "3.9.10"
   }
 }
