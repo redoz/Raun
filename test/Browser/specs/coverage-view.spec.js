@@ -128,6 +128,7 @@ test('sorting by a column orders each level and reports its direction', async ({
   const missedCounts = (
     await page.locator('.coverage-row[aria-level="3"] .coverage-cell-missed').allTextContents()
   ).map((text) => (text === '—' ? 0 : Number(text)));
+  expect(missedCounts.length, 'more than one namespace, so the order means something').toBeGreaterThan(1);
   expect(missedCounts).toEqual(missedCounts.toSorted((a, b) => b - a));
 });
 
@@ -150,7 +151,9 @@ test('a band in the flow filters the tree to scopes with branches in it, until c
   await expect(page.locator('.coverage-flow-link[aria-pressed="true"]')).toHaveCount(1);
   const rowCountFiltered = await rows(page).count();
   expect(rowCountFiltered, 'scopes without uncovered logic are hidden').toBeLessThan(rowCountUnfiltered);
-  for (const missed of await page.locator('.coverage-row[aria-level="3"] .coverage-cell-missed').allTextContents()) {
+  const missedLeft = await page.locator('.coverage-row[aria-level="3"] .coverage-cell-missed').allTextContents();
+  expect(missedLeft.length, 'some namespaces with uncovered logic are left').toBeGreaterThan(0);
+  for (const missed of missedLeft) {
     expect(missed, 'every namespace left has uncovered branches').not.toBe('—');
   }
   await saveScreenshot(page, 'band');
@@ -181,9 +184,21 @@ test('collector notes open from the caption', async ({ openReport, page }) => {
   ).toBeVisible();
 });
 
-test('on a phone the tree sits above the pane, without sideways page scrolling', async ({ openReport, page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+// The view is laid out at desktop width first and then narrowed, so it must reflow a page that is
+// already drawn (the flow redraws itself for the narrower pane).
+test('narrowed to a phone, the tree sits above the pane, without sideways page scrolling', async ({
+  openReport,
+  page,
+}) => {
   await openCoverage(openReport);
+  await waitForFlowToFillItsPane(page);
+  const desktopWidth = (await measureFlow(page)).svgWidth;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The flow redraws for the narrower pane (it keeps a minimum width and scrolls inside its figure).
+  await expect
+    .poll(async () => (await measureFlow(page)).svgWidth, 'the flow redraws for the phone')
+    .not.toBe(desktopWidth);
 
   await expectNoHorizontalPageScroll(page);
   const tree = await box(page.locator('.coverage-tree-pane'));
@@ -192,8 +207,12 @@ test('on a phone the tree sits above the pane, without sideways page scrolling',
   await saveScreenshot(page, 'mobile');
 });
 
-test('dark mode renders (screenshot for review)', async ({ openReport, page }) => {
+test('dark mode renders with the dark palette (screenshot for review)', async ({ openReport, page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await openCoverage(openReport);
+
+  await expect(rows(page).first(), 'the coverage tree renders').toBeVisible();
+  const background = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg'));
+  expect(background.trim(), 'the dark palette is in use').toBe('#0d1117');
   await saveScreenshot(page, 'dark');
 });

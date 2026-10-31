@@ -93,7 +93,7 @@ test('clearing the filter shows every scenario and takes the tags out of the URL
 }) => {
   const report = await openReport({ query: '?tag=area:users' });
 
-  await page.click('.tag-filter-clear');
+  await page.locator('.tag-filter-clear').click();
 
   expect(await report.visibleScenarioTitles()).toEqual(titlesOf(sample.scenarios));
   expect(tagsInUrl(page)).toEqual([]);

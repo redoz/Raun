@@ -10,7 +10,7 @@ const { ReportPage } = require('./report-page');
 const test = base.extend({
   // Parsed once per worker; each test gets its own copy.
   sampleModel: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures object here.
+    // Playwright requires the fixtures object as the first parameter, even when it is empty.
     async ({}, use) => {
       await use(readModel(sampleReportPath()));
     },

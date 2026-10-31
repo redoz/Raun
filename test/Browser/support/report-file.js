@@ -56,4 +56,4 @@ function writeReport(file, model, template = readTemplate()) {
   return pathToFileURL(file).href;
 }
 
-module.exports = { repositoryRoot, templatePath, sampleReportPath, readModel, readTemplate, writeReport };
+module.exports = { repositoryRoot, sampleReportPath, readModel, readTemplate, writeReport };

@@ -2,14 +2,8 @@
 // They stay hidden so titles read as prose, and fly out beside the title on hover or focus.
 const { test, expect } = require('../support/fixtures');
 const { box } = require('../support/layout');
-const { WIDE_VIEWPORT, SOURCE_URLS, sourceLinkFixture } = require('../support/resource-matrix');
-const {
-  identifierOpacity,
-  settledIdentifierOpacity,
-  identifierStyles,
-  translation,
-  identifierPlacement,
-} = require('../support/resource-matrix-measure');
+const { SAMPLE } = require('../support/sample-scenarios');
+const { WIDE_VIEWPORT, onlyScenario } = require('../support/resource-matrix');
 
 test.use({ viewport: WIDE_VIEWPORT });
 
@@ -18,8 +12,8 @@ async function openWithSourceLinks(openReport, sample, page) {
   await openReport({ model: sourceLinkFixture(sample), name: 'source-links' });
   await page.mouse.move(0, 0);
   await expect
-    .poll(async () => (await identifierStyles(page)).every((identifier) => identifier.opacity === '0'))
-    .toBe(true);
+    .poll(async () => (await identifierStyles(page)).map((identifier) => identifier.opacity), 'every identifier hides')
+    .toEqual(['0', '0']);
   const groupHeading = page.locator('.tests-class-name');
   const scenarioHead = page.locator('.card-head');
   return {
@@ -54,7 +48,9 @@ test('code identifiers are hidden 10.5px italic monospace, waiting to slide in f
 }) => {
   const { methodLink } = await openWithSourceLinks(openReport, sample, page);
 
-  for (const identifier of await identifierStyles(page)) {
+  const identifiers = await identifierStyles(page);
+  expect(identifiers, 'the class and the method identifier').toHaveLength(2);
+  for (const identifier of identifiers) {
     // The lane captions are set in the monospace face; identifiers share it.
     expect(identifier).toMatchObject({ opacity: '0', fontStyle: 'italic', fontSize: '10.5px' });
     expect(identifier.fontFamily).toBe(identifier.captionFont);
@@ -158,9 +154,89 @@ test('the method link opens its source in a new tab without toggling the scenari
   await sourceTab.waitForLoadState();
 
   expect(sourceTab.url(), 'method links navigate to the selected source line').toBe(SOURCE_URLS.method);
-  expect(
-    await page.locator('.card').getAttribute('class'),
-    'following a source link does not toggle the scenario',
-  ).toBe(cardClass);
+  await expect(page.locator('.card'), 'following a source link does not toggle the scenario').toHaveAttribute(
+    'class',
+    cardClass,
+  );
   await sourceTab.close();
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/** The current opacity of the code identifier (.report-meta) inside `owner`. */
+const identifierOpacity = (owner) => owner.locator('.report-meta').evaluate((node) => getComputedStyle(node).opacity);
+
+/** The identifier's opacity once its running animations (a fade in or out) have finished. */
+const settledIdentifierOpacity = (owner) =>
+  owner.locator('.report-meta').evaluate(async (node) => {
+    await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {})));
+    return getComputedStyle(node).opacity;
+  });
+
+/** Opacity, font style, size and family of every code identifier, and the lane caption's font family. */
+function identifierStyles(page) {
+  return page.locator('.report-meta').evaluateAll((nodes) => {
+    const captionFont = getComputedStyle(document.querySelector('.matrix-resource small')).fontFamily;
+    return nodes.map((node) => {
+      const style = getComputedStyle(node);
+      return {
+        opacity: style.opacity,
+        fontStyle: style.fontStyle,
+        fontSize: style.fontSize,
+        fontFamily: style.fontFamily,
+        captionFont,
+      };
+    });
+  });
+}
+
+/** The x and y translation of the element's transform. */
+const translation = (locator) =>
+  locator.evaluate((node) => {
+    const matrix = new DOMMatrix(getComputedStyle(node).transform);
+    return { x: matrix.m41, y: matrix.m42 };
+  });
+
+/**
+ * Where a revealed identifier sits beside the label `labelSelector` inside `owner`: the gap from the
+ * label's end to the identifier's text (after its left padding), the vertical offset between the
+ * centres of their boxes and of their text, and the height of the identifier's link.
+ */
+function identifierPlacement(owner, labelSelector) {
+  return owner.evaluate((node, selector) => {
+    const textBox = (element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect();
+    };
+    const meta = node.querySelector('.report-meta');
+    const label = node.querySelector(selector).getBoundingClientRect();
+    const metaBox = meta.getBoundingClientRect();
+    const labelText = textBox(node.querySelector(selector));
+    const codeText = textBox(node.querySelector('.report-meta [dir=ltr]'));
+    return {
+      gap: metaBox.left + parseFloat(getComputedStyle(meta).paddingLeft) - label.right,
+      centerOffset: (metaBox.top + metaBox.bottom - label.top - label.bottom) / 2,
+      textCenterOffset: (codeText.top + codeText.bottom - labelText.top - labelText.bottom) / 2,
+      linkHeight: node.querySelector('.report-meta>.leading-ellipsis').getBoundingClientRect().height,
+    };
+  }, labelSelector);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures used only by this file. Each changes the test's own copy of the sample model in place
+// and returns it (with anything else its comment names).
+
+const SOURCE_URLS = {
+  method: 'https://github.com/example/repo/blob/abc123/tests/Booking.cs#L42',
+  type: 'https://github.com/example/repo/blob/abc123/tests/Booking.cs#L12',
+};
+
+/** The travel reminder alone, with source links for its method and class (the sample has none). */
+function sourceLinkFixture(model) {
+  const scenario = onlyScenario(model, SAMPLE.travelReminder).scenarios[0];
+  scenario.sourceUrl = SOURCE_URLS.method;
+  scenario.typeSourceUrl = SOURCE_URLS.type;
+  return model;
+}

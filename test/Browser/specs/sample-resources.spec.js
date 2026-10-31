@@ -3,7 +3,8 @@
 // recording one of these would quietly hollow them out; and each check is also a behaviour of
 // Raun's resource tracking that only a real run can show.
 const { test, expect } = require('../support/fixtures');
-const { SAMPLE, scenarioNamed, effectsOf } = require('../support/resource-matrix');
+const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
+const { effectsOf } = require('../support/resource-matrix');
 
 const parsed = (effect) => (effect.data ? JSON.parse(effect.data) : {});
 const stepWithAction = (scenario, actionName) =>
@@ -32,29 +33,34 @@ test('domain actions record the effect their semantics imply', ({ sample }) => {
 });
 
 test('a reservation is one named Update of its slot', ({ sample }) => {
-  for (const step of sample.scenarios.flatMap((scenario) => scenario.steps)) {
+  const steps = sample.scenarios.flatMap((scenario) => scenario.steps);
+  const reserving = steps.filter((step) => step.effects.some((effect) => effect.actionName === 'Reserve'));
+  expect(reserving.length, 'the sample reserves slots').toBeGreaterThan(0);
+  for (const step of reserving) {
     for (const slot of step.effects.filter((effect) => effect.actionName === 'Reserve')) {
       const reservations = step.effects.filter(
         (effect) => effect.resourceId === slot.resourceId && effect.actionName === 'Reserve',
       );
-      expect(reservations.length, 'the reservation records one named Update').toBe(1);
+      expect(reservations, 'the reservation records one named Update').toHaveLength(1);
       expect(slot.effect, 'Reserve changes the slot with exclusive access').toBe('Update');
     }
   }
 });
 
 test('every booking links its patient and its reserved slot', ({ sample }) => {
-  for (const scenario of sample.scenarios) {
-    for (const step of scenario.steps) {
-      const booked = step.effects.find((effect) => effect.actionName === 'Booked');
-      if (!booked) continue;
-      const linksTo = (role) =>
-        scenario.links.some(
-          (link) => link.sourceId === booked.resourceId && link.role === role && link.targetType === role,
-        );
-      expect(linksTo('Patient'), 'Booked retains the patient link').toBe(true);
-      expect(linksTo('Slot'), 'Booked links its reserved slot').toBe(true);
-    }
+  const bookings = sample.scenarios.flatMap((scenario) =>
+    effectsOf(scenario)
+      .filter((effect) => effect.actionName === 'Booked')
+      .map((booked) => ({ scenario, booked })),
+  );
+  expect(bookings.length, 'the sample books appointments').toBeGreaterThan(0);
+  for (const { scenario, booked } of bookings) {
+    const linksTo = (role) =>
+      scenario.links.some(
+        (link) => link.sourceId === booked.resourceId && link.role === role && link.targetType === role,
+      );
+    expect(linksTo('Patient'), 'Booked retains the patient link').toBe(true);
+    expect(linksTo('Slot'), 'Booked links its reserved slot').toBe(true);
   }
 });
 
@@ -66,7 +72,7 @@ const patientOf = (scenario) => scenario.resources.find((resource) => resource.t
 test('a patient booked by registry ID is one canonical resource, whatever form it was seen in', ({ sample }) => {
   const scenario = registry(sample);
   const patients = scenario.resources.filter((resource) => resource.type === 'Patient');
-  expect(patients.length, 'registry row, domain patient and string key share one canonical resource').toBe(1);
+  expect(patients, 'registry row, domain patient and string key share one canonical resource').toHaveLength(1);
   expect(patients[0].key).toBe('pat-42');
   expect(
     scenario.resources.some((resource) => resource.type === 'RegistryPatient'),
@@ -172,58 +178,69 @@ test('step titles format optional arguments and member paths', ({ sample }) => {
 
 // Three runs of one conditional booking: the patient's choice picks one of three Then outcomes.
 // Only the booking that lands may reserve a slot, create an appointment and record lineage.
-const CONDITIONAL_BOOKINGS = [
-  { scenario: SAMPLE.bookingOutcomes, books: true, outcome: 'Then Ada has an appointment in slot 01' },
-  {
-    scenario: 'a patient whose booking waits is put on the waitlist',
-    books: false,
-    outcome: 'Then Wren is 3 on the waitlist',
-  },
-  {
-    scenario: 'a patient can decline the waitlist',
-    books: false,
-    outcome: 'Then Wren is told the patient declined the waitlist',
-  },
-];
+const LANDS = { scenario: SAMPLE.bookingOutcomes, outcome: 'Then Ada has an appointment in slot 01' };
+const WAITS = {
+  scenario: SAMPLE.waitlisted,
+  outcome: 'Then Wren is 3 on the waitlist',
+};
+const DECLINES = {
+  scenario: SAMPLE.declinesWaitlist,
+  outcome: 'Then Wren is told the patient declined the waitlist',
+};
 
-for (const { scenario: name, books, outcome } of CONDITIONAL_BOOKINGS) {
+for (const { scenario: name, outcome } of [LANDS, WAITS, DECLINES]) {
   test(`conditional booking: '${name}' takes only its own outcome`, ({ sample }) => {
-    const scenario = sample.scenarios.find((candidate) => candidate.displayName === name);
-    expect(scenario, `the sample demonstrates ${name}`).toBeTruthy();
+    const scenario = scenarioNamed(sample, name);
     const assertions = scenario.steps.filter((step) => step.phase === 'Then' && !step.isLifecycle);
     expect(
       assertions.filter((step) => step.status === 'passed').map((step) => step.displayName),
       'the patient choice selects its expected business outcome',
     ).toEqual([outcome]);
     expect(
-      assertions.filter((step) => step.status === 'not-taken').length,
+      assertions.filter((step) => step.status === 'not-taken'),
       'the other two business outcomes are not taken',
-    ).toBe(2);
+    ).toHaveLength(2);
   });
+}
 
-  test(`conditional booking: '${name}' ${books ? 'books, reserves and links' : 'leaves no booking behind'}`, ({
-    sample,
-  }) => {
-    const scenario = scenarioNamed(sample, name);
-    const attempt = scenario.steps.find((step) => step.displayName.startsWith('When trying to book'));
-    const created = attempt.effects.filter((effect) => effect.type === 'Appointment' && effect.effect === 'Create');
-    expect(created.length, 'only successful conditional booking creates an appointment').toBe(books ? 1 : 0);
+/** The step of a conditional booking that tries to book, and the appointments it created. */
+function bookingAttempt(scenario) {
+  const attempt = scenario.steps.find((step) => step.displayName.startsWith('When trying to book'));
+  const created = attempt.effects.filter((effect) => effect.type === 'Appointment' && effect.effect === 'Create');
+  return { attempt, created };
+}
+
+test(`conditional booking: '${LANDS.scenario}' books, reserves and links`, ({ sample }) => {
+  const scenario = scenarioNamed(sample, LANDS.scenario);
+  const { attempt, created } = bookingAttempt(scenario);
+  expect(created, 'the successful conditional booking creates an appointment').toHaveLength(1);
+  expect(
+    attempt.effects.filter((effect) => effect.actionName === 'Reserve'),
+    'the successful booking reserves its slot',
+  ).toHaveLength(1);
+  expect(scenario.links, 'the successful conditional booking records lineage').toHaveLength(2);
+  const appointment = created[0];
+  expect(appointment.actionName, 'conditional booking uses the same domain action as direct booking').toBe('Booked');
+  for (const type of ['Patient', 'Slot']) {
+    const target = scenario.resources.find((resource) => resource.type === type);
     expect(
-      attempt.effects.filter((effect) => effect.actionName === 'Reserve').length,
+      scenario.links.some(
+        (link) => link.sourceId === appointment.resourceId && link.targetId === target.id && link.role === type,
+      ),
+      `conditional booking records the correct ${type} endpoint`,
+    ).toBe(true);
+  }
+});
+
+for (const { scenario: name } of [WAITS, DECLINES]) {
+  test(`conditional booking: '${name}' leaves no booking behind`, ({ sample }) => {
+    const scenario = scenarioNamed(sample, name);
+    const { attempt, created } = bookingAttempt(scenario);
+    expect(created, 'only successful conditional booking creates an appointment').toHaveLength(0);
+    expect(
+      attempt.effects.filter((effect) => effect.actionName === 'Reserve'),
       'waitlisted and refused bookings do not reserve a slot',
-    ).toBe(books ? 1 : 0);
-    expect(scenario.links.length, 'only successful conditional booking records lineage').toBe(books ? 2 : 0);
-    if (!books) return;
-    const appointment = created[0];
-    expect(appointment.actionName, 'conditional booking uses the same domain action as direct booking').toBe('Booked');
-    for (const type of ['Patient', 'Slot']) {
-      const target = scenario.resources.find((resource) => resource.type === type);
-      expect(
-        scenario.links.some(
-          (link) => link.sourceId === appointment.resourceId && link.targetId === target.id && link.role === type,
-        ),
-        `conditional booking records the correct ${type} endpoint`,
-      ).toBe(true);
-    }
+    ).toHaveLength(0);
+    expect(scenario.links, 'only successful conditional booking records lineage').toHaveLength(0);
   });
 }

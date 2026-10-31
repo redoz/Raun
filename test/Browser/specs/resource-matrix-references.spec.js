@@ -2,8 +2,8 @@
 // opaque key pat-42. Its card shows how lanes are named, how step titles and logs reference
 // resources, and how a step's timing strip discloses its prerequisites.
 const { test, expect } = require('../support/fixtures');
-const { MATRIX_VIEWPORT, SAMPLE } = require('../support/resource-matrix');
-const { cardGridGeometry, mentionStyles, logReferenceStyles } = require('../support/resource-matrix-measure');
+const { SAMPLE } = require('../support/sample-scenarios');
+const { MATRIX_VIEWPORT } = require('../support/resource-matrix');
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -80,6 +80,7 @@ for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme });
 
     const mentions = await mentionStyles(titleMentions(card));
+    expect(mentions, 'all eight resource mentions are measured').toHaveLength(8);
     for (const mention of mentions) {
       const detail = JSON.stringify(mention);
       expect(mention.text, `a reference uses the normal title colour: ${detail}`).toBe(mention.normal);
@@ -142,3 +143,79 @@ test('selecting a lane marks related resources without moving headers, text or r
   await patientLane(card).click();
   expect(await cardGridGeometry(card.root), 'clearing the selection keeps the same geometry').toEqual(unselected);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/** The boxes of the card's heading row, head, lane headings and their captions, and matrix rows. */
+function cardGridGeometry(card) {
+  return card
+    .locator('.scenario-heading-row,.card-head,.matrix-resource,.matrix-resource small,.matrix-row')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    );
+}
+
+/**
+ * How each resource mention in a step title is drawn: its text colour against the title's, its
+ * underline (colour, line, style, offset, thickness), its border, and the phase word's colour and
+ * decoration. Colours are also compared as distances (sum of RGB differences) from the muted
+ * duration text: the underline's tint distance against the lane colour's own distance.
+ */
+function mentionStyles(mentions) {
+  return mentions.evaluateAll((links) => {
+    const rgb = (color) =>
+      color
+        .match(/[0-9.]+/g)
+        .slice(0, 3)
+        .map(Number)
+        .map((value) => (color.startsWith('color(srgb') ? value * 255 : value));
+    const distance = (a, b) => rgb(a).reduce((sum, value, index) => sum + Math.abs(value - rgb(b)[index]), 0);
+    return links.map((link) => {
+      const card = link.closest('.card');
+      const column = Array.from(card.querySelectorAll('.matrix-resource')).find(
+        (header) => header.dataset.resourceColumn === link.dataset.messageResource,
+      );
+      const style = getComputedStyle(link);
+      const muted = getComputedStyle(card.querySelector('.card-head .dur')).color;
+      const phase = getComputedStyle(link.closest('.dn').querySelector('.phase-given,.phase-when,.phase-then'));
+      return {
+        text: style.color,
+        normal: getComputedStyle(link.closest('.dn')).color,
+        underline: style.textDecorationColor,
+        tintDistance: distance(style.textDecorationColor, muted),
+        resourceDistance: distance(getComputedStyle(column).borderTopColor, muted),
+        line: style.textDecorationLine,
+        pattern: style.textDecorationStyle,
+        offset: style.textUnderlineOffset,
+        thickness: style.textDecorationThickness,
+        border: style.borderBottomWidth,
+        phaseText: phase.color,
+        phaseLine: phase.textDecorationLine,
+      };
+    });
+  });
+}
+
+/** How each resource reference in a log line is drawn, next to the same resource's title mention. */
+function logReferenceStyles(card) {
+  return card.locator('.logs .message-resource').evaluateAll((links) =>
+    links.map((link) => {
+      const title = Array.from(link.closest('.card').querySelectorAll('.dn .message-resource')).find(
+        (mention) => mention.dataset.messageResource === link.dataset.messageResource,
+      );
+      const style = getComputedStyle(link);
+      return {
+        color: link.style.getPropertyValue('--resource-color'),
+        titleColor: title.style.getPropertyValue('--resource-color'),
+        underline: style.textDecorationColor,
+        titleUnderline: getComputedStyle(title).textDecorationColor,
+        line: style.textDecorationLine,
+        pattern: style.textDecorationStyle,
+      };
+    }),
+  );
+}

@@ -1,7 +1,8 @@
 // Page objects for the parts of the report that several specs use.
 //
 // They only name things (which element is "the card for scenario X") and wrap interactions that
-// need care (opening a card waits for its animation). Assertions stay in the specs.
+// need care (opening a card waits for its animation; a step row or a resize has its own wait).
+// Assertions stay in the specs.
 
 class ReportPage {
   constructor(page, url) {
@@ -21,7 +22,7 @@ class ReportPage {
   }
 
   async openCoverageTab() {
-    await this.page.click('#report-tab-coverage');
+    await this.page.locator('#report-tab-coverage').click();
     await this.page.locator('.coverage-row').first().waitFor();
   }
 }
@@ -60,9 +61,20 @@ class ScenarioCard {
   }
 }
 
+/** Waits for the step row's expand/collapse animation, if one is running. */
+function stepAnimationSettled(row) {
+  return row.evaluate(async (element) => {
+    await element.stepAnimation?.finished;
+  });
+}
+
+/** Waits two animation frames, long enough for a resize to be laid out and observed (redrawn by resize observers). */
+const nextFrames = (page) =>
+  page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
 /** A regular expression matching exactly `text`, for Playwright's `hasText`. */
 function exactly(text) {
   return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 }
 
-module.exports = { ReportPage, ScenarioCard, exactly };
+module.exports = { ReportPage, ScenarioCard, exactly, stepAnimationSettled, nextFrames };

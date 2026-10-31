@@ -60,8 +60,23 @@ for a closer look in DevTools.
 
 ## Writing tests here
 
-`npm run lint` runs in CI. Prettier owns the layout. ESLint limits function length (60 lines),
-statements (25), nesting depth (3) and complexity (10). When a test grows past that, name its
-parts as helpers or page objects in `support/` instead of silencing the rule. Name each test as a
-sentence about the behaviour it checks. Keep comments about _why_ a layout rule exists next to the
-check that guards it.
+These tests are only worth having if a pass means the report works. So:
+
+- **No branching around assertions.** A test knows what the page should show; it does not `if` its
+  way past a check, and a loop over measured elements first asserts there are some.
+- **Wait for conditions, not time.** Use web-first assertions (`await expect(locator)...`) or
+  `expect.poll`. A fixed wait is allowed only where the delay is what the test measures, with a
+  comment saying so.
+- **Measure in helpers, judge in tests.** A measuring helper returns numbers; the tolerance and the
+  verdict are in the test, where a reader sees them.
+- **Keep a helper next to its only user.** A helper one spec uses lives at the bottom of that spec.
+  `support/` holds what two or more specs share.
+- **Show that a new check can fail.** Break a copy of the template, point `RAUN_REPORT_TEMPLATE` at
+  it, and watch the check fail before trusting it.
+
+`npm run lint` runs in CI and enforces most of this. Prettier owns the layout. ESLint limits function
+length (60 lines), statements (25), nesting depth (3) and complexity (10), and its Playwright rules
+reject conditionals in tests, unawaited assertions, fixed waits, and skipped or focused tests. When a
+test grows past a limit, name its parts as helpers instead of silencing the rule. Name each test as a
+sentence about the behaviour it checks, and keep comments about _why_ a layout rule exists next to
+the check that guards it.

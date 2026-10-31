@@ -7,23 +7,9 @@
 // branch shape is known exactly; the rest use real scenarios from the sample run.
 const { test, expect, saveScreenshot } = require('../support/fixtures');
 const { expectNear, expectNoHorizontalPageScroll } = require('../support/layout');
+const { stepAnimationSettled, nextFrames } = require('../support/report-page');
+const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
 const { buildStep, buildScenario, reportWith, inArm, notTaken } = require('../support/scenario-builder');
-const {
-  INDENT_PER_DEPTH,
-  stepIndentation,
-  branchHeadingIndentation,
-  rowsWhereTimingMissesTheBackground,
-  rowsWhereTimingRunsIntoTheMatrix,
-  timingBarPositions,
-  lifelineCrossesHeading,
-  lanesRowsMatchTheCard,
-  joinGuideGeometry,
-  joinMarkers,
-  joinSegments,
-  markerOffsetsFromLine,
-  joinCrossesRow,
-  queuedJoinGeometry,
-} = require('../support/flow-geometry');
 
 test.use({ viewport: { width: 1200, height: 1100 } });
 
@@ -195,18 +181,7 @@ const queuedJoin = (sample) =>
   });
 
 // ---------------------------------------------------------------------------------------------
-// Real scenarios from the sample run.
-
-const PARALLEL_ARRANGE = 'customer books with parallel arrange';
-const PRIORITY = 'priority patients get an urgent appointment';
-const BULK_IMPORT = 'bulk user import via LINQ';
-const WAITLISTED = 'a patient whose booking waits is put on the waitlist';
-
-function realScenario(sample, name) {
-  const scenario = sample.scenarios.find((candidate) => candidate.displayName === name);
-  if (!scenario) throw new Error(`The sample has no scenario named "${name}".`);
-  return scenario;
-}
+// Real scenarios from the sample run (support/sample-scenarios.js names them).
 
 const setupStepOf = (scenario) => scenario.steps.find((step) => step.isLifecycle && step.displayName === 'Setup');
 const resourceIdOf = (scenario, type) => scenario.resources.find((resource) => resource.type === type).id;
@@ -225,16 +200,6 @@ async function showScenario(openReport, sample, scenario, { query = '' } = {}) {
   await card.open();
   return card;
 }
-
-/** Waits for a step row's evidence panel to finish opening or closing. */
-const stepAnimationFinished = (row) =>
-  row.evaluate(async (entry) => {
-    await entry.stepAnimation?.finished;
-  });
-
-/** Waits two animation frames, so that resize observers have redrawn timing, joins and lanes. */
-const afterTwoFrames = (page) =>
-  page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 /** The text directly inside an element, without its child elements (a branch label without glyphs). */
 const ownText = (locator) =>
@@ -257,7 +222,9 @@ async function expectBranchIndentation(page) {
   expect(topLevel, 'a top-level step row is shown').toBeTruthy();
   const topLevelChevron = rows.find((row) => row.depth === 0 && row.chevronLeft !== null);
 
-  for (const heading of await branchHeadingIndentation(page)) {
+  const headings = await branchHeadingIndentation(page);
+  expect(headings.length, 'some branch headings are shown').toBeGreaterThan(0);
+  for (const heading of headings) {
     const expected = topLevel.controlLeft + heading.depth * INDENT_PER_DEPTH;
     expectNear(heading.left, expected, { under: 1 }, 'Branch heading stays at its parent indentation level');
   }
@@ -277,14 +244,58 @@ async function expectBranchIndentation(page) {
   }
 }
 
+/**
+ * Every visible title row has a timing track that covers the row's background exactly: within
+ * 1px on each edge.
+ */
+function expectTimingFillsRowBackgrounds(rows) {
+  expect(rows.length, 'some step title rows are visible').toBeGreaterThan(0);
+  for (const { step, track, background } of rows) {
+    expect(track, `${step} has a timing track`).not.toBeNull();
+    for (const edge of ['left', 'right', 'top', 'bottom']) {
+      expectNear(
+        track[edge],
+        background[edge],
+        { under: 1 },
+        `Timing fills the title-row background of ${step} (${edge})`,
+      );
+    }
+  }
+}
+
+/** Every visible title row's timing track ends before its first matrix cell (0.1px tolerance). */
+function expectTimingStopsBeforeMatrix(rows) {
+  expect(rows.length, 'some step title rows are visible').toBeGreaterThan(0);
+  for (const { step, trackRight, firstCellLeft } of rows) {
+    expect(firstCellLeft, `${step} has a visible matrix cell`).not.toBeNull();
+    expect(trackRight, `The timing background of ${step} stops before the resource matrix`).toBeLessThanOrEqual(
+      firstCellLeft + 0.1,
+    );
+  }
+}
+
+/**
+ * Whether the lanes popover has rows, and the steps whose popover row does not sit beside the
+ * card's row for that step: same top and height within 1px, or both zero-height when the card's
+ * row is hidden.
+ */
+function laneRowAlignment(rows) {
+  const beside = ({ lane, card }) =>
+    card !== null &&
+    (card.height === 0
+      ? lane.height === 0
+      : Math.abs(card.top - lane.top) < 1 && Math.abs(card.height - lane.height) < 1);
+  return { hasRows: rows.length > 0, misaligned: rows.filter((row) => !beside(row)).map((row) => row.step) };
+}
+
 // ---------------------------------------------------------------------------------------------
 
 test('the sample has the scenarios and steps these checks rely on', ({ sample }) => {
   expect(
-    setupStepOf(realScenario(sample, PARALLEL_ARRANGE)),
+    setupStepOf(scenarioNamed(sample, SAMPLE.parallelArrange)),
     'the parallel-arrange scenario has a Setup step',
   ).toBeTruthy();
-  const priority = realScenario(sample, PRIORITY);
+  const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   const branchWithLogs = priority.steps.find(
     (step) => step.guards?.length && step.status === 'passed' && step.logs.length,
   );
@@ -293,8 +304,8 @@ test('the sample has the scenarios and steps these checks rely on', ({ sample })
     priority.steps.some((step) => step.isValueMerge),
     'Real compiler merges carry report metadata',
   ).toBe(true);
-  expect(realScenario(sample, BULK_IMPORT)).toBeTruthy();
-  expect(realScenario(sample, WAITLISTED)).toBeTruthy();
+  expect(scenarioNamed(sample, SAMPLE.bulkImportLinq)).toBeTruthy();
+  expect(scenarioNamed(sample, SAMPLE.waitlisted)).toBeTruthy();
 });
 
 // Timing on a shared axis.
@@ -312,7 +323,7 @@ test("every step has a timing strip that fills its title row's background", asyn
   await showScenario(openReport, sample, nestedBookingFlow(sample));
 
   await expect(page.locator('.step-gantt'), 'Every step has a timing strip on the same axis').toHaveCount(8);
-  expect(await rowsWhereTimingMissesTheBackground(page), 'Timing fills each title-row background').toEqual([]);
+  expectTimingFillsRowBackgrounds(await timingTracksAndBackgrounds(page));
 });
 
 test('bars are placed in scenario time, on one axis across nested branches', async ({ openReport, sample, page }) => {
@@ -351,7 +362,7 @@ test('at phone width branches keep their indentation, the page does not scroll s
 });
 
 test('the real parallel-arrange scenario draws execution bars', async ({ openReport, sample, page }) => {
-  await showScenario(openReport, sample, realScenario(sample, PARALLEL_ARRANGE));
+  await showScenario(openReport, sample, scenarioNamed(sample, SAMPLE.parallelArrange));
   expect(await page.locator('.gantt-bar').count()).toBeGreaterThan(0);
 });
 
@@ -410,7 +421,7 @@ test("clicking a condition's title opens nothing; its log glyph opens the eviden
 
   await condition.locator('.step-logs-toggle').focus();
   await page.keyboard.press('Enter');
-  await stepAnimationFinished(condition);
+  await stepAnimationSettled(condition);
   await expect(condition.locator('.step-body'), 'The log glyph opens condition evidence by keyboard').toBeVisible();
 });
 
@@ -424,7 +435,7 @@ test('the condition chevron folds and unfolds its branch, leaving evidence open 
   const condition = stepRow(page, 'flow-0');
   await condition.locator('.step-logs-toggle').focus();
   await page.keyboard.press('Enter');
-  await stepAnimationFinished(condition);
+  await stepAnimationSettled(condition);
 
   await condition.locator('.flow-condition-toggle').click();
   await expect(stepRow(page, 'flow-1'), 'The condition chevron folds its branch').toBeHidden();
@@ -548,7 +559,7 @@ test('Escape in an open prerequisite list returns focus to the timing disclosure
   sample,
   page,
 }) => {
-  await showScenario(openReport, sample, realScenario(sample, PARALLEL_ARRANGE));
+  await showScenario(openReport, sample, scenarioNamed(sample, SAMPLE.parallelArrange));
   const first = page.locator('.step-entry:not(.step-lifecycle)').first();
   await first.locator('.step-gantt').click();
 
@@ -564,7 +575,7 @@ test('following a prerequisite to Setup reveals the lifecycle row and focuses it
   sample,
   page,
 }) => {
-  const scenario = realScenario(sample, PARALLEL_ARRANGE);
+  const scenario = scenarioNamed(sample, SAMPLE.parallelArrange);
   await showScenario(openReport, sample, scenario);
   const first = page.locator('.step-entry:not(.step-lifecycle)').first();
   await first.locator('.step-gantt').click();
@@ -598,13 +609,13 @@ test('following a prerequisite to a lifecycle step with logs opens its logs', as
     setup.locator('.step-logs-toggle'),
     'Lifecycle log disclosure matches its visible state',
   ).toHaveAttribute('aria-expanded', 'true');
-  await stepAnimationFinished(setup);
+  await stepAnimationSettled(setup);
   await expect(setup.locator('.step-body'), 'Navigating to lifecycle evidence opens its logs').toBeVisible();
 });
 
 /** The real parallel-arrange scenario, with a log on its Setup step. */
 function withSetupLogs(sample) {
-  const scenario = structuredClone(realScenario(sample, PARALLEL_ARRANGE));
+  const scenario = structuredClone(scenarioNamed(sample, SAMPLE.parallelArrange));
   Object.assign(setupStepOf(scenario), { logs: ['World ready'], logMessages: [] });
   return scenario;
 }
@@ -635,7 +646,7 @@ test('opened logs sit below the timing background', async ({ openReport, sample,
   const row = stepRow(page, 'flow-0');
 
   await row.locator('.step-logs-toggle').click();
-  await stepAnimationFinished(row);
+  await stepAnimationSettled(row);
 
   const below = await row.evaluate(
     (entry) =>
@@ -662,11 +673,11 @@ test('the paperclip opens attachments by keyboard, in place of the open logs', a
   await showScenario(openReport, sample, stepWithEvidence(sample));
   const row = stepRow(page, 'flow-0');
   await row.locator('.step-logs-toggle').click();
-  await stepAnimationFinished(row);
+  await stepAnimationSettled(row);
 
   await row.locator('.step-attachments-toggle').focus();
   await page.keyboard.press('Space');
-  await stepAnimationFinished(row);
+  await stepAnimationSettled(row);
 
   await expect(
     row.locator('[data-evidence-panel="attachments"]'),
@@ -683,10 +694,10 @@ test('clicking the active glyph closes its panel', async ({ openReport, sample, 
   await showScenario(openReport, sample, stepWithEvidence(sample));
   const row = stepRow(page, 'flow-0');
   await row.locator('.step-attachments-toggle').click();
-  await stepAnimationFinished(row);
+  await stepAnimationSettled(row);
 
   await row.locator('.step-attachments-toggle').click();
-  await stepAnimationFinished(row);
+  await stepAnimationSettled(row);
 
   await expect(row.locator('.step-body'), 'Clicking the active glyph closes its panel').toBeHidden();
 });
@@ -793,7 +804,7 @@ test('its condition has one readable If title that keeps its Read and resource l
   sample,
   page,
 }) => {
-  const priority = realScenario(sample, PRIORITY);
+  const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   await showScenario(openReport, sample, priority);
   const condition = stepRow(page, priority.steps.find((step) => step.arms?.includes('if')).stepId);
 
@@ -815,7 +826,7 @@ test('its condition has one readable If title that keeps its Read and resource l
 });
 
 test('its compiler value merges add no visible rows', async ({ openReport, sample, page }) => {
-  const priority = realScenario(sample, PRIORITY);
+  const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   await showScenario(openReport, sample, priority);
 
   for (const merge of priority.steps.filter((step) => step.isValueMerge && step.status !== 'failed')) {
@@ -830,7 +841,7 @@ for (const [label, viewport] of [
 ]) {
   test(`branch rows keep their indentation (${label} width)`, async ({ openReport, sample, page }) => {
     await page.setViewportSize(viewport);
-    await showScenario(openReport, sample, realScenario(sample, PRIORITY));
+    await showScenario(openReport, sample, scenarioNamed(sample, SAMPLE.priorityBooking));
     await expectBranchIndentation(page);
   });
 
@@ -840,7 +851,7 @@ for (const [label, viewport] of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const priority = realScenario(sample, PRIORITY);
+    const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
     await showScenario(openReport, sample, priority);
     const branchWithLogs = priority.steps.find(
       (step) => step.guards?.length && step.status === 'passed' && step.logs.length,
@@ -861,11 +872,9 @@ for (const [label, viewport] of [
 
   test(`timing backgrounds stop before the resource matrix (${label} width)`, async ({ openReport, sample, page }) => {
     await page.setViewportSize(viewport);
-    await showScenario(openReport, sample, realScenario(sample, PRIORITY));
+    await showScenario(openReport, sample, scenarioNamed(sample, SAMPLE.priorityBooking));
 
-    expect(await rowsWhereTimingRunsIntoTheMatrix(page), 'Timing backgrounds stop before the resource matrix').toEqual(
-      [],
-    );
+    expectTimingStopsBeforeMatrix(await timingTrackEndsBesideMatrix(page));
   });
 }
 
@@ -877,15 +886,17 @@ test('at phone width, the live Appointment lifeline crosses the Otherwise headin
   page,
 }) => {
   await page.setViewportSize(PHONE);
-  const priority = realScenario(sample, PRIORITY);
+  const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   await showScenario(openReport, sample, priority);
 
   await page.locator('.matrix-summary-header').click();
   const dialog = page.getByRole('dialog', { name: `Resource lanes for ${priority.displayName}` });
   await dialog.waitFor({ state: 'visible' });
   // The popover's rows are laid out against the card's rows; wait until they line up.
-  await expect.poll(() => lanesRowsMatchTheCard(page)).toBe(true);
-  await afterTwoFrames(page);
+  await expect
+    .poll(async () => laneRowAlignment(await laneRowsBesideCardRows(page)), 'every lane row sits beside its card row')
+    .toEqual({ hasRows: true, misaligned: [] });
+  await nextFrames(page);
 
   const otherwise = page.locator('.flow-branch[data-arm="1"] > .flow-heading');
   expect(
@@ -903,7 +914,7 @@ async function showDark(page, openReport, sample, scenario) {
   await page.setViewportSize({ width: 1200, height: 1000 });
   await page.emulateMedia({ colorScheme: 'dark' });
   const card = await showScenario(openReport, sample, scenario, { query: '?theme=dark' });
-  await afterTwoFrames(page);
+  await nextFrames(page);
   return card;
 }
 
@@ -912,7 +923,7 @@ test('a lifeline crosses a branch heading only while its resource lives, folded 
   sample,
   page,
 }) => {
-  const priority = realScenario(sample, PRIORITY);
+  const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   await showDark(page, openReport, sample, priority);
   const drill = page.locator('.scenario-drill');
   const otherwise = page.locator('.flow-branch[data-arm="1"] > .flow-heading');
@@ -923,7 +934,7 @@ test('a lifeline crosses a branch heading only while its resource lives, folded 
   expect(await lifelineCrossesHeading(drill, otherwise, resourceIdOf(priority, 'Patient')), message).toBe(false);
 
   await otherwise.locator('button').click();
-  await afterTwoFrames(page);
+  await nextFrames(page);
   expect(await lifelineCrossesHeading(drill, otherwise, appointment), `${message} (branch folded)`).toBe(true);
 
   await otherwise.locator('button').click();
@@ -935,7 +946,7 @@ test('the real waitlist scenario shows one readable outcome heading and hides it
   sample,
   page,
 }) => {
-  const waitlisted = realScenario(sample, WAITLISTED);
+  const waitlisted = scenarioNamed(sample, SAMPLE.waitlisted);
   await showDark(page, openReport, sample, waitlisted);
 
   expect(
@@ -956,7 +967,7 @@ test('the real waitlist scenario shows one readable outcome heading and hides it
  * fan-in with a merge guide), which feeds the single assertion "Then the import …".
  */
 function bulkImport(sample) {
-  const scenario = realScenario(sample, BULK_IMPORT);
+  const scenario = scenarioNamed(sample, SAMPLE.bulkImportLinq);
   const importer = scenario.steps.find((step) => step.displayName === 'When importing the users');
   const assertion = scenario.steps.find((step) => step.displayName.startsWith('Then the import'));
   const users = scenario.steps.filter((step) => step.displayName.startsWith('Given user '));
@@ -967,7 +978,7 @@ const joinOf = (page, step) => page.locator(`.gantt-join[data-join-step="${step.
 
 /** The merge guide spans every source row through the importer's row, at the importer's start. */
 async function expectJoinSpansSources(page, join, sourceIds) {
-  await afterTwoFrames(page);
+  await nextFrames(page);
   const guide = await joinGuideGeometry(join, sourceIds);
   const detail = JSON.stringify(guide);
   expectNear(guide.x, guide.start, { under: 1 }, `The join guide sits at the importer's start time: ${detail}`);
@@ -1144,7 +1155,9 @@ test('a queued step carries a sync line at its release and another where its bar
 
   const sync = await queuedJoinGeometry(page, { queuedStep: 'flow-2', releaseFraction: QUEUED_RELEASE });
   const detail = JSON.stringify(sync);
-  for (const segment of sync.segments.filter((candidate) => candidate.step !== 'flow-2')) {
+  const prerequisiteSegments = sync.segments.filter((candidate) => candidate.step !== 'flow-2');
+  expect(prerequisiteSegments, `Both prerequisite rows carry a segment: ${detail}`).toHaveLength(2);
+  for (const segment of prerequisiteSegments) {
     expectNear(
       segment.x,
       sync.release,
@@ -1153,7 +1166,7 @@ test('a queued step carries a sync line at its release and another where its bar
     );
   }
   const own = sync.segments.filter((segment) => segment.step === 'flow-2');
-  expect(own.length, 'A queued step has a line at the release and another where its bar starts').toBe(2);
+  expect(own, 'A queued step has a line at the release and another where its bar starts').toHaveLength(2);
   expect(
     own.some((segment) => Math.abs(segment.x - sync.release) < 1),
     'one line at the release',
@@ -1193,21 +1206,26 @@ test('resting on the timing area fades step text; pointing at a title or leaving
   await showDark(page, openReport, sample, queuedJoin(sample));
   const { timing, title } = await fadePoints(page);
 
-  // The fade waits a beat on purpose, so these checks wait fixed times rather than polling.
+  // The fade waits a beat on purpose, so these checks wait fixed times rather than polling: each
+  // delay is how long the pointer rests, and the opacity after it is what is checked.
   await page.mouse.move(timing.x, timing.y);
   expect(await titleOpacity(page), 'Sweeping across the timing area does not flash a fade').toBeGreaterThan(0.9);
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- the rest before the fade is what is measured.
   await page.waitForTimeout(1000);
   expect(await titleOpacity(page), 'Resting on the timing area fades step text').toBeLessThan(0.3);
   expect(await barOpacity(page), 'Timing bars stay visible while text fades').toBeGreaterThan(0.05);
 
   await page.mouse.move(title.x, title.y);
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- how soon the text returns is what is measured.
   await page.waitForTimeout(400);
   expect(await titleOpacity(page), 'Pointing at a step title brings the text back').toBeGreaterThan(0.9);
 
   await page.mouse.move(timing.x, timing.y);
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- the rest before the fade is what is measured.
   await page.waitForTimeout(1000);
   expect(await titleOpacity(page), 'Resting fades the text again').toBeLessThan(0.3);
   await page.mouse.move(5, 5);
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- how soon the text returns is what is measured.
   await page.waitForTimeout(400);
   expect(await titleOpacity(page), 'Leaving the steps brings the text back at once').toBeGreaterThan(0.9);
 });
@@ -1277,3 +1295,287 @@ const opacityOf = (page, selector) =>
 const titleOpacity = (page) => opacityOf(page, '[data-step="flow-0"] .dn');
 const barOpacity = (page) => opacityOf(page, '[data-step="flow-0"] .gantt-bar');
 const barVisibility = (page) => page.evaluate(() => getComputedStyle(document.querySelector('.gantt-bar')).visibility);
+
+// ---------------------------------------------------------------------------------------------
+// Measurements of the step flow: branch indentation, timing strips and join guides. Each runs in
+// the page and returns plain numbers or flags; the tests decide what is right. Positions are
+// viewport CSS pixels (getBoundingClientRect), like support/layout.js.
+
+/** Pixels each branch level indents its rows. */
+const INDENT_PER_DEPTH = 12;
+
+/**
+ * For every visible step title row: its branch depth, the left edge of its status mark, of its
+ * first control and of its fold chevron (null when it has none), and the gap from the status mark
+ * to the start of the title text.
+ */
+function stepIndentation(page) {
+  return page.locator('.step-head').evaluateAll((heads) =>
+    heads.flatMap((head) => {
+      const mark = head.querySelector('.scenario-status');
+      const title = head.querySelector('.dn');
+      const chevron = head.querySelector('.flow-condition-toggle');
+      if (!head.getBoundingClientRect().height || getComputedStyle(mark).visibility === 'hidden') return [];
+      const markBox = mark.getBoundingClientRect();
+      const titleTextLeft = title.getBoundingClientRect().left + parseFloat(getComputedStyle(title).paddingLeft);
+      return [
+        {
+          depth: Number(head.parentElement.style.getPropertyValue('--step-flow-depth') || 0),
+          left: markBox.left,
+          controlLeft: head.firstElementChild.getBoundingClientRect().left,
+          chevronLeft: chevron?.getBoundingClientRect().left ?? null,
+          gap: titleTextLeft - markBox.right,
+        },
+      ];
+    }),
+  );
+}
+
+/** For every branch heading with a visible toggle: its depth and the toggle's left edge. */
+function branchHeadingIndentation(page) {
+  return page.locator('.flow-branch').evaluateAll((branches) =>
+    branches.flatMap((branch) => {
+      const toggle = branch.querySelector(':scope > .flow-heading .flow-toggle');
+      if (!toggle?.getBoundingClientRect().height) return [];
+      return [
+        { depth: Number(branch.style.getPropertyValue('--flow-depth')), left: toggle.getBoundingClientRect().left },
+      ];
+    }),
+  );
+}
+
+/**
+ * For every visible step title row: its step id, the edges of its timing track (null when it has
+ * none), and the edges of the background the track should cover.
+ *
+ * Outside the resource matrix the whole padded entry is the background. Its bottom is the entry's
+ * (above the border) unless details follow the title: an open body, notes, or listed
+ * prerequisites; then the background stops with the title row. Inside the matrix the background
+ * is the title row itself.
+ */
+function timingTracksAndBackgrounds(page) {
+  return page.locator('.step-head').evaluateAll((heads) => {
+    const edges = ({ left, right, top, bottom }) => ({ left, right, top, bottom });
+    const measure = (head) => {
+      const row = head.getBoundingClientRect();
+      const entry = head.parentElement;
+      const outer = entry.getBoundingClientRect();
+      const track = entry.querySelector('.gantt-track')?.getBoundingClientRect();
+      const padded = !entry.classList.contains('matrix-row');
+      const details = entry.matches('.open,:has(>.step-notes),:has(>.step-prerequisites:not([hidden]))');
+      const bottom =
+        padded && !details ? outer.bottom - parseFloat(getComputedStyle(entry).borderBottomWidth) : row.bottom;
+      return {
+        step: entry.dataset.step,
+        track: track ? edges(track) : null,
+        background: { left: row.left, right: row.right, top: padded ? outer.top : row.top, bottom },
+      };
+    };
+    return heads.filter((head) => head.getBoundingClientRect().height > 0).map(measure);
+  });
+}
+
+/**
+ * For every visible step title row: its step id, the right edge of its timing track, and the left
+ * edge of its first visible resource-matrix cell (null when it has none).
+ */
+function timingTrackEndsBesideMatrix(page) {
+  return page.locator('.step-head').evaluateAll((heads) =>
+    heads
+      .filter((head) => head.getBoundingClientRect().height > 0)
+      .map((head) => {
+        const entry = head.parentElement;
+        const firstCell = [...entry.querySelectorAll('.matrix-cell,.matrix-summary-cell')]
+          .map((cell) => cell.getBoundingClientRect())
+          .find((cell) => cell.width > 0);
+        return {
+          step: entry.dataset.step,
+          trackRight: entry.querySelector('.gantt-track').getBoundingClientRect().right,
+          firstCellLeft: firstCell?.left ?? null,
+        };
+      }),
+  );
+}
+
+/**
+ * For every timing track, in row order: its left edge and width, and where its bar starts and ends
+ * as a fraction of the track (0 = scenario start, 1 = scenario end; null without a bar).
+ */
+function timingBarPositions(page) {
+  return page.locator('.gantt-track').evaluateAll((tracks) =>
+    tracks.map((track) => {
+      const axis = track.getBoundingClientRect();
+      const bar = track.querySelector('.gantt-bar')?.getBoundingClientRect();
+      return {
+        left: axis.left,
+        width: axis.width,
+        start: bar ? (bar.left - axis.left) / axis.width : null,
+        end: bar ? (bar.right - axis.left) / axis.width : null,
+      };
+    }),
+  );
+}
+
+/**
+ * Whether the drawn lifeline of resource `resourceId` (in `root`) passes through `heading`: tested
+ * at 10%, 50% and 90% of the heading's height, on the centre of the resource's column.
+ */
+async function lifelineCrossesHeading(root, heading, resourceId) {
+  const bounds = await heading.boundingBox();
+  if (!bounds) throw new Error('The heading is not rendered.');
+  return root.evaluate(
+    (node, { bounds, resourceId }) => {
+      const inColumn = (element) => element.dataset.resourceColumn === resourceId;
+      const lifeline = [...node.querySelectorAll('.matrix-track-bridges path')].find(inColumn);
+      const column = [...node.querySelectorAll('.matrix-cell')]
+        .filter(inColumn)
+        .map((cell) => cell.getBoundingClientRect())
+        .find((cell) => cell.width > 0);
+      if (!lifeline || !column) return false;
+      const toSvg = lifeline.getScreenCTM().inverse();
+      const x = (column.left + column.right) / 2;
+      return [0.1, 0.5, 0.9].every((fraction) =>
+        lifeline.isPointInStroke(new DOMPoint(x, bounds.y + bounds.height * fraction).matrixTransform(toSvg)),
+      );
+    },
+    { bounds, resourceId },
+  );
+}
+
+/**
+ * For every row of the open resource-lanes popover: its step id, its top and height, and the top
+ * and height of the card's own row for the same step (null when the card has no such row).
+ */
+function laneRowsBesideCardRows(page) {
+  return page.evaluate(() => {
+    const dialog = document.querySelector('.matrix-lanes-popover');
+    const cardRows = [
+      ...dialog
+        .closest('.card')
+        .querySelectorAll('.scenario-drill:not(.matrix-lanes-popover .scenario-drill) .step-entry'),
+    ];
+    const place = (element) => {
+      const { top, height } = element.getBoundingClientRect();
+      return { top, height };
+    };
+    return [...dialog.querySelectorAll('.matrix-row')].map((laneRow) => {
+      const source = cardRows.find((row) => row.dataset.step === laneRow.dataset.step);
+      return { step: laneRow.dataset.step, lane: place(laneRow), card: source ? place(source) : null };
+    });
+  });
+}
+
+/**
+ * The geometry of a join guide (the vertical line from a step's prerequisites to the step):
+ *   x, top, bottom   the line's left edge and vertical extent
+ *   start            where the joining step's bar starts
+ *   first            top of the highest source row among `sourceIds`
+ *   last, right      bottom and right edge of the joining step's timing track
+ *   dashed           the line's stroke-dasharray
+ *   ticks            how many markers the guide draws
+ */
+function joinGuideGeometry(join, sourceIds) {
+  return join.evaluate((node, ids) => {
+    const trackOf = (id) =>
+      document.querySelector(`.step-entry[data-step="${id}"] .gantt-track`).getBoundingClientRect();
+    const line = node.querySelector('.gantt-join-line');
+    const bounds = line.getBoundingClientRect();
+    const joining = document.querySelector(`.step-entry[data-step="${node.dataset.joinStep}"]`);
+    const track = joining.querySelector('.gantt-track').getBoundingClientRect();
+    const bar = joining.querySelector('.gantt-bar').getBoundingClientRect();
+    return {
+      x: bounds.left,
+      start: bar.left,
+      top: bounds.top,
+      bottom: bounds.bottom,
+      first: Math.min(...ids.map((id) => trackOf(id).top)),
+      last: track.bottom,
+      right: track.right,
+      dashed: getComputedStyle(line).strokeDasharray,
+      ticks: node.querySelectorAll('.gantt-join-marker').length,
+    };
+  }, sourceIds);
+}
+
+/** The markers of a join guide, in order: the step each marks and its kind (finished, last, join). */
+function joinMarkers(join) {
+  return join
+    .locator('.gantt-join-marker')
+    .evaluateAll((markers) =>
+      markers.map((marker) => ({ step: marker.dataset.sourceStep, kind: marker.dataset.kind })),
+    );
+}
+
+/** The vertical segments of a join guide, in order: the row each crosses and whether it is solid. */
+function joinSegments(join) {
+  return join.locator('.gantt-join-segment').evaluateAll((segments) =>
+    segments.map((segment) => ({
+      step: segment.dataset.sourceStep,
+      solid: getComputedStyle(segment).strokeDasharray === 'none',
+    })),
+  );
+}
+
+/** Each marker's kind and its left and right edges relative to the guide line (negative = before it). */
+function markerOffsetsFromLine(join) {
+  return join.evaluate((node) => {
+    const x = node.querySelector('.gantt-join-line').getBoundingClientRect().left;
+    return [...node.querySelectorAll('.gantt-join-marker')].map((marker) => {
+      const box = marker.getBoundingClientRect();
+      return { kind: marker.dataset.kind, left: box.left - x, right: box.right - x };
+    });
+  });
+}
+
+/** Whether any segment of the join guide is drawn across the timing track of step `stepId`. */
+function joinCrossesRow(join, stepId) {
+  return join.evaluate((node, id) => {
+    const line = node.querySelector('.gantt-join-line');
+    const row = document.querySelector(`.step-entry[data-step="${id}"] .gantt-track`).getBoundingClientRect();
+    const x = line.getBoundingClientRect().left;
+    const toSvg = line.getScreenCTM().inverse();
+    const segments = [...line.querySelectorAll('path')];
+    for (let y = row.top + 1; y < row.bottom - 1; y += 0.5) {
+      const point = new DOMPoint(x, y).matrixTransform(toSvg);
+      if (segments.some((segment) => segment.isPointInStroke(point))) return true;
+    }
+    return false;
+  }, stepId);
+}
+
+/**
+ * The join of a step that queued after its prerequisites finished:
+ *   release     x of `releaseFraction` along the queued step's track (when its last prerequisite ended)
+ *   start       x where the queued step's bar starts
+ *   segments    the join's vertical segments: row, x, solid
+ *   marker      left edge of the joining arrow
+ *   hatch       the wait hatching's box (null when there is none or it is hidden)
+ *   row         top and bottom of the queued step's track
+ *   background  the hatching's background-image
+ */
+function queuedJoinGeometry(page, { queuedStep, releaseFraction }) {
+  return page.evaluate(
+    ({ id, fraction }) => {
+      const entry = document.querySelector(`.step-entry[data-step="${id}"]`);
+      const track = entry.querySelector('.gantt-track').getBoundingClientRect();
+      const wait = entry.querySelector('.gantt-wait');
+      const join = document.querySelector(`.gantt-join[data-join-step="${id}"]`);
+      const segments = [...join.querySelectorAll('.gantt-join-segment')].map((segment) => ({
+        step: segment.dataset.sourceStep,
+        x: segment.getBoundingClientRect().left,
+        solid: getComputedStyle(segment).strokeDasharray === 'none',
+      }));
+      const hatch = wait && !wait.hidden ? wait.getBoundingClientRect() : null;
+      return {
+        release: track.left + track.width * fraction,
+        start: entry.querySelector('.gantt-bar').getBoundingClientRect().left,
+        segments,
+        marker: join.querySelector('.gantt-join-marker[data-kind="join"]').getBoundingClientRect().left,
+        hatch: hatch && { left: hatch.left, right: hatch.right, top: hatch.top, bottom: hatch.bottom },
+        row: { top: track.top, bottom: track.bottom },
+        background: wait && getComputedStyle(wait).backgroundImage,
+      };
+    },
+    { id: queuedStep, fraction: releaseFraction },
+  );
+}

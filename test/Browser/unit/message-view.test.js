@@ -128,9 +128,15 @@ function lifecycleStep(stepId, fields) {
   return { ...stepWith(stepId, {}), isLifecycle: true, titleMessage: undefined, ...fields };
 }
 
-/** Builds the step list for SCENARIO with these steps; `scenario` overrides other scenario fields. */
+/**
+ * Builds the step list for SCENARIO with these steps (`scenario` overrides other scenario fields)
+ * and puts it on the page in place of the previous one, as the only content of document.body. So
+ * clicks inside it bubble on to the report's document listeners, as they do in the browser.
+ */
 function drill(steps, scenario = {}) {
-  return reportScript.buildScenarioDrill({ ...SCENARIO, ...scenario, steps });
+  const view = reportScript.buildScenarioDrill({ ...SCENARIO, ...scenario, steps });
+  document.body.replaceChildren(view);
+  return view;
 }
 
 const isOpen = (entry) => entry.classList.contains('open');
@@ -317,7 +323,7 @@ test('legacy strings and known lifecycle regex remain supported without inferrin
     notes: ['Why <script>'],
     effects: [],
   };
-  const view = reportScript.buildScenarioDrill({ steps: [legacyStep], resources: [] });
+  const view = drill([legacyStep], { resources: [] });
   assert.match(view.innerHTML, /class="res-chip"/);
   assert.match(view.innerHTML, /Why &lt;script&gt;/);
   const typedProse = reportScript.messageHtml({ parts: [{ text: '[resource] Read Seed: old' }] }, SCENARIO);

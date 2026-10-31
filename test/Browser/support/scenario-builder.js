@@ -5,14 +5,10 @@
 // the builder then replaces the fields a test cares about and empties all evidence. A step's id is
 // `flow-<index>`, so a test can find its row as `[data-step="flow-3"]`.
 
-// The sample scenario whose shape (fields, tags, class) the hand-made scenarios borrow.
-const TEMPLATE_SCENARIO = 'customer books with parallel arrange';
+const { SAMPLE, scenarioNamed } = require('./sample-scenarios');
 
-function templateScenario(sample) {
-  const scenario = sample.scenarios.find((candidate) => candidate.displayName === TEMPLATE_SCENARIO);
-  if (!scenario) throw new Error(`The sample has no scenario named "${TEMPLATE_SCENARIO}".`);
-  return scenario;
-}
+/** The sample scenario whose shape (fields, tags, class) the hand-made scenarios borrow. */
+const templateScenario = (sample) => scenarioNamed(sample, SAMPLE.parallelArrange);
 
 /** The step id the builder gives the step at `index`. */
 const stepId = (index) => `flow-${index}`;
@@ -87,4 +83,4 @@ function buildScenario(sample, { scenarioId = 'flow', displayName = 'Nested book
 /** The sample's report model with `scenario` as its only scenario. */
 const reportWith = (sample, scenario) => ({ ...sample, scenarios: [scenario] });
 
-module.exports = { buildStep, buildScenario, reportWith, inArm, notTaken, stepId };
+module.exports = { buildStep, buildScenario, reportWith, inArm, notTaken };

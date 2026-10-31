@@ -41,9 +41,9 @@ function expectNear(actual, expected, { within, under }, message) {
   const distance = Math.abs(actual - expected);
   const bound = within === undefined ? `less than ${under}` : `at most ${within}`;
   const detail = `${actual} should be ${bound} from ${expected}`;
-  const assertion = expect(distance, message ? `${message}: ${detail}` : detail);
-  if (within === undefined) assertion.toBeLessThan(under);
-  else assertion.toBeLessThanOrEqual(within);
+  const label = message ? `${message}: ${detail}` : detail;
+  if (within === undefined) expect(distance, label).toBeLessThan(under);
+  else expect(distance, label).toBeLessThanOrEqual(within);
 }
 
 /** Asserts the page cannot be scrolled sideways (no element pokes out of the viewport). */

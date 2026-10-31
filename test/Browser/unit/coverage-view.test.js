@@ -860,28 +860,45 @@ test('compact run header keeps summary and measured logic score inline', () => {
   assert.doesNotMatch(title, /excluded/);
 });
 
-/** Coverage the header must not turn into a percentage: none, pending, all unknown, old format. */
+/**
+ * Coverage that is reported but has nothing the header can turn into a percentage: pending, all
+ * unknown, old format. The header still shows the coverage section with its score box.
+ */
 const COVERAGE_WITHOUT_SCORE = [
-  undefined,
   { status: 'pending', branchPaths: { covered: 5, total: 5 }, categories: logic({ inventory: 5, covered: 5 }) },
   { status: 'available', categories: logic({ inventory: 5, unknown: 5 }) },
   { status: 'available', categories: logic({ decisionMeasurable: 3, complete: 1 }) },
 ];
 
+/** The nodes of a run header for an empty run with this coverage. */
+function emptyRunHeaderNodes(coverage) {
+  const summary = { passed: 0, failed: 0, skipped: 0, totalMs: 0 };
+  return descendantsOf(reportScript.buildRunHeader({ summary, generatedAtUtc: GENERATED_AT, coverage }));
+}
+
+/** No header text shows a broken or invented number. */
+function assertNoInventedNumbers(nodes) {
+  assert.equal(
+    nodes.some((node) => /NaN|Infinity|undefined|100%|0%/.test(node.textContent || '')),
+    false,
+  );
+}
+
+test('header without coverage has no logic score box', () => {
+  const nodes = emptyRunHeaderNodes(undefined);
+  assertNoInventedNumbers(nodes);
+  assert.equal(withClass(nodes, 'summary-score').length, 0);
+});
+
 test('header does not invent a logic score without measurable branches', () => {
   for (const coverage of COVERAGE_WITHOUT_SCORE) {
-    const summary = { passed: 0, failed: 0, skipped: 0, totalMs: 0 };
-    const nodes = descendantsOf(reportScript.buildRunHeader({ summary, generatedAtUtc: GENERATED_AT, coverage }));
-    assert.equal(
-      nodes.some((node) => /NaN|Infinity|undefined|100%|0%/.test(node.textContent || '')),
-      false,
-    );
-    // The score box is optional; when it is there it shows a dash.
+    const nodes = emptyRunHeaderNodes(coverage);
+    assertNoInventedNumbers(nodes);
+    // The score box is there and shows a dash.
     const score = firstWithClass(nodes, 'summary-score');
-    if (score) {
-      assert.equal(firstWithClass(descendantsOf(score), 'summary-number').textContent, '—');
-      assert.doesNotMatch(score.title, /NaN|Infinity|undefined|excluded/);
-    }
+    assert.ok(score, JSON.stringify(coverage));
+    assert.equal(firstWithClass(descendantsOf(score), 'summary-number').textContent, '—');
+    assert.doesNotMatch(score.title, /NaN|Infinity|undefined|excluded/);
   }
 });
 

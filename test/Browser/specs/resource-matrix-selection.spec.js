@@ -1,26 +1,11 @@
 // Interacting with the matrix of the travel reminder: connections from inputs to the action that
 // used them, selecting a lane, and inspecting (and copying from) an event's captured snapshot.
-const { expectNear } = require('../support/layout');
 const { test, expect } = require('../support/fixtures');
-const {
-  MATRIX_VIEWPORT,
-  SAMPLE,
-  scenarioNamed,
-  effectsOf,
-  openEveryScenario,
-  stepRowOf,
-} = require('../support/resource-matrix');
-const {
-  STRAIGHT_PATH,
-  connectionShape,
-  connectionLanesAgainstSource,
-  lifelinePosition,
-  stepAnimationSettled,
-  isAboveEverything,
-  focusedSnapshot,
-  recordClipboard,
-  lastCopied,
-} = require('../support/resource-matrix-measure');
+const { expectNear } = require('../support/layout');
+const { stepAnimationSettled } = require('../support/report-page');
+const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
+const { MATRIX_VIEWPORT, effectsOf, openEveryScenario, stepRowOf } = require('../support/resource-matrix');
+const { STRAIGHT_PATH, focusedSnapshot, PATH_START } = require('../support/resource-matrix-measure');
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -149,10 +134,11 @@ test.describe("an event's snapshot inspector", () => {
     const popup = card.root.locator('.resource-hover');
 
     await popup.hover();
-    // Give a pending hide time to happen.
+    // A hide scheduled by leaving the event would land within 100ms; the check is that it did not.
+    // eslint-disable-next-line playwright/no-wait-for-timeout -- the fixed delay is the time a pending hide gets.
     await page.waitForTimeout(100);
 
-    expect(await popup.isVisible()).toBe(true);
+    await expect(popup).toBeVisible();
   });
 
   test("an action's evidence button focuses the event's snapshot, not a title reference", async ({
@@ -187,6 +173,7 @@ test('the snapshot inspector copies property names, string values and the whole 
     expect(await lastCopied(page)).toBe(propertyName);
     await expect(property).toHaveAttribute('data-copy-state', 'copied');
   });
+
   await test.step('keyboard activation copies a raw string value', async () => {
     await property.click();
     const value = inspector(page).locator('.resource-json-string').first();
@@ -195,6 +182,7 @@ test('the snapshot inspector copies property names, string values and the whole 
     await value.press('Enter');
     expect(await lastCopied(page)).toBe(valueText);
   });
+
   await test.step('the whole object copies as formatted JSON, and the popup does not move', async () => {
     const boxBefore = await inspector(page).boundingBox();
     await inspector(page).getByRole('button', { name: 'Copy entire object' }).click();
@@ -203,12 +191,17 @@ test('the snapshot inspector copies property names, string values and the whole 
     expect(whole, 'the copy is formatted').toContain('\n');
     expect(await inspector(page).boundingBox(), 'copy feedback does not move or resize the popup').toEqual(boxBefore);
   });
+
   await test.step('the copy feedback resets, restoring the original tooltip', async () => {
     // The feedback must be gone 1.7s after the last copy, so this checks at that moment rather than waiting.
+    // eslint-disable-next-line playwright/no-wait-for-timeout -- the 1.7s deadline itself is what is checked.
     await page.waitForTimeout(1700);
-    expect(await inspector(page).locator('[data-copy-state]').count()).toBe(0);
-    expect(await property.getAttribute('title')).toBe(`Copy property name: ${propertyName}`);
+    expect(await copyFeedbackNow(inspector(page))).toEqual({
+      feedback: 0,
+      propertyTitle: `Copy property name: ${propertyName}`,
+    });
   });
+
   await inspector(page).screenshot({ path: test.info().outputPath('resource-inspector.png') });
 });
 
@@ -221,6 +214,92 @@ test('matrix cards render (screenshots for review)', async ({ openReport, page }
     [SAMPLE.reschedule, 'resource-matrix-resources'],
   ];
   for (const [title, name] of shots) {
-    await report.card(title).root.screenshot({ path: test.info().outputPath(`${name}.png`) });
+    const card = report.card(title).root;
+    await expect(card.locator('.resource-matrix'), `${title} shows its matrix`).toBeVisible();
+    await card.screenshot({ path: test.info().outputPath(`${name}.png`) });
   }
 });
+
+/**
+ * At this instant, without retrying: how many elements of the inspector still show copy feedback,
+ * and the tooltip of its first property name.
+ */
+function copyFeedbackNow(inspectorPopup) {
+  return inspectorPopup.evaluate((popup) => ({
+    feedback: popup.querySelectorAll('[data-copy-state]').length,
+    propertyTitle: popup.querySelector('.resource-json-key').getAttribute('title'),
+  }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/** A connection's height against its row's, and its path. */
+function connectionShape(connection) {
+  return connection.evaluate((svg) => ({
+    height: svg.getBoundingClientRect().height,
+    rowHeight: svg.closest('.matrix-row').clientHeight,
+    path: svg.querySelector('path').getAttribute('d'),
+  }));
+}
+
+/**
+ * Where a row's connections run: the mean start height of all of them, against the centre of the
+ * row's first matrix cell (both relative to the row's top); plus this connection's and the row's
+ * heights.
+ */
+function connectionLanesAgainstSource(connection) {
+  return connection.evaluate((svg, pattern) => {
+    const row = svg.closest('.matrix-row');
+    const bounds = row.getBoundingClientRect();
+    const source = row.querySelector('.matrix-cell').getBoundingClientRect();
+    const starts = Array.from(row.querySelectorAll('.matrix-connection'), (each) =>
+      Number(each.querySelector('path').getAttribute('d').match(new RegExp(pattern))[2]),
+    );
+    return {
+      height: svg.getBoundingClientRect().height,
+      rowHeight: row.clientHeight,
+      laneCenter: starts.reduce((sum, y) => sum + y, 0) / starts.length,
+      sourceCenter: (source.top + source.bottom) / 2 - bounds.top,
+    };
+  }, PATH_START.source);
+}
+
+/** The lane line's (::before) left offset in a continuation cell, and half the cell's width. */
+function lifelinePosition(cell) {
+  return cell.evaluate((element) => ({
+    lineLeft: parseFloat(getComputedStyle(element, '::before').left),
+    halfWidth: element.clientWidth / 2,
+  }));
+}
+
+/**
+ * Whether the element is what a click at its centre would hit even with a transparent full-page
+ * cover at the highest z-index: true only for an element in the browser's top layer.
+ */
+function isAboveEverything(locator) {
+  return locator.evaluate((element) => {
+    const cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent';
+    document.body.appendChild(cover);
+    try {
+      const rect = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    } finally {
+      cover.remove();
+    }
+  });
+}
+
+/** Replaces navigator.clipboard with one that records what the report copies. */
+const recordClipboard = (page) =>
+  page.evaluate(() => {
+    window.resourceCopies = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => window.resourceCopies.push(text) },
+    });
+  });
+
+/** The text the report copied last (after recordClipboard). */
+const lastCopied = (page) => page.evaluate(() => window.resourceCopies.at(-1));

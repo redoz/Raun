@@ -45,9 +45,11 @@ dotnet run --project samples/AspireAppointments/AspireAppointments.Tests/AspireA
 - Add new analyzer rules to `src/Raun.Generator/AnalyzerReleases.Unshipped.md`. Rule RS2000 reports
   a rule missing from that file.
 - The report's JavaScript tests are in `test/Browser`, and its README says how to run them. `npm run lint` must pass.
-  Prettier owns the layout. ESLint caps function length, statement count, nesting and complexity. Do not silence
-  them: split the test into named helpers or page objects in `test/Browser/support`. A reader decides from the test
-  code whether a failure can be trusted, so write it for that reader and never compress it onto one line.
+  Prettier owns the layout. ESLint caps function length, statement count, nesting and complexity. It also forbids
+  conditionals around assertions, unawaited assertions and fixed waits. Do not silence a rule: split the test into
+  named helpers. A reader decides from the test code whether a result can be trusted, so write it for that reader
+  and never compress it onto one line. A new check is not done until a broken copy of the template, given in
+  `RAUN_REPORT_TEMPLATE`, has made it fail.
 
 ## Conventions
 

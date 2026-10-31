@@ -1,24 +1,16 @@
 // The resource matrix in the default view: which cards get one, what it keeps of every step, and
 // how its columns, rows, notes, timings and lane lines line up.
-const { expectNear } = require('../support/layout');
 const { test, expect } = require('../support/fixtures');
-const { box, boxes } = require('../support/layout');
+const { expectNear, box, boxes } = require('../support/layout');
+const { SAMPLE } = require('../support/sample-scenarios');
 const {
   MATRIX_VIEWPORT,
-  SAMPLE,
-  hasResources,
   effectsOf,
   buildEveryScenario,
   openEveryScenario,
   expectNotesAlignedWithTitles,
 } = require('../support/resource-matrix');
-const {
-  timingInsets,
-  titleInsetsAfterStatus,
-  gapsBetweenAdjacentOpenCards,
-  laneColors,
-  laneLineProblems,
-} = require('../support/resource-matrix-measure');
+const { laneColors } = require('../support/resource-matrix-measure');
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -87,7 +79,9 @@ test('lane headings share the scenario heading row, and hide with the collapsed 
 
   await card.open();
   const head = await box(card.head);
-  for (const heading of await boxes(card.root.locator('.matrix-resource'))) {
+  const headings = await boxes(card.root.locator('.matrix-resource'));
+  expect(headings.length, 'the travel reminder has lane headings').toBeGreaterThan(0);
+  for (const heading of headings) {
     expect(heading.top, 'resource headings share the scenario heading row').toBeLessThan(head.bottom);
     expect(heading.bottom, 'resource headings share the scenario heading row').toBeGreaterThan(head.top);
   }
@@ -127,12 +121,22 @@ test('every scenario keeps all its steps, in registration order', async ({ openR
     await expect(card.root.locator('.scenario-drill'), 'one default step list per scenario').toHaveCount(1);
     const stepIds = await rows.evaluateAll((entries) => entries.map((entry) => entry.dataset.step));
     expect(stepIds, 'registration order is preserved').toEqual(scenario.steps.map((step) => step.stepId));
-    if (!hasResources(scenario)) {
-      await expect(
-        card.root.locator('.resource-matrix,.matrix-tools'),
-        'scenarios without resources keep their normal list',
-      ).toHaveCount(0);
-    }
+  }
+});
+
+test('scenarios without resources keep their normal list, with no matrix', async ({ openReport, sample }) => {
+  const report = await openReport();
+  const withoutResources = sample.scenarios.filter((scenario) => !hasResources(scenario));
+  expect(withoutResources.length, 'the sample has scenarios without resources').toBeGreaterThan(0);
+
+  for (const scenario of withoutResources) {
+    const card = report.card(scenario.displayName);
+    await card.open();
+    await expect(card.root.locator('.step-entry'), 'the card has built its steps').toHaveCount(scenario.steps.length);
+    await expect(
+      card.root.locator('.resource-matrix,.matrix-tools'),
+      'scenarios without resources keep their normal list',
+    ).toHaveCount(0);
   }
 });
 
@@ -141,7 +145,9 @@ test('step titles have no number badges and follow the dependency gutter', async
   await openEveryScenario(page);
 
   await expect(page.locator('.step-head .sx'), 'step titles have no number badges').toHaveCount(0);
-  for (const inset of await titleInsetsAfterStatus(page)) {
+  const insets = await titleInsetsAfterStatus(page);
+  expect(insets.length, 'some step titles are visible').toBeGreaterThan(0);
+  for (const inset of insets) {
     // 5-10px: the title follows the graph gutter without an empty number column.
     expect(inset).toBeGreaterThanOrEqual(5);
     expect(inset).toBeLessThanOrEqual(10);
@@ -181,18 +187,47 @@ for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
 
     // Up to six lanes: the palette guarantees distinct colours that far.
-    for (const scenario of sample.scenarios.filter((each) => hasResources(each) && each.resources.length <= 6)) {
+    const scenarios = sample.scenarios.filter((each) => hasResources(each) && each.resources.length <= 6);
+    expect(scenarios.length, 'the sample has scenarios with up to six lanes').toBeGreaterThan(0);
+    let mostLanes = 0;
+    for (const scenario of scenarios) {
       const colors = await laneColors(report.card(scenario.displayName).root.locator('.matrix-resource'));
+      expect(colors.length, `${scenario.displayName} has lanes`).toBeGreaterThan(0);
+      mostLanes = Math.max(mostLanes, colors.length);
       expect(new Set(colors).size, `distinct lane colours in ${scenario.displayName}`).toBe(colors.length);
     }
+    expect(mostLanes, 'some scenario has several lanes to tell apart').toBeGreaterThan(1);
   });
 }
 
-test('lane lines stop at their first and last events', async ({ openReport, page }) => {
+test('a lane with one event draws no line', async ({ openReport, page }) => {
   await openReport();
   await openEveryScenario(page);
 
-  expect(await laneLineProblems(page)).toEqual([]);
+  const lanes = (await laneLines(page)).filter((lane) => lane.events === 1);
+  expect(lanes.length, 'the sample has lanes with a single event').toBeGreaterThan(0);
+  for (const lane of lanes) expect(lane.trackCells, `${lane.name}: a single event extends no line`).toBe(0);
+});
+
+test('a lane with several events draws a line that stops at its first and last events', async ({
+  openReport,
+  page,
+}) => {
+  await openReport();
+  await openEveryScenario(page);
+
+  const lanes = (await laneLines(page)).filter((lane) => lane.events > 1);
+  expect(lanes.length, 'the sample has lanes with several events').toBeGreaterThan(0);
+  for (const lane of lanes) {
+    expect(lane.trackCells, `${lane.name}: several events have a connecting line`).toBeGreaterThan(0);
+    // 1px of tolerance at each end.
+    expect(lane.lineTop, `${lane.name}: the line starts no higher than the first event`).toBeGreaterThanOrEqual(
+      lane.firstEventTop - 1,
+    );
+    expect(lane.lineBottom, `${lane.name}: the line ends no lower than the last event`).toBeLessThanOrEqual(
+      lane.lastEventBottom + 1,
+    );
+  }
 });
 
 test('the scenario scrollbar is always there, so opening things never shifts the content width', async ({
@@ -212,3 +247,105 @@ test('the scenario scrollbar is always there, so opening things never shifts the
   await card.root.locator('.step-logs-toggle').first().click();
   expect(await contentWidth(), 'expanding step evidence cannot shift the content width').toBe(widthBefore);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/**
+ * For every visible card head and step head: the distance from the timing's right edge to the
+ * right border that encloses it. A step head outside the matrix sits in a step row that owns the
+ * border; a head inside the matrix (and a card head) owns it itself.
+ */
+function timingInsets(page) {
+  return page.locator('.card-head,.step-head').evaluateAll((heads) =>
+    heads
+      .filter((head) => head.getBoundingClientRect().height > 0)
+      .map((head) => {
+        const time = head.querySelector('.dur,.dm');
+        const boundary =
+          head.matches('.step-head') && !head.closest('.resource-matrix') ? head.closest('.step-entry') : head;
+        return boundary.getBoundingClientRect().right - time.getBoundingClientRect().right;
+      }),
+  );
+}
+
+/**
+ * For every visible step head: the gap between the status square and the title, less the part
+ * of the dependency gutter beyond its 8px default (shifted by the dependency offset). What remains
+ * is the title's own inset, which must not hide an empty number column.
+ */
+function titleInsetsAfterStatus(page) {
+  return page.locator('.step-head').evaluateAll((heads) =>
+    heads
+      .filter((head) => head.getBoundingClientRect().height > 0)
+      .map((head) => {
+        const title = head.querySelector('.dn').getBoundingClientRect();
+        const status = head.querySelector('.scenario-status').getBoundingClientRect();
+        const style = getComputedStyle(head);
+        const gutter = parseFloat(style.getPropertyValue('--dependency-gutter')) || 8;
+        const offset = parseFloat(style.getPropertyValue('--dependency-offset')) || 0;
+        return title.left - status.right - (gutter - 8 - offset);
+      }),
+  );
+}
+
+/** The vertical gap between each open card and the open card right above it, once animations end. */
+function gapsBetweenAdjacentOpenCards(page) {
+  return page.locator('.card:not(.collapsed)+.card:not(.collapsed)').evaluateAll(async (cards) => {
+    const pairs = cards.flatMap((card) => [card, card.previousElementSibling]);
+    await Promise.all(pairs.map((card) => card.scenarioAnimation?.finished.catch(() => {})));
+    return cards.map(
+      (card) => card.getBoundingClientRect().top - card.previousElementSibling.getBoundingClientRect().bottom,
+    );
+  });
+}
+
+/**
+ * Every lane with at least one event, in every matrix on the page:
+ *   name             the scenario title and the lane's column, for messages
+ *   events           how many of the lane's cells hold an event
+ *   trackCells       how many of its cells draw the lane line (.matrix-track)
+ *   lineTop          where the line (the ::before of the first event's cell) starts
+ *   lineBottom       where the line (the ::before of the last event's cell) ends
+ *   firstEventTop    top of the first event
+ *   lastEventBottom  bottom of the last event
+ */
+function laneLines(page) {
+  return page.evaluate(() => {
+    const measureLane = (name, cells) => {
+      const events = cells.filter((cell) => cell.querySelector('.matrix-event'));
+      const first = events[0];
+      const last = events.at(-1);
+      return {
+        name,
+        events: events.length,
+        trackCells: cells.filter((cell) => cell.classList.contains('matrix-track')).length,
+        lineTop: first.getBoundingClientRect().top + parseFloat(getComputedStyle(first, '::before').top),
+        lineBottom: last.getBoundingClientRect().bottom - parseFloat(getComputedStyle(last, '::before').bottom),
+        firstEventTop: first.querySelector('.matrix-event').getBoundingClientRect().top,
+        lastEventBottom: last.querySelector('.matrix-event:last-child').getBoundingClientRect().bottom,
+      };
+    };
+    const lanesOf = (matrix) => {
+      const card = matrix.closest('.card');
+      const title = card.querySelector('.scenario-title').textContent;
+      const cells = [...matrix.querySelectorAll('.matrix-cell')];
+      return [...card.querySelectorAll('.matrix-resource')].map(({ dataset: { resourceColumn: column } }) => ({
+        name: `${title} / ${column}`,
+        cells: cells.filter((cell) => cell.dataset.resourceColumn === column),
+      }));
+    };
+    const hasEvent = (cell) => cell.querySelector('.matrix-event') !== null;
+    return [...document.querySelectorAll('.resource-matrix')]
+      .flatMap(lanesOf)
+      .filter((lane) => lane.cells.some(hasEvent))
+      .map((lane) => measureLane(lane.name, lane.cells));
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading the sample model (used only by this file).
+
+/** A scenario gets a matrix when it declared resources or any step recorded an effect. */
+const hasResources = (scenario) =>
+  scenario.resources.length > 0 || scenario.steps.some((step) => step.effects.length > 0);

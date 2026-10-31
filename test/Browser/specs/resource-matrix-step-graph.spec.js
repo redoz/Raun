@@ -2,20 +2,50 @@
 // steps. Links must follow the recorded prerequisites exactly: forks, joins, guarded branches,
 // nesting, and long chains, without inventing links between siblings or through merges.
 const { test, expect } = require('../support/fixtures');
-const {
-  SAMPLE,
-  NESTED_PREREQUISITES,
-  scenarioNamed,
-  withScenarios,
-  nestedDependencyScenario,
-  longChainScenario,
-} = require('../support/resource-matrix');
+const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
+const { buildScenario, reportWith } = require('../support/scenario-builder');
 
 test.use({ viewport: { width: 1400, height: 1000 } });
 
+// ---------------------------------------------------------------------------------------------
+// Hand-made scenarios. The sample only forks and joins once; these nest and chain further.
+
+/**
+ * The nested-dependencies steps, and their prerequisites by step index:
+ * A; B,C,D after A; E,F after D; J after B,C; K after E,F,J.
+ */
+const NESTED_STEPS = ['A', 'B', 'C', 'D', 'E', 'F', 'J', 'K'];
+const NESTED_PREREQUISITES = [[], [0], [0], [0], [3], [3], [1, 2], [4, 5, 6]];
+
+/**
+ * A scenario without resources whose eight steps nest forks inside joins (NESTED_PREREQUISITES).
+ * Nesting shows that no real connection is dropped or merged.
+ */
+const nestedDependencyScenario = (sample) =>
+  buildScenario(sample, {
+    scenarioId: 'nested-dependencies',
+    displayName: 'nested dependencies',
+    steps: NESTED_STEPS.map((name, index) => ({ index, name, after: NESTED_PREREQUISITES[index] })),
+  });
+
+/** Thirty steps in one chain, each after the one before: does the timing graph scale? */
+const longChainScenario = (sample) =>
+  buildScenario(sample, {
+    scenarioId: 'long-chain',
+    displayName: 'a 30-step chain',
+    steps: Array.from({ length: 30 }, (_, index) => ({
+      index,
+      name: `Step ${index}`,
+      after: index ? [index - 1] : [],
+    })),
+  });
+
+// ---------------------------------------------------------------------------------------------
+// Opening a scenario and reading its step graph.
+
 /** Renders a report holding only `scenario`, opens its card, and returns the report page. */
 async function openScenario(openReport, sample, scenario, name) {
-  const report = await openReport({ model: withScenarios(sample, scenario), name });
+  const report = await openReport({ model: reportWith(sample, scenario), name });
   await report.card(scenario.displayName).open();
   return report;
 }
@@ -69,6 +99,7 @@ test.describe('parallel arrange', () => {
     await openParallel(openReport, sample);
 
     const lefts = await statusSquareLefts(page);
+    expect(lefts.length, 'several steps to compare').toBeGreaterThan(1);
     for (const left of lefts) expect(left).toBe(lefts[0]);
   });
 

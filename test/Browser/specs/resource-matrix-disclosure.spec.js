@@ -1,27 +1,11 @@
 // Opening and closing: scenario cards (and the spacing between neighbours as they open), and a
 // step's evidence (its logs) inside the matrix. Motion must settle cleanly, survive interruptions,
 // and step aside for people who ask for reduced motion.
-const { expectNear } = require('../support/layout');
 const { test, expect } = require('../support/fixtures');
-const {
-  MATRIX_VIEWPORT,
-  SAMPLE,
-  buildEveryScenario,
-  openEveryScenario,
-  stepRowOf,
-} = require('../support/resource-matrix');
-const {
-  scenarioOpenCloseRoundTrip,
-  scenarioOpenCloseImmediately,
-  stateAfterRapidToggles,
-  marginsThroughDisclosure,
-  NeighborCards,
-  stepAnimationSettled,
-  logOffsetFromStatus,
-  continuationsBesideBody,
-  stepAfterReversedClose,
-  stepMotionState,
-} = require('../support/resource-matrix-measure');
+const { expectNear } = require('../support/layout');
+const { stepAnimationSettled } = require('../support/report-page');
+const { SAMPLE } = require('../support/sample-scenarios');
+const { MATRIX_VIEWPORT, buildEveryScenario, openEveryScenario, stepRowOf } = require('../support/resource-matrix');
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -114,21 +98,28 @@ async function expectPairSpacing(pair, { upperOpen, lowerOpen, gap }, collapsed)
   expect(await pair.geometry(), 'focus does not change scenario spacing').toEqual(before);
 }
 
+/** Gives the upper card a title that wraps at 560px, so the collapsed card is taller than one line. */
+const wrapUpperTitle = (pair) =>
+  pair.upper
+    .locator('.scenario-title')
+    .evaluate(
+      (title) =>
+        (title.textContent =
+          'A wrapped scenario title that remains stable when the neighboring scenario is expanded or collapsed'),
+    );
+
+// At 560px the upper card's title wraps; at 1600px the cards keep the sample's titles.
+const NEIGHBOUR_WIDTHS = [
+  { width: 1600, prepare: async () => {} },
+  { width: 560, prepare: wrapUpperTitle },
+];
+
 test.describe('neighbouring scenarios', () => {
-  for (const width of [1600, 560]) {
+  for (const { width, prepare } of NEIGHBOUR_WIDTHS) {
     test(`at ${width}px, each card's margins depend only on whether it is open`, async ({ openReport, page }) => {
       const pair = await neighbours(openReport, page);
       await page.setViewportSize({ width, height: 1100 });
-      if (width === 560) {
-        // A title that wraps at this width, so the collapsed card is taller than one line.
-        await pair.upper
-          .locator('.scenario-title')
-          .evaluate(
-            (title) =>
-              (title.textContent =
-                'A wrapped scenario title that remains stable when the neighboring scenario is expanded or collapsed'),
-          );
-      }
+      await prepare(pair);
       await pair.setOpen(false, false);
       const collapsed = await pair.geometry();
 
@@ -202,7 +193,8 @@ test.describe("a step's evidence", () => {
 
     const { lanes, continuations } = await continuationsBesideBody(row);
 
-    expect(continuations.length, 'one continuation per lane').toBe(lanes);
+    expect(lanes, 'the travel reminder has lanes').toBeGreaterThan(0);
+    expect(continuations, 'one continuation per lane').toHaveLength(lanes);
     for (const continuation of continuations) {
       expect(continuation, 'each lane border spans the whole body, solid').toEqual({
         spansBody: true,
@@ -251,3 +243,224 @@ test.describe("a step's evidence", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/**
+ * Opens the collapsed card and closes it again by clicking its head, noting whether each click
+ * started an animation and the height of the revealed body once each one finished.
+ */
+function scenarioOpenCloseRoundTrip(card) {
+  return card.evaluate(async (element) => {
+    const head = element.querySelector('.card-head');
+    const revealHeight = () => element.querySelector('.scenario-reveal').getBoundingClientRect().height;
+    head.click();
+    const opening = element.scenarioAnimation;
+    if (opening) await opening.finished;
+    const expandedHeight = revealHeight();
+    head.click();
+    const closing = element.scenarioAnimation;
+    if (closing) await closing.finished;
+    return {
+      animatedOpen: Boolean(opening),
+      animatedClose: Boolean(closing),
+      expandedHeight,
+      closedHeight: revealHeight(),
+    };
+  });
+}
+
+/** Like scenarioOpenCloseRoundTrip, but measures right after each click without waiting. */
+function scenarioOpenCloseImmediately(card) {
+  return card.evaluate((element) => {
+    const head = element.querySelector('.card-head');
+    const revealHeight = () => element.querySelector('.scenario-reveal').getBoundingClientRect().height;
+    head.click();
+    const animation = Boolean(element.scenarioAnimation);
+    const expandedHeight = revealHeight();
+    head.click();
+    return { animation, expandedHeight, closedHeight: revealHeight() };
+  });
+}
+
+/**
+ * Clicks the collapsed card's head three times, 30ms and 20ms apart (open, close, open), waits
+ * for the last animation, and reports how the card settled; then closes it again.
+ */
+function stateAfterRapidToggles(card) {
+  return card.evaluate(async (element) => {
+    const head = element.querySelector('.card-head');
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    head.click();
+    await pause(30);
+    head.click();
+    await pause(20);
+    head.click();
+    if (element.scenarioAnimation) await element.scenarioAnimation.finished;
+    const settled = {
+      collapsed: element.classList.contains('collapsed'),
+      animating: element.classList.contains('is-animating'),
+      revealHeight: element.querySelector('.scenario-reveal').getBoundingClientRect().height,
+    };
+    head.click();
+    if (element.scenarioAnimation) await element.scenarioAnimation.finished;
+    return settled;
+  });
+}
+
+/**
+ * Margins and body height of a collapsed card while it opens and closes, by pausing its
+ * animations: at the start of opening, 80ms into it, at the start of the reversal that a second
+ * click makes, and after the reversal finished; plus whether any animation state was left behind.
+ */
+function marginsThroughDisclosure(card) {
+  return card.evaluate(async (element) => {
+    const head = element.querySelector('.card-head');
+    const measure = () => {
+      const style = getComputedStyle(element);
+      return {
+        top: parseFloat(style.marginTop),
+        bottom: parseFloat(style.marginBottom),
+        body: element.querySelector('.scenario-reveal').getBoundingClientRect().height,
+      };
+    };
+    head.click();
+    const opening = element.scenarioAnimation;
+    opening.pause();
+    opening.currentTime = 0;
+    const start = measure();
+    opening.currentTime = 80;
+    const middle = measure();
+    head.click();
+    const closing = element.scenarioAnimation;
+    closing.pause();
+    closing.currentTime = 0;
+    const reversed = measure();
+    closing.play();
+    await closing.finished;
+    const stale = element.classList.contains('is-animating') || Boolean(element.scenarioAnimation);
+    return { start, middle, reversed, end: measure(), stale };
+  });
+}
+
+/** The two cards of `group` that neighbour each other first, and their spacing. */
+class NeighborCards {
+  constructor(group) {
+    this.cards = group.locator('.card');
+    this.upper = this.cards.nth(0);
+    this.lower = this.cards.nth(1);
+  }
+
+  /** Opens or closes the first two cards (true = open) and waits for every animation in the group. */
+  async setOpen(upperOpen, lowerOpen) {
+    await this.cards.evaluateAll(
+      (cards, states) => {
+        states.forEach((open, index) => {
+          if (cards[index].classList.contains('collapsed') === open) cards[index].querySelector('.card-head').click();
+        });
+      },
+      [upperOpen, lowerOpen],
+    );
+    await this.cards.evaluateAll((cards) =>
+      Promise.all(
+        cards
+          .flatMap((card) => card.getAnimations({ subtree: true }))
+          .map((animation) => animation.finished.catch(() => {})),
+      ),
+    );
+  }
+
+  /** Box, margins, padding and head position of both cards, relative to the top of their group. */
+  geometry() {
+    return this.cards.evaluateAll((cards) =>
+      cards.slice(0, 2).map((card) => {
+        const rect = card.getBoundingClientRect();
+        const head = card.querySelector('.card-head').getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const origin = card.parentElement.getBoundingClientRect().top;
+        return {
+          top: rect.top - origin,
+          bottom: rect.bottom - origin,
+          height: rect.height,
+          marginTop: parseFloat(style.marginTop),
+          marginBottom: parseFloat(style.marginBottom),
+          padding: style.padding,
+          headTop: head.top - rect.top,
+          headHeight: head.height,
+        };
+      }),
+    );
+  }
+
+  /** Whether the group's first and last cards are open, and their vertical margins. */
+  edgeMargins() {
+    return this.cards.evaluateAll((cards) =>
+      [cards[0], cards.at(-1)].map((card) => {
+        const style = getComputedStyle(card);
+        return {
+          open: !card.classList.contains('collapsed'),
+          top: parseFloat(style.marginTop),
+          bottom: parseFloat(style.marginBottom),
+        };
+      }),
+    );
+  }
+}
+
+/** Horizontal distance between the step row's log text and its status square. */
+function logOffsetFromStatus(row) {
+  return row.evaluate(
+    (element) =>
+      element.querySelector('.logs').getBoundingClientRect().left -
+      element.querySelector('.step-head>.scenario-status').getBoundingClientRect().left,
+  );
+}
+
+/**
+ * The lane continuations beside an open step's body: how many there are, how many lanes the card
+ * has, and for each whether it spans the whole body with a solid left border.
+ */
+function continuationsBesideBody(row) {
+  return row.evaluate((element) => {
+    const body = element.querySelector('.step-body').getBoundingClientRect();
+    const columns = Array.from(element.querySelectorAll('.matrix-continuation'));
+    return {
+      lanes: element.closest('.card').querySelectorAll('.matrix-resource').length,
+      continuations: columns.map((column) => {
+        const rect = column.getBoundingClientRect();
+        return {
+          spansBody: rect.top <= body.top && rect.bottom >= body.bottom,
+          border: getComputedStyle(column).borderLeftStyle,
+        };
+      }),
+    };
+  });
+}
+
+/**
+ * On an open step: clicks its toggle, pauses the closing animation 80ms in, notes the body
+ * height, clicks again to reverse, waits, and reports whether the row is open and interactive.
+ */
+function stepAfterReversedClose(row) {
+  return row.evaluate(async (element) => {
+    await element.stepAnimation?.finished;
+    const control = element.querySelector('.step-logs-toggle');
+    control.click();
+    const closing = element.stepAnimation;
+    closing.pause();
+    closing.currentTime = 80;
+    const middleHeight = element.querySelector('.step-body').getBoundingClientRect().height;
+    control.click();
+    await element.stepAnimation?.finished;
+    return { open: element.classList.contains('open'), inert: element.querySelector('.step-body').inert, middleHeight };
+  });
+}
+
+/** Whether the step row has an animation object, and whether its body is inert. */
+function stepMotionState(row) {
+  return row.evaluate((element) => ({
+    animating: Boolean(element.stepAnimation),
+    inert: element.querySelector('.step-body').inert,
+  }));
+}

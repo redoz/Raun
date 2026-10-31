@@ -94,7 +94,9 @@ class FakeClassList {
  *
  * Models: `type`, `target`, `preventDefault()` (sets `defaultPrevented`) and `stopPropagation()`.
  * Any extra fields a test passes (such as `key` or `relatedTarget`) are copied onto the event.
- * Does not model: capture phase, `currentTarget`, default actions. In particular a keydown on a
+ * `stopPropagation()` lets the remaining listeners on the current node run, then stops bubbling
+ * (including on to the document). Does not model: capture phase, `currentTarget`,
+ * `stopImmediatePropagation`, default actions. In particular a keydown on a
  * button does NOT synthesise a click: tests that mean "the user pressed Enter on a native button"
  * dispatch the click themselves, as the browser would.
  */
@@ -116,32 +118,110 @@ class FakeEvent {
   }
 }
 
-/**
- * Does `element` match one simple selector: an optional tag, any number of `.class`, and any
- * number of `[attribute]`, `[attribute="value"]` or `[attribute=value]`?
- * Pseudo-classes, `#id`, descendant (space) combinators and `~`/`+` are not supported; a selector
- * using them is not an error, those parts are simply ignored.
- */
-function matchesSimpleSelector(element, selector) {
-  const tag = selector.match(/^[a-z][\w-]*/i);
-  if (tag && tag[0] !== element.tag) return false;
-  for (const [, className] of selector.matchAll(/\.([\w-]+)/g)) {
-    if (!element.classList.contains(className)) return false;
-  }
-  for (const [, name, quoted, bare] of selector.matchAll(/\[([\w-]+)(?:="([^"]*)"|=([^\]"]*))?\]/g)) {
-    const actual = element.getAttribute(name);
-    const expected = quoted ?? bare;
-    if (actual === null || (expected !== undefined && actual !== expected)) return false;
-  }
-  return true;
+// One compound selector the fake understands: `:scope`, or an optional tag (or `*`) followed by any
+// number of `.class`, `[attribute]`, `[attribute="value"]` and `[attribute=value]`, then optionally
+// `:popover-open`. Sticky, so the tokenizer reads it at an exact position.
+const COMPOUND_SELECTOR =
+  /(?<scope>:scope)|(?<tag>[a-z][\w-]*|\*)?(?<rest>(?:\.[\w-]+|\[[\w-]+(?:="[^"]*"|=[^\]"\s]+)?\])*)(?<popoverOpen>:popover-open)?/iy;
+
+// A combinator between two compounds: `>` (child, any spacing) or plain whitespace (descendant).
+const COMBINATOR = /\s*>\s*|\s+/y;
+
+/** Thrown for selector syntax the fake does not model, so a test never matches by accident. */
+function unsupportedSelector(selector, why) {
+  return new Error(`fake-dom does not model the selector ${JSON.stringify(selector)}: ${why}.`);
 }
 
-/** Simple selectors joined by `parent > child` combinators, checked from the right. */
-function matchesChildSelector(element, selector) {
-  const [parent, ...rest] = selector.split(' > ');
-  if (rest.length === 0) return matchesSimpleSelector(element, parent);
-  const child = rest.join(' > ');
-  return matchesChildSelector(element, child) && Boolean(element.parentElement?.matches(parent));
+/** Reads the sticky `pattern` at `position` in `text`, or returns null. */
+function readAt(pattern, text, position) {
+  pattern.lastIndex = position;
+  const match = pattern.exec(text);
+  return match && match[0] !== '' ? match : null;
+}
+
+/**
+ * Parses one complex selector: compounds (see COMPOUND_SELECTOR) joined by child (`>`) or
+ * descendant (whitespace) combinators. Returns the compounds leftmost first, each with the
+ * combinator that joins it to the compound on its left (`combinator` is undefined on the first).
+ * Throws for everything else, among it `~` and `+`, `#id`, and every pseudo-class except
+ * `:popover-open` and a leading `:scope`, which is allowed only when `allowScope` is true (inside
+ * querySelector(All), where it stands for the element being queried).
+ */
+function parseComplexSelector(selector, allowScope) {
+  const compounds = [];
+  let position = 0;
+  let combinator;
+  for (;;) {
+    const compound = readAt(COMPOUND_SELECTOR, selector, position);
+    if (!compound) {
+      const rest = JSON.stringify(selector.slice(position));
+      throw unsupportedSelector(selector, `expected a tag, .class, [attribute] or :popover-open compound at ${rest}`);
+    }
+    if (compound.groups.scope && (compounds.length > 0 || !allowScope)) {
+      throw unsupportedSelector(selector, ':scope is only modelled first, in querySelector(All)');
+    }
+    compounds.push({ combinator, ...compound.groups });
+    position += compound[0].length;
+    if (position === selector.length) return compounds;
+    const next = readAt(COMBINATOR, selector, position);
+    if (!next || position + next[0].length === selector.length) {
+      throw unsupportedSelector(selector, `expected " > " or a space at ${JSON.stringify(selector.slice(position))}`);
+    }
+    combinator = next[0].trim() === '>' ? 'child' : 'descendant';
+    position += next[0].length;
+  }
+}
+
+/** Does `element` have every `.class` in the compound's text? */
+function hasClasses(element, rest) {
+  return [...rest.matchAll(/\.([\w-]+)/g)].every(([, className]) => element.classList.contains(className));
+}
+
+/** Does `element` satisfy every `[attribute]`, `[attribute="value"]` and `[attribute=value]`? */
+function hasAttributes(element, rest) {
+  return [...rest.matchAll(/\[([\w-]+)(?:="([^"]*)"|=([^\]"\s]+))?\]/g)].every(([, name, quoted, bare]) => {
+    const actual = element.getAttribute(name);
+    const expected = quoted ?? bare;
+    return actual !== null && (expected === undefined || actual === expected);
+  });
+}
+
+/** Does `element` match one parsed compound? `:scope` matches only `scope`. */
+function matchesCompound(element, compound, scope) {
+  if (compound.scope) return element === scope;
+  // Text nodes are not elements, so no selector matches them.
+  if (element.tag === '#text') return false;
+  const tagMatches = !compound.tag || compound.tag === '*' || compound.tag === element.tag;
+  const popoverMatches = !compound.popoverOpen || element.popoverOpen === true;
+  return tagMatches && popoverMatches && hasClasses(element, compound.rest) && hasAttributes(element, compound.rest);
+}
+
+/**
+ * Does `element` match `compounds[0..last]`, checked from the right? A child combinator steps to
+ * the parent; a descendant combinator tries every ancestor in turn.
+ */
+function matchesCompounds(element, compounds, last, scope) {
+  if (!matchesCompound(element, compounds[last], scope)) return false;
+  if (last === 0) return true;
+  if (compounds[last].combinator === 'child') {
+    return Boolean(element.parentElement) && matchesCompounds(element.parentElement, compounds, last - 1, scope);
+  }
+  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    if (matchesCompounds(ancestor, compounds, last - 1, scope)) return true;
+  }
+  return false;
+}
+
+/**
+ * Parses a comma-separated selector list (commas inside attribute values are not supported) into
+ * one matcher per selector. `scope` is the element a querySelector(All) runs on; only then may a
+ * selector start with `:scope`.
+ */
+function parseSelectorList(selectorList, scope) {
+  return selectorList.split(',').map((part) => {
+    const compounds = parseComplexSelector(part.trim(), scope !== undefined);
+    return (element) => matchesCompounds(element, compounds, compounds.length - 1, scope);
+  });
 }
 
 // Elements whose start tag has no end tag in HTML.
@@ -152,25 +232,32 @@ const VOID_ELEMENTS = new Set(['input', 'br', 'hr']);
  *
  * Models:
  * - the tree: `children`, `parentElement`, `appendChild`, `append`, `prepend`, `insertBefore`,
- *   `replaceChildren`, `replaceWith`, `remove`. Moving a node detaches it from its old parent.
+ *   `replaceChildren`, `replaceWith`, `remove`, `contains`. Moving a node detaches it from its old
+ *   parent.
  * - attributes: `setAttribute`/`getAttribute`/`removeAttribute`, with `attributes` a plain object
  *   that tests may read. `className` and `id` are the `class` and `id` attributes. `data-*`
- *   attributes and `dataset` are the same values, in either direction.
+ *   attributes and `dataset` are the same values, in either direction, and `removeAttribute`
+ *   removes a `data-*` attribute from `dataset` too.
  * - `hidden`: a plain property, false at first. `setAttribute('hidden', …)` (including from
- *   innerHTML) sets it to true; nothing turns it back except assigning `hidden = false`.
+ *   innerHTML) sets it to true and `removeAttribute('hidden')` sets it to false. Assigning the
+ *   property does not add or remove the attribute.
  * - `textContent` and `title`: plain properties holding only what code assigned. `textContent` is
  *   NOT computed from children and setting it does not replace them; use `textOf(node)` for the
  *   text of a subtree.
  * - `innerHTML`: setting it parses the HTML into child elements (see `#parseHtml`). Reading it
  *   returns the exact string most recently assigned to THIS element, not a serialisation of the
  *   current tree.
- * - selectors: `matches`, `closest`, `querySelector`, `querySelectorAll` (see matchesSimpleSelector).
+ * - selectors: `matches`, `closest`, `querySelector`, `querySelectorAll` with tag, `.class`,
+ *   `[attribute(=value)]`, `:popover-open`, child and descendant combinators, and a leading
+ *   `:scope` in querySelector(All) (see parseComplexSelector). Selector syntax the fake does not
+ *   model throws instead of matching.
  * - events: `addEventListener` keeps every listener; `dispatch(type, init)` delivers one event to
- *   the target and then to each ancestor (bubbling) until a listener stops propagation.
+ *   the target and then to each ancestor (bubbling) until a listener stops propagation, and on to
+ *   the document's listeners when the tree is attached to a FakeDocument (see FakeDocument).
  * - side effects tests check: `focus()` sets `focused`, `scrollIntoView()` sets `scrolledIntoView`,
- *   `showPopover()` sets `popoverOpen`.
+ *   `showPopover()`/`hidePopover()` set `popoverOpen` (which `:popover-open` reads).
  * - layout stubs: `getBoundingClientRect()` is all zeros; `getComputedTextLength()` is 5 per char.
- * Does not model: `removeEventListener`, `contains`, `isConnected`, namespaces, live collections.
+ * Does not model: `removeEventListener`, `isConnected`, namespaces, live collections.
  */
 class FakeElement {
   constructor(tag) {
@@ -217,8 +304,11 @@ class FakeElement {
     return this.attributes[name] ?? null;
   }
 
+  /** The reverse of setAttribute: `hidden` turns the property off, `data-*` leaves `dataset`. */
   removeAttribute(name) {
     delete this.attributes[name];
+    if (name === 'hidden') this.hidden = false;
+    if (name.startsWith('data-')) delete this.dataset[datasetKey(name)];
   }
 
   // ---- tree ----
@@ -266,6 +356,12 @@ class FakeElement {
     node.parentElement = parent;
   }
 
+  /** Is `node` this element or one of its descendants? (`contains(null)` is false.) */
+  contains(node) {
+    for (let current = node; current; current = current.parentElement) if (current === this) return true;
+    return false;
+  }
+
   remove() {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((n) => n !== this);
   }
@@ -311,19 +407,26 @@ class FakeElement {
 
   // ---- selectors ----
 
-  /** A comma-separated list of selectors; see matchesSimpleSelector for what each may contain. */
+  /** A comma-separated list of selectors; see parseComplexSelector for what each may contain. */
   matches(selectorList) {
-    return selectorList.split(',').some((selector) => matchesChildSelector(this, selector.trim()));
+    const matchers = parseSelectorList(selectorList, undefined);
+    return matchers.some((matches) => matches(this));
   }
 
-  closest(selector) {
-    for (let node = this; node; node = node.parentElement) if (node.matches(selector)) return node;
+  closest(selectorList) {
+    const matchers = parseSelectorList(selectorList, undefined);
+    for (let node = this; node; node = node.parentElement) if (matchers.some((matches) => matches(node))) return node;
     return null;
   }
 
-  /** Matching descendants in document order (the element itself is not included). */
-  querySelectorAll(selector) {
-    return descendantsOf(this).filter((node) => node.matches(selector));
+  /**
+   * Matching descendants in document order (the element itself is not included). A selector may
+   * start with `:scope`, which matches only this element (so `:scope > x` is a direct child).
+   * As in a browser, the other compounds may match ancestors outside this element.
+   */
+  querySelectorAll(selectorList) {
+    const matchers = parseSelectorList(selectorList, this);
+    return descendantsOf(this).filter((node) => matchers.some((matches) => matches(node)));
   }
 
   querySelector(selector) {
@@ -336,12 +439,19 @@ class FakeElement {
     (this.listeners[type] ??= []).push(listener);
   }
 
-  /** Delivers a FakeEvent to this element, then its ancestors, and returns it for inspection. */
+  /**
+   * Delivers a FakeEvent to this element, then each ancestor, and returns it for inspection. When
+   * the event bubbles out of a FakeDocument's `<html>` without being stopped, it goes on to that
+   * document's listeners, as in a browser. A detached tree never reaches any document.
+   */
   dispatch(type, init = {}) {
     const event = new FakeEvent(type, this, init);
+    let root = this;
     for (let node = this; node && !event.propagationStopped; node = node.parentElement) {
       for (const listener of node.listeners[type] ?? []) listener(event);
+      root = node;
     }
+    if (!event.propagationStopped) root.ownerDocumentOfRoot?.deliver(event);
     return event;
   }
 
@@ -357,6 +467,10 @@ class FakeElement {
 
   showPopover() {
     this.popoverOpen = true;
+  }
+
+  hidePopover() {
+    this.popoverOpen = false;
   }
 
   getBoundingClientRect() {
@@ -396,9 +510,12 @@ function svgEl(tag, attributes) {
  * The `document` global: `<html>` (documentElement) holding `<body>`.
  *
  * Models: element and text node creation, `getElementById` and `querySelector(All)` over the whole
- * tree, `document.fonts.ready` (a thenable that never settles), and document-level listeners,
- * which `dispatch(type, init)` calls directly (they stand for listeners that dismiss popups on an
- * outside click or Escape). Events dispatched on elements do NOT reach document listeners.
+ * tree, `document.fonts.ready` (a thenable that never settles), and document-level listeners
+ * (the report uses them to dismiss popups and highlights on an outside click or Escape). Those
+ * listeners run for every event dispatched on an element inside this document's tree that no
+ * listener on the way up stopped, after the element's own ancestors; `dispatch(type, init)` calls
+ * them directly for an event that happened outside the report (`init.target` says where).
+ * An element's tree belongs to this document only while it hangs below `documentElement`.
  * Does not model: `removeEventListener`, `activeElement`, `readyState`.
  */
 class FakeDocument {
@@ -406,6 +523,8 @@ class FakeDocument {
     this.documentElement = el('html');
     this.body = el('body');
     this.documentElement.appendChild(this.body);
+    // Lets an event bubbling out of <html> find this document (see FakeElement.dispatch).
+    this.documentElement.ownerDocumentOfRoot = this;
     this.fonts = { ready: { then() {} } };
     this.listeners = {};
   }
@@ -440,8 +559,12 @@ class FakeDocument {
 
   /** Calls every document listener for `type` with a FakeEvent; `init.target` says where it happened. */
   dispatch(type, init = {}) {
-    const event = new FakeEvent(type, init.target, init);
-    for (const listener of this.listeners[type] ?? []) listener(event);
+    return this.deliver(new FakeEvent(type, init.target, init));
+  }
+
+  /** Runs every document listener for the event (stopPropagation does not skip listeners on the same node). */
+  deliver(event) {
+    for (const listener of this.listeners[event.type] ?? []) listener(event);
     return event;
   }
 }

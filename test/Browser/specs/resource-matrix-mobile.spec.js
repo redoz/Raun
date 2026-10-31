@@ -2,13 +2,8 @@
 // lane reachable within the narrow viewport.
 const { test, expect, saveScreenshot } = require('../support/fixtures');
 const { expectNoHorizontalPageScroll } = require('../support/layout');
-const {
-  MATRIX_VIEWPORT,
-  SAMPLE,
-  openEveryScenario,
-  expectNotesAlignedWithTitles,
-} = require('../support/resource-matrix');
-const { isHitAtCenter } = require('../support/resource-matrix-measure');
+const { SAMPLE } = require('../support/sample-scenarios');
+const { MATRIX_VIEWPORT, openEveryScenario, expectNotesAlignedWithTitles } = require('../support/resource-matrix');
 
 const PHONE = { width: 390, height: 844 };
 
@@ -68,3 +63,14 @@ test('on a phone the activity heading opens every lane in a popover that fits an
   await page.keyboard.press('Escape');
   await saveScreenshot(page, 'resource-matrix-mobile');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/** Whether a click at the element's centre would hit it (it is not covered or clipped). */
+function isHitAtCenter(locator) {
+  return locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  });
+}

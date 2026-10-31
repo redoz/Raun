@@ -1,21 +1,12 @@
 // Failures, and scenarios with more lanes than fit. Thirteen lanes (the crowded fixture) fold into
 // one activity column; the activity column opens the full lanes in a popover laid over the card.
 // The viewer can also fold or unfold the lanes with a card tool, and that choice is remembered.
-const { expectNear } = require('../support/layout');
 const { test, expect } = require('../support/fixtures');
-const { MATRIX_VIEWPORT, WIDE_VIEWPORT, failureFixture, crowdedFixture } = require('../support/resource-matrix');
-const {
-  laneColors,
-  cardSize,
-  lanesOverlayAlignment,
-  lanesDistanceFromCard,
-  appBarHitBesideLanes,
-  recordScrollPositions,
-  recordedScrollPositions,
-  settledScrollLeft,
-  clickTwiceAtOnce,
-  nextFrames,
-} = require('../support/resource-matrix-measure');
+const { expectNear } = require('../support/layout');
+const { nextFrames } = require('../support/report-page');
+const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
+const { MATRIX_VIEWPORT, WIDE_VIEWPORT } = require('../support/resource-matrix');
+const { laneColors } = require('../support/resource-matrix-measure');
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -47,6 +38,7 @@ async function expectLanesOverCard(lanes) {
   const detail = JSON.stringify(geometry);
   expectNear(geometry.top, 0, { under: 2 }, `the overlay sits on the scenario: ${detail}`);
   expectNear(geometry.height, 0, { under: 2 }, `the overlay matches the scenario's height: ${detail}`);
+  expect(geometry.rows.length, 'the popover has step rows').toBeGreaterThan(0);
   for (const row of geometry.rows) {
     expectNear(row.top, 0, { under: 2 }, `overlay lanes stay aligned with the step rows: ${detail}`);
     expectNear(row.height, 0, { under: 2 }, `overlay lanes stay aligned with the step rows: ${detail}`);
@@ -81,6 +73,7 @@ test('the lanes popover stays laid over the card while the report scrolls and st
     await expectLanesOverCard(lanes);
     expect(await appBarHitBesideLanes(lanes), 'the scrolling overlay cannot cover the toolbar').toBe(true);
   });
+
   await test.step("opening and closing a step's logs resizes the popover with the card", async () => {
     await firstStepToggle.focus();
     await page.keyboard.press('Enter');
@@ -90,6 +83,7 @@ test('the lanes popover stays laid over the card while the report scrolls and st
     await page.keyboard.press('Enter');
     await lanesFollowCard(page, 'height');
   });
+
   await test.step('scrolling back brings it back to the top of the card', async () => {
     await reportScroller(page).evaluate((node) => (node.scrollTop = 0));
     await lanesFollowCard(page, 'top');
@@ -260,7 +254,7 @@ test.describe('the lanes toggle', () => {
     await expect(page.locator('.matrix-compact')).toHaveCount(0);
     await page.setViewportSize(MATRIX_VIEWPORT);
     await nextFrames(page);
-    expect(await page.locator('.matrix-compact').count(), 'an explicit unfold holds when the room shrinks').toBe(0);
+    await expect(page.locator('.matrix-compact'), 'an explicit unfold holds when the room shrinks').toHaveCount(0);
     await expectExpandedLanesScroll(page, scenario);
   });
 
@@ -278,3 +272,146 @@ test.describe('the lanes toggle', () => {
     await expectExpandedLanesScroll(page, scenario);
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
+
+/** The card's width and height. */
+const cardSize = (card) =>
+  card.evaluate((element) => {
+    const { width, height } = element.getBoundingClientRect();
+    return { width, height };
+  });
+
+/**
+ * How the lanes popover lies over its scenario card, once every step animation has finished: its
+ * top and height against the card's, each of its step rows against the card's own row at the same
+ * index, and how far its lane scroller overflows vertically.
+ */
+function lanesOverlayAlignment(lanes) {
+  return lanes.evaluate(async (popup) => {
+    const card = popup.closest('.card');
+    const rows = Array.from(card.querySelectorAll('.scenario-scroll .step-entry'));
+    await Promise.all(rows.map((row) => row.stepAnimation?.finished));
+    await new Promise(requestAnimationFrame);
+    const cardBox = card.getBoundingClientRect();
+    const popupBox = popup.getBoundingClientRect();
+    const original = Array.from(card.querySelector('.scenario-sheet').querySelectorAll('.step-entry'));
+    const scroller = popup.querySelector('.matrix-scroll');
+    return {
+      top: popupBox.top - cardBox.top,
+      height: popupBox.height - cardBox.height,
+      rows: Array.from(popup.querySelectorAll('.step-entry')).map((row, index) => {
+        const overlay = row.getBoundingClientRect();
+        const source = original[index].getBoundingClientRect();
+        return { top: overlay.top - source.top, height: overlay.height - source.height };
+      }),
+      verticalOverflow: scroller.scrollHeight - scroller.clientHeight,
+    };
+  });
+}
+
+/** How far the lanes popover's top and height are from its card's, as absolute distances. */
+function lanesDistanceFromCard(page) {
+  return page.evaluate(() => {
+    const popup = document.querySelector('.matrix-lanes-popover');
+    const popupBox = popup.getBoundingClientRect();
+    const cardBox = popup.closest('.card').getBoundingClientRect();
+    return { top: Math.abs(popupBox.top - cardBox.top), height: Math.abs(popupBox.height - cardBox.height) };
+  });
+}
+
+/** Whether a click 10px inside the popover's right edge, at the app bar's middle height, hits the app bar. */
+function appBarHitBesideLanes(lanes) {
+  return lanes.evaluate((popup) => {
+    const bar = document.querySelector('.appbar');
+    const barBox = bar.getBoundingClientRect();
+    return bar.contains(
+      document.elementFromPoint(popup.getBoundingClientRect().right - 10, barBox.top + barBox.height / 2),
+    );
+  });
+}
+
+/** Starts recording every scrollLeft the scroller passes through. */
+function recordScrollPositions(scroller) {
+  return scroller.evaluate((node) => {
+    node.scrollPositions = [];
+    node.addEventListener('scroll', () => node.scrollPositions.push(node.scrollLeft));
+  });
+}
+
+/** The scroll positions recorded since recordScrollPositions. */
+const recordedScrollPositions = (scroller) => scroller.evaluate((node) => node.scrollPositions);
+
+/** The scroller's scrollLeft once it has stayed put for four animation frames. */
+function settledScrollLeft(scroller) {
+  return scroller.evaluate(async (node) => {
+    let previous = node.scrollLeft;
+    let stableFrames = 0;
+    while (stableFrames < 4) {
+      await new Promise(requestAnimationFrame);
+      stableFrames = node.scrollLeft === previous ? stableFrames + 1 : 0;
+      previous = node.scrollLeft;
+    }
+    return node.scrollLeft;
+  });
+}
+
+/** Clicks the button twice within one task, as fast as a person never could. */
+const clickTwiceAtOnce = (button) =>
+  button.evaluate((element) => {
+    element.click();
+    element.click();
+  });
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures used only by this file. Each changes the test's own copy of the sample model in place
+// and returns it (with anything else its comment names).
+
+/**
+ * The reschedule scenario on its own, failed in its first Then step. The sample passes everywhere,
+ * so this is how the matrix is seen next to failure evidence (which opens by itself).
+ */
+function failureFixture(model) {
+  const scenario = scenarioNamed(model, SAMPLE.reschedule);
+  model.scenarios = [scenario];
+  scenario.scenarioId = 'matrix-failure-fixture';
+  scenario.displayName += ' (failure fixture)';
+  scenario.status = 'failed';
+  const failedStep = scenario.steps.find((step) => !step.isLifecycle && step.phase === 'Then');
+  failedStep.status = 'failed';
+  failedStep.exception = 'Matrix failure fixture: expected the appointment to use the later slot.';
+  model.summary = { ...model.summary, passed: 0, failed: 1, skipped: 0 };
+  return model;
+}
+
+/**
+ * The failure fixture plus eight more resources of the first resource's type, all created by the
+ * first ordinary step, and an 80-line exception. Thirteen lanes do not fit beside the steps at
+ * 1600px, so the card shows its one activity column and the lanes popover instead; the long
+ * exception makes the card tall enough to scroll the report under the popover.
+ */
+function crowdedFixture(model) {
+  failureFixture(model);
+  const scenario = model.scenarios[0];
+  const seed = scenario.resources[0];
+  const arrange = scenario.steps.find((step) => !step.isLifecycle);
+  for (let index = 0; index < 8; index++) {
+    const resource = { ...seed, id: `matrix-fixture-${index}`, key: `fixture-${index}`, events: [] };
+    scenario.resources.push(resource);
+    arrange.effects.push({
+      effect: 'Create',
+      type: seed.type,
+      key: resource.key,
+      resourceId: resource.id,
+      offsetMs: 0,
+      data: null,
+    });
+  }
+  scenario.displayName = 'Many resources (matrix fixture)';
+  scenario.steps.find((step) => step.status === 'failed').exception = Array.from(
+    { length: 80 },
+    (_, line) => `Exception detail ${line}`,
+  ).join('\n');
+  return model;
+}
