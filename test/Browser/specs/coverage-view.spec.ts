@@ -1,27 +1,44 @@
 // The Coverage view: a tree of scopes (run, assembly, namespace, type, method) beside a pane that
 // shows the selected scope's branch flow, or a method's source.
-const { test, expect, saveScreenshot } = require('../support/fixtures');
-const { box, styleOf, expectNear, expectNoHorizontalPageScroll } = require('../support/layout');
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, saveScreenshot, type OpenReportOptions } from '../support/fixtures.ts';
+import { box, styleOf, expectNear, expectNoHorizontalPageScroll } from '../support/layout.ts';
+import { BranchCategory, type ReportCoverageCounts, type ReportModel } from '../support/report-model.ts';
+import type { ReportPage } from '../support/report-page.ts';
 
-const LOGIC_CATEGORY = 4;
 const OUTCOMES = ['covered', 'partial', 'uncovered', 'unknown'];
 
-/** Covered and measurable branch counts of the Logic category, as the report shows them. */
-function logicScore(model) {
-  const counts = model.coverage.categories.find((category) => category.category === LOGIC_CATEGORY).counts;
-  const covered = counts.covered ?? 0;
-  return { covered, measurable: covered + (counts.partial ?? 0) + (counts.uncovered ?? 0), counts };
+interface LogicScore {
+  covered: number;
+  measurable: number;
+  counts: ReportCoverageCounts;
 }
 
-const rows = (page) => page.locator('.coverage-row');
-const rowNames = (page) => page.locator('.coverage-row .coverage-row-name').allTextContents();
-const selectedRow = (page) => page.locator('.coverage-row[aria-selected="true"]');
-const flowFigure = (page) => page.locator('.coverage-flow');
+/** Covered and measurable branch counts of the Logic category, as the report shows them. */
+function logicScore(model: ReportModel): LogicScore {
+  if (!model.coverage) throw new Error('The sample report carries no coverage');
+  const logic = model.coverage.categories.find((category) => category.category === BranchCategory.Logic);
+  if (!logic) throw new Error('The sample coverage has no Logic category');
+  const { counts } = logic;
+  return { covered: counts.covered, measurable: counts.covered + counts.partial + counts.uncovered, counts };
+}
+
+const rows = (page: Page) => page.locator('.coverage-row');
+const rowNames = (page: Page) => page.locator('.coverage-row .coverage-row-name').allTextContents();
+const selectedRow = (page: Page) => page.locator('.coverage-row[aria-selected="true"]');
+const flowFigure = (page: Page) => page.locator('.coverage-flow');
+
+interface FlowMeasure {
+  figureWidth: number;
+  svgWidth: number;
+  labelSize: string;
+  treeSize: string;
+}
 
 /** The flow figure's width, the width its SVG is drawn at, and the type sizes of a label and the tree. */
-async function measureFlow(page) {
+async function measureFlow(page: Page): Promise<FlowMeasure> {
   const figure = flowFigure(page);
-  const figureWidth = await figure.evaluate((element) => element.clientWidth);
+  const figureWidth = await figure.evaluate((element: HTMLElement) => element.clientWidth);
   const svgWidth = (await box(figure.locator('svg'))).width;
   const label = await styleOf(figure.locator('svg text:not(.coverage-flow-heading)').first(), 'font-size');
   const tree = await styleOf(page.locator('.coverage-tree'), 'font-size');
@@ -29,7 +46,7 @@ async function measureFlow(page) {
 }
 
 /** The flow draws once at a default width; a resize observer then redraws it at the pane's width. */
-async function waitForFlowToFillItsPane(page, { awayFrom } = {}) {
+async function waitForFlowToFillItsPane(page: Page, { awayFrom }: { awayFrom?: number } = {}): Promise<void> {
   await expect
     .poll(async () => {
       const { figureWidth, svgWidth } = await measureFlow(page);
@@ -40,7 +57,13 @@ async function waitForFlowToFillItsPane(page, { awayFrom } = {}) {
     .toBe(true);
 }
 
-async function openCoverage(openReport) {
+async function ariaLabelOf(locator: Locator): Promise<string> {
+  const label = await locator.getAttribute('aria-label');
+  if (label === null) throw new Error(`${locator.toString()} has no aria-label`);
+  return label;
+}
+
+async function openCoverage(openReport: (options?: OpenReportOptions) => Promise<ReportPage>): Promise<ReportPage> {
   const report = await openReport();
   await report.openCoverageTab();
   return report;
@@ -48,11 +71,13 @@ async function openCoverage(openReport) {
 
 test('the sample report collects coverage of the sample assembly only', ({ sample }) => {
   expect(sample.coverage?.status).toBe('available');
-  const assemblies = [...new Set(sample.coverage.types.map((type) => type.assembly))];
+  const assemblies = [...new Set(sample.coverage?.types.map((type) => type.assembly))];
   expect(assemblies, 'testconfig.json limits coverage to the sample').toEqual(['AppointmentTests']);
   const { measurable, counts } = logicScore(sample);
   expect(measurable, 'the sample has measurable logic branches').toBeGreaterThan(0);
-  expect(counts.decisionMeasurable, 'the report carries the four outcome counts only').toBeUndefined();
+  // Read as an open record: the retired field this guards against is not in ReportCoverageCounts.
+  const reported: Record<string, unknown> = { ...counts };
+  expect(reported.decisionMeasurable, 'the report carries the four outcome counts only').toBeUndefined();
 });
 
 test('the tree opens on the whole run, scored like the header', async ({ openReport, sample, page }) => {
@@ -143,7 +168,7 @@ test('a band in the flow filters the tree to scopes with branches in it, until c
   const rowCountUnfiltered = await rows(page).count();
 
   const band = page.locator('.coverage-flow-link[aria-label^="Logic → Not covered"]');
-  const bandLabel = await band.getAttribute('aria-label');
+  const bandLabel = await ariaLabelOf(band);
   await band.click();
 
   // The band's label ends with its branch count, which the filter label leaves out.
@@ -167,7 +192,9 @@ test('the outcome column shows the four outcomes and nothing else', async ({ ope
 
   const outcomes = await page
     .locator('.coverage-flow svg g rect[class^="coverage-flow-status-"]')
-    .evaluateAll((rects) => rects.map((rect) => rect.getAttribute('class').replace('coverage-flow-status-', '')));
+    .evaluateAll((rects) =>
+      rects.map((rect) => (rect.getAttribute('class') ?? '').replace('coverage-flow-status-', '')),
+    );
   expect(outcomes.length).toBeGreaterThan(0);
   for (const outcome of outcomes) expect(OUTCOMES).toContain(outcome);
   // Wording from the retired outcome model must not come back.

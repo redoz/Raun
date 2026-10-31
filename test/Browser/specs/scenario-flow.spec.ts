@@ -3,13 +3,15 @@
 // bindings) kept out of sight unless it failed, join guides from prerequisites to the step that
 // waited for them, and the switch that hides timing.
 //
-// Most checks use small hand-made scenarios (support/scenario-builder.js) so that the timing and
+// Most checks use small hand-made scenarios (support/scenario-builder.ts) so that the timing and
 // branch shape is known exactly; the rest use real scenarios from the sample run.
-const { test, expect, saveScreenshot } = require('../support/fixtures');
-const { expectNear, expectNoHorizontalPageScroll } = require('../support/layout');
-const { stepAnimationSettled, nextFrames } = require('../support/report-page');
-const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
-const { buildStep, buildScenario, reportWith, inArm, notTaken } = require('../support/scenario-builder');
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, saveScreenshot, type OpenReport } from '../support/fixtures.ts';
+import { expectNear, expectNoHorizontalPageScroll } from '../support/layout.ts';
+import { stepAnimationSettled, nextFrames, type ScenarioCard } from '../support/report-page.ts';
+import { SAMPLE, scenarioNamed } from '../support/sample-scenarios.ts';
+import { buildStep, buildScenario, reportWith, inArm, notTaken } from '../support/scenario-builder.ts';
+import type { ReportModel, ReportScenario, ReportStep } from '../support/report-model.ts';
 
 test.use({ viewport: { width: 1200, height: 1100 } });
 
@@ -24,7 +26,7 @@ const PHONE = { width: 390, height: 1000 };
  * taken case (4) and an untaken default (5); the else arm (6) was not taken. Step 2 runs in
  * parallel with 1, and step 7 joins the switch's case with step 2.
  */
-const nestedBookingFlow = (sample) =>
+const nestedBookingFlow = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     steps: [
       { index: 0, name: 'Given the database is ready', startMs: 0, durationMs: 100 },
@@ -64,7 +66,7 @@ const nestedBookingFlow = (sample) =>
  * Branches whose headings must read well: an if/else on step 0 (which has a log), and a switch on
  * step 3 whose taken case binds a value through plumbing step 4.
  */
-const readableBranches = (sample) =>
+const readableBranches = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'readable-branches',
     steps: [
@@ -107,7 +109,7 @@ const readableBranches = (sample) =>
   });
 
 /** Step 1 is the compiler's plumbing that merges a branch value; step 2 consumes it. */
-const mergedValue = (sample) =>
+const mergedValue = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'merged-value',
     steps: [
@@ -118,7 +120,7 @@ const mergedValue = (sample) =>
   });
 
 /** An if inside an if; the inner condition carries a custom phase prefix ('Eventually'). */
-const nestedIf = (sample) =>
+const nestedIf = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'nested-if',
     steps: [
@@ -146,7 +148,7 @@ const nestedIf = (sample) =>
   });
 
 /** Step 0 has a note long enough to wrap, a log and an attachment. */
-const stepWithEvidence = (sample) =>
+const stepWithEvidence = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     steps: [
       {
@@ -169,7 +171,7 @@ const stepWithEvidence = (sample) =>
  * only started at 600 ms.
  */
 const QUEUED_RELEASE = 0.3;
-const queuedJoin = (sample) =>
+const queuedJoin = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'queued',
     displayName: 'Queued join',
@@ -181,20 +183,49 @@ const queuedJoin = (sample) =>
   });
 
 // ---------------------------------------------------------------------------------------------
-// Real scenarios from the sample run (support/sample-scenarios.js names them).
+// Real scenarios from the sample run (support/sample-scenarios.ts names them).
 
-const setupStepOf = (scenario) => scenario.steps.find((step) => step.isLifecycle && step.displayName === 'Setup');
-const resourceIdOf = (scenario, type) => scenario.resources.find((resource) => resource.type === type).id;
+const setupStepOf = (scenario: ReportScenario): ReportStep | undefined =>
+  scenario.steps.find((step) => step.isLifecycle && step.displayName === 'Setup');
+
+/** The Setup step of `scenario`; throws when there is none. */
+function setupStepIn(scenario: ReportScenario): ReportStep {
+  const setup = setupStepOf(scenario);
+  if (!setup) throw new Error(`'${scenario.displayName}' has no Setup step`);
+  return setup;
+}
+
+function resourceIdOf(scenario: ReportScenario, type: string): string | null {
+  const resource = scenario.resources.find((candidate) => candidate.type === type);
+  if (!resource) throw new Error(`'${scenario.displayName}' has no ${type} resource`);
+  return resource.id;
+}
+
+/** Whether `step` is a passed step inside a branch that has logs. */
+const isBranchStepWithLogs = (step: ReportStep): boolean =>
+  (step.guards?.length ?? 0) > 0 && step.status === 'passed' && step.logs.length > 0;
+
+/** The first step of `scenario` matching `predicate`; throws (naming `what`) when there is none. */
+function stepWhere(scenario: ReportScenario, what: string, predicate: (step: ReportStep) => boolean): ReportStep {
+  const step = scenario.steps.find(predicate);
+  if (!step) throw new Error(`'${scenario.displayName}' has no ${what}`);
+  return step;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Helpers.
 
-const stepRow = (page, stepId) => page.locator(`[data-step="${stepId}"]`);
-const branchToggle = (page, condition, arm) =>
+const stepRow = (page: Page, stepId: string) => page.locator(`[data-step="${stepId}"]`);
+const branchToggle = (page: Page, condition: number, arm: number) =>
   page.locator(`.flow-branch[data-condition="${condition}"][data-arm="${arm}"] > .flow-heading button`);
 
 /** Opens a report holding only `scenario`, expands its card and returns the card. */
-async function showScenario(openReport, sample, scenario, { query = '' } = {}) {
+async function showScenario(
+  openReport: OpenReport,
+  sample: ReportModel,
+  scenario: ReportScenario,
+  { query = '' }: { query?: string } = {},
+): Promise<ScenarioCard> {
   const report = await openReport({ model: reportWith(sample, scenario), query });
   const card = report.card(scenario.displayName);
   await card.open();
@@ -202,25 +233,50 @@ async function showScenario(openReport, sample, scenario, { query = '' } = {}) {
 }
 
 /** The text directly inside an element, without its child elements (a branch label without glyphs). */
-const ownText = (locator) =>
-  locator.evaluate((element) =>
+const ownText = (locator: Locator): Promise<string> =>
+  locator.evaluate((element: HTMLElement) =>
     [...element.childNodes]
       .filter((node) => node.nodeType === Node.TEXT_NODE)
-      .map((node) => node.textContent)
+      .map((node) => node.textContent ?? '')
       .join('')
       .trim(),
   );
+
+/** The border box of the one element `locator` matches; throws when it is not rendered. */
+async function boundingBoxOf(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  const bounds = await locator.boundingBox();
+  if (!bounds) throw new Error(`${locator.toString()} is not rendered`);
+  return bounds;
+}
+
+/** Asserts that `value` is truthy, and narrows its type for the code that follows. */
+function expectTruthy<T>(value: T | null | undefined, message: string): NonNullable<T> {
+  expect(value, message).toBeTruthy();
+  if (value === null || value === undefined) throw new Error(message);
+  return value;
+}
+
+/** Asserts that `value` is not null, and narrows its type for the code that follows. */
+function expectNotNull<T>(value: T | null, message: string): T {
+  expect(value, message).not.toBeNull();
+  if (value === null) throw new Error(message);
+  return value;
+}
 
 /**
  * Each branch level indents its rows by INDENT_PER_DEPTH: the status mark, the fold chevron, and
  * a branch heading (which sits at its parent's level, where its rows' controls start). The gap
  * between status mark and title stays the same at every depth.
  */
-async function expectBranchIndentation(page) {
+async function expectBranchIndentation(page: Page): Promise<void> {
   const rows = await stepIndentation(page);
-  const topLevel = rows.find((row) => row.depth === 0);
-  expect(topLevel, 'a top-level step row is shown').toBeTruthy();
-  const topLevelChevron = rows.find((row) => row.depth === 0 && row.chevronLeft !== null);
+  const topLevel = expectTruthy(
+    rows.find((row) => row.depth === 0),
+    'a top-level step row is shown',
+  );
+  const topLevelChevron = rows.find(
+    (row): row is StepIndentation & { chevronLeft: number } => row.depth === 0 && row.chevronLeft !== null,
+  );
 
   const headings = await branchHeadingIndentation(page);
   expect(headings.length, 'some branch headings are shown').toBeGreaterThan(0);
@@ -233,8 +289,8 @@ async function expectBranchIndentation(page) {
     expectNear(row.left, expectedLeft, { under: 1 }, 'Status squircle follows each branch indentation level');
     expectNear(row.gap, topLevel.gap, { under: 1 }, 'Status and title keep their normal spacing at every depth');
     if (row.chevronLeft === null) continue;
-    expect(topLevelChevron, 'a top-level row has a chevron to compare with').toBeTruthy();
-    const expectedChevron = topLevelChevron.chevronLeft + row.depth * INDENT_PER_DEPTH;
+    const reference = expectTruthy(topLevelChevron, 'a top-level row has a chevron to compare with');
+    const expectedChevron = reference.chevronLeft + row.depth * INDENT_PER_DEPTH;
     expectNear(
       row.chevronLeft,
       expectedChevron,
@@ -248,11 +304,11 @@ async function expectBranchIndentation(page) {
  * Every visible title row has a timing track that covers the row's background exactly: within
  * 1px on each edge.
  */
-function expectTimingFillsRowBackgrounds(rows) {
+function expectTimingFillsRowBackgrounds(rows: TrackBackground[]): void {
   expect(rows.length, 'some step title rows are visible').toBeGreaterThan(0);
-  for (const { step, track, background } of rows) {
-    expect(track, `${step} has a timing track`).not.toBeNull();
-    for (const edge of ['left', 'right', 'top', 'bottom']) {
+  for (const { step, track: maybeTrack, background } of rows) {
+    const track = expectNotNull(maybeTrack, `${step ?? '?'} has a timing track`);
+    for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
       expectNear(
         track[edge],
         background[edge],
@@ -264,12 +320,12 @@ function expectTimingFillsRowBackgrounds(rows) {
 }
 
 /** Every visible title row's timing track ends before its first matrix cell (0.1px tolerance). */
-function expectTimingStopsBeforeMatrix(rows) {
+function expectTimingStopsBeforeMatrix(rows: TrackBesideMatrix[]): void {
   expect(rows.length, 'some step title rows are visible').toBeGreaterThan(0);
-  for (const { step, trackRight, firstCellLeft } of rows) {
-    expect(firstCellLeft, `${step} has a visible matrix cell`).not.toBeNull();
+  for (const { step = '?', trackRight, firstCellLeft } of rows) {
+    const cellLeft = expectNotNull(firstCellLeft, `${step} has a visible matrix cell`);
     expect(trackRight, `The timing background of ${step} stops before the resource matrix`).toBeLessThanOrEqual(
-      firstCellLeft + 0.1,
+      cellLeft + 0.1,
     );
   }
 }
@@ -279,8 +335,8 @@ function expectTimingStopsBeforeMatrix(rows) {
  * card's row for that step: same top and height within 1px, or both zero-height when the card's
  * row is hidden.
  */
-function laneRowAlignment(rows) {
-  const beside = ({ lane, card }) =>
+function laneRowAlignment(rows: LaneRow[]): { hasRows: boolean; misaligned: (string | undefined)[] } {
+  const beside = ({ lane, card }: LaneRow) =>
     card !== null &&
     (card.height === 0
       ? lane.height === 0
@@ -296,10 +352,7 @@ test('the sample has the scenarios and steps these checks rely on', ({ sample })
     'the parallel-arrange scenario has a Setup step',
   ).toBeTruthy();
   const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
-  const branchWithLogs = priority.steps.find(
-    (step) => step.guards?.length && step.status === 'passed' && step.logs.length,
-  );
-  expect(branchWithLogs, 'Real branch has log evidence').toBeTruthy();
+  expect(priority.steps.find(isBranchStepWithLogs), 'Real branch has log evidence').toBeTruthy();
   expect(
     priority.steps.some((step) => step.isValueMerge),
     'Real compiler merges carry report metadata',
@@ -334,11 +387,11 @@ test('bars are placed in scenario time, on one axis across nested branches', asy
     expectNear(track.left, tracks[0].left, { under: 1 }, 'Timing axes align across nested branches');
   }
   // Steps 1 and 2 both started at 100 ms: parallel setup bars share their actual start.
-  expectNear(tracks[1].start, 0.1, { under: 0.01 }, 'Parallel setup bars share their actual start');
-  expectNear(tracks[2].start, 0.1, { under: 0.01 }, 'Parallel setup bars share their actual start');
+  expectNear(barOf(tracks[1]).start, 0.1, { under: 0.01 }, 'Parallel setup bars share their actual start');
+  expectNear(barOf(tracks[2]).start, 0.1, { under: 0.01 }, 'Parallel setup bars share their actual start');
   // Step 7 ran from 500 to 1000 ms, even though it sits below shorter rows.
-  expectNear(tracks[7].start, 0.5, { under: 0.01 }, 'Join timing uses scenario time, not row-relative time');
-  expectNear(tracks[7].end, 1, { under: 0.01 }, 'Join timing uses scenario time, not row-relative time');
+  expectNear(barOf(tracks[7]).start, 0.5, { under: 0.01 }, 'Join timing uses scenario time, not row-relative time');
+  expectNear(barOf(tracks[7]).end, 1, { under: 0.01 }, 'Join timing uses scenario time, not row-relative time');
 });
 
 test('a step that was not taken has no execution bar', async ({ openReport, sample, page }) => {
@@ -357,7 +410,7 @@ test('at phone width branches keep their indentation, the page does not scroll s
 
   await expectBranchIndentation(page);
   await expectNoHorizontalPageScroll(page);
-  const axis = await stepRow(page, 'flow-7').locator('.gantt-track').boundingBox();
+  const axis = await boundingBoxOf(stepRow(page, 'flow-7').locator('.gantt-track'));
   expect(axis.width, 'Mobile keeps a readable timing strip').toBeGreaterThanOrEqual(56);
 });
 
@@ -404,7 +457,8 @@ test('the If title is only shown; the model keeps the original step name', async
   await showScenario(openReport, sample, readableBranches(sample));
   const modelName = await page
     .locator('#model')
-    .evaluate((node) => JSON.parse(node.textContent).scenarios[0].steps[0].displayName);
+    // The embedded JSON is the report model the page was written from (trusted, as in report-file.ts).
+    .evaluate((node: HTMLElement) => (JSON.parse(node.textContent) as ReportModel).scenarios[0].steps[0].displayName);
   expect(modelName, 'Original test names remain unchanged').toBe('Given Alice is a priority case');
 });
 
@@ -443,7 +497,9 @@ test('the condition chevron folds and unfolds its branch, leaving evidence open 
 
   await condition.locator('.flow-condition-toggle').click();
   await expect(stepRow(page, 'flow-1'), 'The condition chevron reveals its children').toBeVisible();
-  const order = await page.locator('.step-entry').evaluateAll((rows) => rows.map((row) => row.dataset.step));
+  const order = await page
+    .locator('.step-entry')
+    .evaluateAll((rows: HTMLElement[]) => rows.map((row) => row.dataset.step));
   expect(order, 'Folding and evidence preserve registration order').toEqual(scenario.steps.map((step) => step.stepId));
 });
 
@@ -499,7 +555,7 @@ test('folding and unfolding an outer condition keeps the inner branch as it was'
   page,
 }) => {
   await showScenario(openReport, sample, nestedIf(sample));
-  const chevronOf = (stepId) => stepRow(page, stepId).locator('.flow-condition-toggle');
+  const chevronOf = (stepId: string) => stepRow(page, stepId).locator('.flow-condition-toggle');
 
   await chevronOf('flow-1').click();
   await expect(stepRow(page, 'flow-2')).toBeHidden();
@@ -512,7 +568,7 @@ test('folding and unfolding an outer condition keeps the inner branch as it was'
 });
 
 /** readableBranches with the if condition false: the true arm (step 1) untaken, Otherwise (2) run. */
-function falseCondition(sample) {
+function falseCondition(sample: ReportModel): ReportScenario {
   const scenario = readableBranches(sample);
   scenario.scenarioId = 'false-if';
   Object.assign(scenario.steps[1], notTaken('if'));
@@ -582,7 +638,7 @@ test('following a prerequisite to Setup reveals the lifecycle row and focuses it
 
   await first.getByRole('button', { name: 'Setup', exact: true }).click();
 
-  const setupTiming = stepRow(page, setupStepOf(scenario).stepId).locator('.step-gantt');
+  const setupTiming = stepRow(page, setupStepIn(scenario).stepId).locator('.step-gantt');
   await expect(setupTiming, 'Navigating to setup reveals lifecycle metadata').toBeVisible();
   await expect(setupTiming, 'Lifecycle prerequisite receives keyboard focus').toBeFocused();
 });
@@ -591,7 +647,7 @@ test('a collapsed lifecycle step still shows its evidence glyphs', async ({ open
   const scenario = withSetupLogs(sample);
   await showScenario(openReport, sample, scenario);
   await expect(
-    stepRow(page, setupStepOf(scenario).stepId).locator('.step-logs-toggle'),
+    stepRow(page, setupStepIn(scenario).stepId).locator('.step-logs-toggle'),
     'Lifecycle evidence glyphs remain visible while the step is collapsed',
   ).toBeVisible();
 });
@@ -604,7 +660,7 @@ test('following a prerequisite to a lifecycle step with logs opens its logs', as
 
   await first.getByRole('button', { name: 'Setup', exact: true }).click();
 
-  const setup = stepRow(page, setupStepOf(scenario).stepId);
+  const setup = stepRow(page, setupStepIn(scenario).stepId);
   await expect(
     setup.locator('.step-logs-toggle'),
     'Lifecycle log disclosure matches its visible state',
@@ -614,9 +670,9 @@ test('following a prerequisite to a lifecycle step with logs opens its logs', as
 });
 
 /** The real parallel-arrange scenario, with a log on its Setup step. */
-function withSetupLogs(sample) {
+function withSetupLogs(sample: ReportModel): ReportScenario {
   const scenario = structuredClone(scenarioNamed(sample, SAMPLE.parallelArrange));
-  Object.assign(setupStepOf(scenario), { logs: ['World ready'], logMessages: [] });
+  Object.assign(setupStepIn(scenario), { logs: ['World ready'], logMessages: [] });
   return scenario;
 }
 
@@ -632,9 +688,10 @@ test('the timing background takes in multiline notes, at wide and narrow widths'
 
   for (const width of [1200, 560]) {
     await page.setViewportSize({ width, height: 1100 });
-    const covers = await row.evaluate((entry) => {
-      const track = entry.querySelector('.gantt-track').getBoundingClientRect();
-      const notes = entry.querySelector('.step-notes').getBoundingClientRect();
+    const covers = await row.evaluate((entry: HTMLElement) => {
+      const track = entry.querySelector('.gantt-track')?.getBoundingClientRect();
+      const notes = entry.querySelector('.step-notes')?.getBoundingClientRect();
+      if (!track || !notes) throw new Error('The step row has no timing track or no notes');
       return track.top <= notes.top && track.bottom >= notes.bottom;
     });
     expect(covers, `Non-matrix timing backgrounds include multiline notes (at ${width}px)`).toBe(true);
@@ -648,11 +705,12 @@ test('opened logs sit below the timing background', async ({ openReport, sample,
   await row.locator('.step-logs-toggle').click();
   await stepAnimationSettled(row);
 
-  const below = await row.evaluate(
-    (entry) =>
-      entry.querySelector('.gantt-track').getBoundingClientRect().bottom <=
-      entry.querySelector('.step-body').getBoundingClientRect().top,
-  );
+  const below = await row.evaluate((entry: HTMLElement) => {
+    const track = entry.querySelector('.gantt-track')?.getBoundingClientRect();
+    const body = entry.querySelector('.step-body')?.getBoundingClientRect();
+    if (!track || !body) throw new Error('The step row has no timing track or no body');
+    return track.bottom <= body.top;
+  });
   expect(below, 'Expanded logs remain outside the summary timing background').toBe(true);
 });
 
@@ -704,7 +762,7 @@ test('clicking the active glyph closes its panel', async ({ openReport, sample, 
 
 // Steps that took no time, at phone width.
 
-const instantAndBlocked = (sample) =>
+const instantAndBlocked = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     steps: [
       { index: 0, name: 'Then instant completion', startMs: 1000, durationMs: 0 },
@@ -719,9 +777,10 @@ test('a zero-duration step keeps a visible mark at the end of the axis', async (
   const mark = await page
     .locator('.gantt-track')
     .first()
-    .evaluate((track) => {
+    .evaluate((track: HTMLElement) => {
       const axis = track.getBoundingClientRect();
-      const bar = track.querySelector('.gantt-bar').getBoundingClientRect();
+      const bar = track.querySelector('.gantt-bar')?.getBoundingClientRect();
+      if (!bar) throw new Error('The timing track has no bar');
       return { overhang: bar.right - axis.right, width: bar.width };
     });
   expect(mark.width, 'Zero-duration marks remain visible').toBeGreaterThanOrEqual(2);
@@ -806,7 +865,8 @@ test('its condition has one readable If title that keeps its Read and resource l
 }) => {
   const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
   await showScenario(openReport, sample, priority);
-  const condition = stepRow(page, priority.steps.find((step) => step.arms?.includes('if')).stepId);
+  const conditionStep = stepWhere(priority, 'if condition', (step) => step.arms?.includes('if') === true);
+  const condition = stepRow(page, conditionStep.stepId);
 
   await expect(condition.locator('.dn'), 'The real condition has one readable If title').toHaveText(/^If Alice/, {
     useInnerText: true,
@@ -838,7 +898,7 @@ test('its compiler value merges add no visible rows', async ({ openReport, sampl
 for (const [label, viewport] of [
   ['desktop', DESKTOP],
   ['phone', PHONE],
-]) {
+] as const) {
   test(`branch rows keep their indentation (${label} width)`, async ({ openReport, sample, page }) => {
     await page.setViewportSize(viewport);
     await showScenario(openReport, sample, scenarioNamed(sample, SAMPLE.priorityBooking));
@@ -853,20 +913,17 @@ for (const [label, viewport] of [
     await page.setViewportSize(viewport);
     const priority = scenarioNamed(sample, SAMPLE.priorityBooking);
     await showScenario(openReport, sample, priority);
-    const branchWithLogs = priority.steps.find(
-      (step) => step.guards?.length && step.status === 'passed' && step.logs.length,
-    );
+    const branchWithLogs = stepWhere(priority, 'branch step with logs', isBranchStepWithLogs);
     const row = stepRow(page, branchWithLogs.stepId);
 
     await row.locator('.step-logs-toggle').click();
 
-    const aligned = await row.evaluate(
-      (entry) =>
-        Math.abs(
-          entry.querySelector('.step-body').getBoundingClientRect().left -
-            entry.querySelector('.scenario-status').getBoundingClientRect().left,
-        ) < 1,
-    );
+    const aligned = await row.evaluate((entry: HTMLElement) => {
+      const body = entry.querySelector('.step-body')?.getBoundingClientRect();
+      const status = entry.querySelector('.scenario-status')?.getBoundingClientRect();
+      if (!body || !status) throw new Error('The step row has no body or no status mark');
+      return Math.abs(body.left - status.left) < 1;
+    });
     expect(aligned, 'Expanded branch evidence stays aligned with its indented status').toBe(true);
   });
 
@@ -910,7 +967,12 @@ test('at phone width, the live Appointment lifeline crosses the Otherwise headin
 // easiest to lose.
 
 /** Opens `scenario` with ?theme=dark and lets its timing settle. */
-async function showDark(page, openReport, sample, scenario) {
+async function showDark(
+  page: Page,
+  openReport: OpenReport,
+  sample: ReportModel,
+  scenario: ReportScenario,
+): Promise<ScenarioCard> {
   await page.setViewportSize({ width: 1200, height: 1000 });
   await page.emulateMedia({ colorScheme: 'dark' });
   const card = await showScenario(openReport, sample, scenario, { query: '?theme=dark' });
@@ -966,18 +1028,18 @@ test('the real waitlist scenario shows one readable outcome heading and hides it
  * The bulk import: three "Given user …" steps feed "When importing the users" (a collection
  * fan-in with a merge guide), which feeds the single assertion "Then the import …".
  */
-function bulkImport(sample) {
+function bulkImport(sample: ReportModel): BulkImport {
   const scenario = scenarioNamed(sample, SAMPLE.bulkImportLinq);
-  const importer = scenario.steps.find((step) => step.displayName === 'When importing the users');
-  const assertion = scenario.steps.find((step) => step.displayName.startsWith('Then the import'));
+  const importer = stepWhere(scenario, 'import step', (step) => step.displayName === 'When importing the users');
+  const assertion = stepWhere(scenario, 'import assertion', (step) => step.displayName.startsWith('Then the import'));
   const users = scenario.steps.filter((step) => step.displayName.startsWith('Given user '));
   return { scenario, importer, assertion, users, userIds: users.map((step) => step.stepId) };
 }
 
-const joinOf = (page, step) => page.locator(`.gantt-join[data-join-step="${step.stepId}"]`);
+const joinOf = (page: Page, step: ReportStep) => page.locator(`.gantt-join[data-join-step="${step.stepId}"]`);
 
 /** The merge guide spans every source row through the importer's row, at the importer's start. */
-async function expectJoinSpansSources(page, join, sourceIds) {
+async function expectJoinSpansSources(page: Page, join: Locator, sourceIds: string[]): Promise<void> {
   await nextFrames(page);
   const guide = await joinGuideGeometry(join, sourceIds);
   const detail = JSON.stringify(guide);
@@ -996,7 +1058,7 @@ async function expectJoinSpansSources(page, join, sourceIds) {
  * (an arrow into the line) for the last finisher, 'join' (an arrow out of the line) for the step
  * that waited. Only last-finisher and joining rows draw a solid line.
  */
-async function expectJoinMarkers(join, expected) {
+async function expectJoinMarkers(join: Locator, expected: JoinMarker[]): Promise<void> {
   expect(
     await joinMarkers(join),
     'Join markers distinguish completed dependencies, the last finishers, and the joining step',
@@ -1018,9 +1080,9 @@ async function expectJoinMarkers(join, expected) {
 }
 
 /** In the sample the third user step finishes last; the others finish before it. */
-const sampleMarkers = ({ users, importer }) =>
+const sampleMarkers = ({ users, importer }: BulkImport): JoinMarker[] =>
   users
-    .map((step, index) => ({ step: step.stepId, kind: index === 2 ? 'last' : 'finished' }))
+    .map((step, index): JoinMarker => ({ step: step.stepId, kind: index === 2 ? 'last' : 'finished' }))
     .concat({ step: importer.stepId, kind: 'join' });
 
 test('a collection fan-in has one merge guide, and Setup dependencies get none', async ({
@@ -1036,7 +1098,7 @@ test('a collection fan-in has one merge guide, and Setup dependencies get none',
     page.locator('.gantt-join'),
     'Both multiple and single dependencies have guides; Setup dependencies do not',
   ).toHaveCount(2);
-  const sources = JSON.parse(await joinOf(page, bulk.importer).getAttribute('data-join-sources'));
+  const sources = await joinSources(joinOf(page, bulk.importer));
   expect(sources, 'Merge guides use all data predecessors and exclude Setup').toEqual(bulk.userIds);
 });
 
@@ -1049,10 +1111,9 @@ test('a single prerequisite gets a solid guide with an incoming and an outgoing 
   await showDark(page, openReport, sample, bulk.scenario);
   const single = joinOf(page, bulk.assertion);
 
-  expect(
-    JSON.parse(await single.getAttribute('data-join-sources')),
-    'The assertion connects to its sole data prerequisite',
-  ).toEqual([bulk.importer.stepId]);
+  expect(await joinSources(single), 'The assertion connects to its sole data prerequisite').toEqual([
+    bulk.importer.stepId,
+  ]);
   expect(await joinMarkers(single), 'Single dependencies have an incoming and outgoing arrow').toEqual([
     { step: bulk.importer.stepId, kind: 'last' },
     { step: bulk.assertion.stepId, kind: 'join' },
@@ -1081,7 +1142,7 @@ test('pointing near a guide highlights all of it, and moving away clears it', as
   await showDark(page, openReport, sample, bulk.scenario);
   const join = joinOf(page, bulk.importer);
 
-  const segment = await join.locator('.gantt-join-segment').first().boundingBox();
+  const segment = await boundingBoxOf(join.locator('.gantt-join-segment').first());
   await page.mouse.move(segment.x + 3, segment.y + 10);
   await expect(join, 'Hovering near a segment highlights the complete dependency guide').toContainClass('is-hovered');
   await page.mouse.move(20, 100);
@@ -1136,7 +1197,7 @@ test('a merge guide leaves an unrelated row between its sources blank', async ({
 });
 
 /** The bulk import with the second user step running on until the third one finishes. */
-function tiedFinish({ scenario, users }) {
+function tiedFinish({ scenario, users }: BulkImport): ReportScenario {
   const lastEnd = users[2].offsetMs + users[2].durationMs;
   return {
     ...scenario,
@@ -1189,11 +1250,11 @@ test("hatching fills the queued step's wait, from release to start", async ({ op
 
   const sync = await queuedJoinGeometry(page, { queuedStep: 'flow-2', releaseFraction: QUEUED_RELEASE });
   const detail = JSON.stringify(sync);
-  expect(sync.hatch, `The wait is hatched: ${detail}`).toBeTruthy();
-  expectNear(sync.hatch.left, sync.release, { under: 1 }, `Hatching spans the wait from release to start: ${detail}`);
-  expectNear(sync.hatch.right, sync.start, { under: 1 }, `Hatching spans the wait from release to start: ${detail}`);
-  expect(sync.hatch.top, 'The wait hatch fills the queued row').toBeLessThanOrEqual(sync.row.top + 0.5);
-  expect(sync.hatch.bottom, 'The wait hatch fills the queued row').toBeGreaterThanOrEqual(sync.row.bottom - 0.5);
+  const hatch = expectTruthy(sync.hatch, `The wait is hatched: ${detail}`);
+  expectNear(hatch.left, sync.release, { under: 1 }, `Hatching spans the wait from release to start: ${detail}`);
+  expectNear(hatch.right, sync.start, { under: 1 }, `Hatching spans the wait from release to start: ${detail}`);
+  expect(hatch.top, 'The wait hatch fills the queued row').toBeLessThanOrEqual(sync.row.top + 0.5);
+  expect(hatch.bottom, 'The wait hatch fills the queued row').toBeGreaterThanOrEqual(sync.row.bottom - 0.5);
   expect(sync.background, 'The wait hatch is a stripe pattern').toContain('repeating-linear-gradient');
   await saveScreenshot(page, 'queued-join-dark');
 });
@@ -1243,14 +1304,8 @@ test('hiding timing hides bars, waits and sync lines, and leaves the card open',
 
   await expect(card.root, 'The timing toggle does not collapse its scenario').not.toContainClass('collapsed');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  const timingVisibility = () =>
-    page.evaluate(() =>
-      ['.gantt-bar', '.gantt-wait', '.gantt-joins'].map(
-        (selector) => getComputedStyle(document.querySelector(selector)).visibility,
-      ),
-    );
   await expect
-    .poll(timingVisibility, 'Hiding timing hides bars, waits and sync lines')
+    .poll(() => timingVisibility(page), 'Hiding timing hides bars, waits and sync lines')
     .toEqual(['hidden', 'hidden', 'hidden']);
 });
 
@@ -1273,15 +1328,23 @@ test('hidden timing stays hidden after a reload, and Enter on the toggle brings 
   await expect.poll(() => barVisibility(page), 'Timing comes back').toBe('visible');
 });
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 /**
  * Where to point for the fade checks, on the queued step: a spot in its timing area clear of its
  * title text, and a spot on the title text itself.
  */
-function fadePoints(page) {
+function fadePoints(page: Page): Promise<{ timing: Point; title: Point }> {
   return page.evaluate(() => {
-    const track = document.querySelector('[data-step="flow-2"] .gantt-track').getBoundingClientRect();
+    const trackElement = document.querySelector('[data-step="flow-2"] .gantt-track');
+    const titleElement = document.querySelector('[data-step="flow-2"] .dn');
+    if (!trackElement || !titleElement) throw new Error('The queued step has no timing track or no title');
+    const track = trackElement.getBoundingClientRect();
     const text = document.createRange();
-    text.selectNodeContents(document.querySelector('[data-step="flow-2"] .dn'));
+    text.selectNodeContents(titleElement);
     const words = text.getBoundingClientRect();
     return {
       timing: { x: Math.max(words.right + 40, track.left + track.width * 0.55), y: (track.top + track.bottom) / 2 },
@@ -1290,39 +1353,66 @@ function fadePoints(page) {
   });
 }
 
-const opacityOf = (page, selector) =>
-  page.evaluate((target) => Number(getComputedStyle(document.querySelector(target)).opacity), selector);
-const titleOpacity = (page) => opacityOf(page, '[data-step="flow-0"] .dn');
-const barOpacity = (page) => opacityOf(page, '[data-step="flow-0"] .gantt-bar');
-const barVisibility = (page) => page.evaluate(() => getComputedStyle(document.querySelector('.gantt-bar')).visibility);
+/** A computed style property of the first element matching `selector`. */
+const computedStyleOf = (page: Page, selector: string, property: string): Promise<string> =>
+  page.evaluate(
+    ({ target, name }) => {
+      const element = document.querySelector(target);
+      if (!element) throw new Error(`No ${target} in the report`);
+      return getComputedStyle(element).getPropertyValue(name);
+    },
+    { target: selector, name: property },
+  );
+const opacityOf = async (page: Page, selector: string): Promise<number> =>
+  Number(await computedStyleOf(page, selector, 'opacity'));
+const titleOpacity = (page: Page) => opacityOf(page, '[data-step="flow-0"] .dn');
+const barOpacity = (page: Page) => opacityOf(page, '[data-step="flow-0"] .gantt-bar');
+const barVisibility = (page: Page) => computedStyleOf(page, '.gantt-bar', 'visibility');
+/** The visibility of the first bar, wait hatch and sync-line layer. */
+const timingVisibility = (page: Page): Promise<string[]> =>
+  Promise.all(
+    ['.gantt-bar', '.gantt-wait', '.gantt-joins'].map((selector) => computedStyleOf(page, selector, 'visibility')),
+  );
 
 // ---------------------------------------------------------------------------------------------
 // Measurements of the step flow: branch indentation, timing strips and join guides. Each runs in
 // the page and returns plain numbers or flags; the tests decide what is right. Positions are
-// viewport CSS pixels (getBoundingClientRect), like support/layout.js.
+// viewport CSS pixels (getBoundingClientRect), like support/layout.ts.
 
 /** Pixels each branch level indents its rows. */
 const INDENT_PER_DEPTH = 12;
+
+interface StepIndentation {
+  depth: number;
+  left: number;
+  controlLeft: number;
+  chevronLeft: number | null;
+  gap: number;
+}
 
 /**
  * For every visible step title row: its branch depth, the left edge of its status mark, of its
  * first control and of its fold chevron (null when it has none), and the gap from the status mark
  * to the start of the title text.
  */
-function stepIndentation(page) {
-  return page.locator('.step-head').evaluateAll((heads) =>
+function stepIndentation(page: Page): Promise<StepIndentation[]> {
+  return page.locator('.step-head').evaluateAll((heads: HTMLElement[]) =>
     heads.flatMap((head) => {
       const mark = head.querySelector('.scenario-status');
       const title = head.querySelector('.dn');
       const chevron = head.querySelector('.flow-condition-toggle');
-      if (!head.getBoundingClientRect().height || getComputedStyle(mark).visibility === 'hidden') return [];
+      const entry = head.parentElement;
+      const control = head.firstElementChild;
+      if (!head.getBoundingClientRect().height) return [];
+      if (!mark || !title || !entry || !control) throw new Error('A step head is missing its status, title or row');
+      if (getComputedStyle(mark).visibility === 'hidden') return [];
       const markBox = mark.getBoundingClientRect();
       const titleTextLeft = title.getBoundingClientRect().left + parseFloat(getComputedStyle(title).paddingLeft);
       return [
         {
-          depth: Number(head.parentElement.style.getPropertyValue('--step-flow-depth') || 0),
+          depth: Number(entry.style.getPropertyValue('--step-flow-depth') || 0),
           left: markBox.left,
-          controlLeft: head.firstElementChild.getBoundingClientRect().left,
+          controlLeft: control.getBoundingClientRect().left,
           chevronLeft: chevron?.getBoundingClientRect().left ?? null,
           gap: titleTextLeft - markBox.right,
         },
@@ -1332,8 +1422,8 @@ function stepIndentation(page) {
 }
 
 /** For every branch heading with a visible toggle: its depth and the toggle's left edge. */
-function branchHeadingIndentation(page) {
-  return page.locator('.flow-branch').evaluateAll((branches) =>
+function branchHeadingIndentation(page: Page): Promise<{ depth: number; left: number }[]> {
+  return page.locator('.flow-branch').evaluateAll((branches: HTMLElement[]) =>
     branches.flatMap((branch) => {
       const toggle = branch.querySelector(':scope > .flow-heading .flow-toggle');
       if (!toggle?.getBoundingClientRect().height) return [];
@@ -1342,6 +1432,19 @@ function branchHeadingIndentation(page) {
       ];
     }),
   );
+}
+
+interface Edges {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface TrackBackground {
+  step: string | undefined;
+  track: Edges | null;
+  background: Edges;
 }
 
 /**
@@ -1353,12 +1456,13 @@ function branchHeadingIndentation(page) {
  * prerequisites; then the background stops with the title row. Inside the matrix the background
  * is the title row itself.
  */
-function timingTracksAndBackgrounds(page) {
-  return page.locator('.step-head').evaluateAll((heads) => {
-    const edges = ({ left, right, top, bottom }) => ({ left, right, top, bottom });
-    const measure = (head) => {
+function timingTracksAndBackgrounds(page: Page): Promise<TrackBackground[]> {
+  return page.locator('.step-head').evaluateAll((heads: HTMLElement[]) => {
+    const edges = ({ left, right, top, bottom }: DOMRect) => ({ left, right, top, bottom });
+    const measure = (head: HTMLElement) => {
       const row = head.getBoundingClientRect();
       const entry = head.parentElement;
+      if (!entry) throw new Error('A step head has no row');
       const outer = entry.getBoundingClientRect();
       const track = entry.querySelector('.gantt-track')?.getBoundingClientRect();
       const padded = !entry.classList.contains('matrix-row');
@@ -1375,34 +1479,49 @@ function timingTracksAndBackgrounds(page) {
   });
 }
 
+interface TrackBesideMatrix {
+  step: string | undefined;
+  trackRight: number;
+  firstCellLeft: number | null;
+}
+
 /**
  * For every visible step title row: its step id, the right edge of its timing track, and the left
  * edge of its first visible resource-matrix cell (null when it has none).
  */
-function timingTrackEndsBesideMatrix(page) {
-  return page.locator('.step-head').evaluateAll((heads) =>
+function timingTrackEndsBesideMatrix(page: Page): Promise<TrackBesideMatrix[]> {
+  return page.locator('.step-head').evaluateAll((heads: HTMLElement[]) =>
     heads
       .filter((head) => head.getBoundingClientRect().height > 0)
       .map((head) => {
         const entry = head.parentElement;
+        const track = entry?.querySelector('.gantt-track');
+        if (!entry || !track) throw new Error('A step head has no row or no timing track');
         const firstCell = [...entry.querySelectorAll('.matrix-cell,.matrix-summary-cell')]
           .map((cell) => cell.getBoundingClientRect())
           .find((cell) => cell.width > 0);
         return {
           step: entry.dataset.step,
-          trackRight: entry.querySelector('.gantt-track').getBoundingClientRect().right,
+          trackRight: track.getBoundingClientRect().right,
           firstCellLeft: firstCell?.left ?? null,
         };
       }),
   );
 }
 
+interface TrackPosition {
+  left: number;
+  width: number;
+  start: number | null;
+  end: number | null;
+}
+
 /**
  * For every timing track, in row order: its left edge and width, and where its bar starts and ends
  * as a fraction of the track (0 = scenario start, 1 = scenario end; null without a bar).
  */
-function timingBarPositions(page) {
-  return page.locator('.gantt-track').evaluateAll((tracks) =>
+function timingBarPositions(page: Page): Promise<TrackPosition[]> {
+  return page.locator('.gantt-track').evaluateAll((tracks: HTMLElement[]) =>
     tracks.map((track) => {
       const axis = track.getBoundingClientRect();
       const bar = track.querySelector('.gantt-bar')?.getBoundingClientRect();
@@ -1416,23 +1535,30 @@ function timingBarPositions(page) {
   );
 }
 
+/** Where the bar of a measured track starts and ends; throws when the track has no bar. */
+function barOf(track: TrackPosition): { start: number; end: number } {
+  if (track.start === null || track.end === null) throw new Error('The timing track has no bar');
+  return { start: track.start, end: track.end };
+}
+
 /**
  * Whether the drawn lifeline of resource `resourceId` (in `root`) passes through `heading`: tested
  * at 10%, 50% and 90% of the heading's height, on the centre of the resource's column.
  */
-async function lifelineCrossesHeading(root, heading, resourceId) {
+async function lifelineCrossesHeading(root: Locator, heading: Locator, resourceId: string | null): Promise<boolean> {
   const bounds = await heading.boundingBox();
   if (!bounds) throw new Error('The heading is not rendered.');
   return root.evaluate(
-    (node, { bounds, resourceId }) => {
-      const inColumn = (element) => element.dataset.resourceColumn === resourceId;
-      const lifeline = [...node.querySelectorAll('.matrix-track-bridges path')].find(inColumn);
-      const column = [...node.querySelectorAll('.matrix-cell')]
+    (node: HTMLElement, { bounds, resourceId }) => {
+      const inColumn = (element: HTMLElement | SVGElement) => element.dataset.resourceColumn === resourceId;
+      const lifeline = [...node.querySelectorAll<SVGPathElement>('.matrix-track-bridges path')].find(inColumn);
+      const column = [...node.querySelectorAll<HTMLElement>('.matrix-cell')]
         .filter(inColumn)
         .map((cell) => cell.getBoundingClientRect())
         .find((cell) => cell.width > 0);
       if (!lifeline || !column) return false;
-      const toSvg = lifeline.getScreenCTM().inverse();
+      const toSvg = lifeline.getScreenCTM()?.inverse();
+      if (!toSvg) throw new Error('The lifeline is not rendered');
       const x = (column.left + column.right) / 2;
       return [0.1, 0.5, 0.9].every((fraction) =>
         lifeline.isPointInStroke(new DOMPoint(x, bounds.y + bounds.height * fraction).matrixTransform(toSvg)),
@@ -1442,27 +1568,62 @@ async function lifelineCrossesHeading(root, heading, resourceId) {
   );
 }
 
+interface RowPlace {
+  top: number;
+  height: number;
+}
+
+interface LaneRow {
+  step: string | undefined;
+  lane: RowPlace;
+  card: RowPlace | null;
+}
+
 /**
  * For every row of the open resource-lanes popover: its step id, its top and height, and the top
  * and height of the card's own row for the same step (null when the card has no such row).
  */
-function laneRowsBesideCardRows(page) {
+function laneRowsBesideCardRows(page: Page): Promise<LaneRow[]> {
   return page.evaluate(() => {
     const dialog = document.querySelector('.matrix-lanes-popover');
+    const card = dialog?.closest('.card');
+    if (!dialog || !card) throw new Error('No resource-lanes popover is open in a card');
     const cardRows = [
-      ...dialog
-        .closest('.card')
-        .querySelectorAll('.scenario-drill:not(.matrix-lanes-popover .scenario-drill) .step-entry'),
+      ...card.querySelectorAll<HTMLElement>('.scenario-drill:not(.matrix-lanes-popover .scenario-drill) .step-entry'),
     ];
-    const place = (element) => {
+    const place = (element: Element) => {
       const { top, height } = element.getBoundingClientRect();
       return { top, height };
     };
-    return [...dialog.querySelectorAll('.matrix-row')].map((laneRow) => {
+    return [...dialog.querySelectorAll<HTMLElement>('.matrix-row')].map((laneRow) => {
       const source = cardRows.find((row) => row.dataset.step === laneRow.dataset.step);
       return { step: laneRow.dataset.step, lane: place(laneRow), card: source ? place(source) : null };
     });
   });
+}
+
+/**
+ * The bulk import's scenario, the step that waits for the users ("importer"), the assertion after
+ * it, and the user steps (with their ids).
+ */
+interface BulkImport {
+  scenario: ReportScenario;
+  importer: ReportStep;
+  assertion: ReportStep;
+  users: ReportStep[];
+  userIds: string[];
+}
+
+interface JoinGuide {
+  x: number;
+  start: number;
+  top: number;
+  bottom: number;
+  first: number;
+  last: number;
+  right: number;
+  dashed: string;
+  ticks: number;
 }
 
 /**
@@ -1474,15 +1635,20 @@ function laneRowsBesideCardRows(page) {
  *   dashed           the line's stroke-dasharray
  *   ticks            how many markers the guide draws
  */
-function joinGuideGeometry(join, sourceIds) {
-  return join.evaluate((node, ids) => {
-    const trackOf = (id) =>
-      document.querySelector(`.step-entry[data-step="${id}"] .gantt-track`).getBoundingClientRect();
-    const line = node.querySelector('.gantt-join-line');
+function joinGuideGeometry(join: Locator, sourceIds: string[]): Promise<JoinGuide> {
+  return join.evaluate((node: HTMLElement, ids) => {
+    const find = (root: ParentNode, selector: string): Element => {
+      const element = root.querySelector(selector);
+      if (!element) throw new Error(`No ${selector} in the report`);
+      return element;
+    };
+    const trackOf = (id: string) =>
+      find(document, `.step-entry[data-step="${id}"] .gantt-track`).getBoundingClientRect();
+    const line = find(node, '.gantt-join-line');
     const bounds = line.getBoundingClientRect();
-    const joining = document.querySelector(`.step-entry[data-step="${node.dataset.joinStep}"]`);
-    const track = joining.querySelector('.gantt-track').getBoundingClientRect();
-    const bar = joining.querySelector('.gantt-bar').getBoundingClientRect();
+    const joining = find(document, `.step-entry[data-step="${node.dataset.joinStep ?? ''}"]`);
+    const track = find(joining, '.gantt-track').getBoundingClientRect();
+    const bar = find(joining, '.gantt-bar').getBoundingClientRect();
     return {
       x: bounds.left,
       start: bar.left,
@@ -1497,18 +1663,30 @@ function joinGuideGeometry(join, sourceIds) {
   }, sourceIds);
 }
 
+/** The step ids a join guide lists as its sources (data-join-sources); null when it lists none. */
+async function joinSources(join: Locator): Promise<string[] | null> {
+  const json = await join.getAttribute('data-join-sources');
+  // The report writes this attribute as a JSON array of step ids.
+  return json === null ? null : (JSON.parse(json) as string[]);
+}
+
+interface JoinMarker {
+  step: string | undefined;
+  kind: string | undefined;
+}
+
 /** The markers of a join guide, in order: the step each marks and its kind (finished, last, join). */
-function joinMarkers(join) {
+function joinMarkers(join: Locator): Promise<JoinMarker[]> {
   return join
     .locator('.gantt-join-marker')
-    .evaluateAll((markers) =>
+    .evaluateAll((markers: (HTMLElement | SVGElement)[]) =>
       markers.map((marker) => ({ step: marker.dataset.sourceStep, kind: marker.dataset.kind })),
     );
 }
 
 /** The vertical segments of a join guide, in order: the row each crosses and whether it is solid. */
-function joinSegments(join) {
-  return join.locator('.gantt-join-segment').evaluateAll((segments) =>
+function joinSegments(join: Locator): Promise<{ step: string | undefined; solid: boolean }[]> {
+  return join.locator('.gantt-join-segment').evaluateAll((segments: (HTMLElement | SVGElement)[]) =>
     segments.map((segment) => ({
       step: segment.dataset.sourceStep,
       solid: getComputedStyle(segment).strokeDasharray === 'none',
@@ -1517,10 +1695,12 @@ function joinSegments(join) {
 }
 
 /** Each marker's kind and its left and right edges relative to the guide line (negative = before it). */
-function markerOffsetsFromLine(join) {
-  return join.evaluate((node) => {
-    const x = node.querySelector('.gantt-join-line').getBoundingClientRect().left;
-    return [...node.querySelectorAll('.gantt-join-marker')].map((marker) => {
+function markerOffsetsFromLine(join: Locator): Promise<{ kind: string | undefined; left: number; right: number }[]> {
+  return join.evaluate((node: HTMLElement) => {
+    const line = node.querySelector('.gantt-join-line');
+    if (!line) throw new Error('The join guide has no line');
+    const x = line.getBoundingClientRect().left;
+    return [...node.querySelectorAll<SVGElement>('.gantt-join-marker')].map((marker) => {
       const box = marker.getBoundingClientRect();
       return { kind: marker.dataset.kind, left: box.left - x, right: box.right - x };
     });
@@ -1528,19 +1708,31 @@ function markerOffsetsFromLine(join) {
 }
 
 /** Whether any segment of the join guide is drawn across the timing track of step `stepId`. */
-function joinCrossesRow(join, stepId) {
-  return join.evaluate((node, id) => {
-    const line = node.querySelector('.gantt-join-line');
-    const row = document.querySelector(`.step-entry[data-step="${id}"] .gantt-track`).getBoundingClientRect();
+function joinCrossesRow(join: Locator, stepId: string): Promise<boolean> {
+  return join.evaluate((node: HTMLElement, id) => {
+    const line = node.querySelector<SVGGraphicsElement>('.gantt-join-line');
+    const track = document.querySelector(`.step-entry[data-step="${id}"] .gantt-track`);
+    const toSvg = line?.getScreenCTM()?.inverse();
+    if (!line || !track || !toSvg) throw new Error('The join guide has no rendered line, or the row no track');
+    const row = track.getBoundingClientRect();
     const x = line.getBoundingClientRect().left;
-    const toSvg = line.getScreenCTM().inverse();
-    const segments = [...line.querySelectorAll('path')];
+    const segments = [...line.querySelectorAll<SVGPathElement>('path')];
     for (let y = row.top + 1; y < row.bottom - 1; y += 0.5) {
       const point = new DOMPoint(x, y).matrixTransform(toSvg);
       if (segments.some((segment) => segment.isPointInStroke(point))) return true;
     }
     return false;
   }, stepId);
+}
+
+interface QueuedJoin {
+  release: number;
+  start: number;
+  segments: { step: string | undefined; x: number; solid: boolean }[];
+  marker: number;
+  hatch: Edges | null;
+  row: { top: number; bottom: number };
+  background: string | null;
 }
 
 /**
@@ -1553,14 +1745,23 @@ function joinCrossesRow(join, stepId) {
  *   row         top and bottom of the queued step's track
  *   background  the hatching's background-image
  */
-function queuedJoinGeometry(page, { queuedStep, releaseFraction }) {
+function queuedJoinGeometry(
+  page: Page,
+  { queuedStep, releaseFraction }: { queuedStep: string; releaseFraction: number },
+): Promise<QueuedJoin> {
   return page.evaluate(
     ({ id, fraction }) => {
+      const rectOf = (root: ParentNode, selector: string): DOMRect => {
+        const element = root.querySelector(selector);
+        if (!element) throw new Error(`No ${selector} in the report`);
+        return element.getBoundingClientRect();
+      };
       const entry = document.querySelector(`.step-entry[data-step="${id}"]`);
-      const track = entry.querySelector('.gantt-track').getBoundingClientRect();
-      const wait = entry.querySelector('.gantt-wait');
       const join = document.querySelector(`.gantt-join[data-join-step="${id}"]`);
-      const segments = [...join.querySelectorAll('.gantt-join-segment')].map((segment) => ({
+      if (!entry || !join) throw new Error(`Step ${id} has no row or no join guide`);
+      const track = rectOf(entry, '.gantt-track');
+      const wait = entry.querySelector<HTMLElement>('.gantt-wait');
+      const segments = [...join.querySelectorAll<SVGElement>('.gantt-join-segment')].map((segment) => ({
         step: segment.dataset.sourceStep,
         x: segment.getBoundingClientRect().left,
         solid: getComputedStyle(segment).strokeDasharray === 'none',
@@ -1568,9 +1769,9 @@ function queuedJoinGeometry(page, { queuedStep, releaseFraction }) {
       const hatch = wait && !wait.hidden ? wait.getBoundingClientRect() : null;
       return {
         release: track.left + track.width * fraction,
-        start: entry.querySelector('.gantt-bar').getBoundingClientRect().left,
+        start: rectOf(entry, '.gantt-bar').left,
         segments,
-        marker: join.querySelector('.gantt-join-marker[data-kind="join"]').getBoundingClientRect().left,
+        marker: rectOf(join, '.gantt-join-marker[data-kind="join"]').left,
         hatch: hatch && { left: hatch.left, right: hatch.right, top: hatch.top, bottom: hatch.bottom },
         row: { top: track.top, bottom: track.bottom },
         background: wait && getComputedStyle(wait).backgroundImage,

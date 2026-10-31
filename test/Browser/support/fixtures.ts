@@ -3,11 +3,34 @@
 //   sample       A fresh copy of the sample report's model. Change it freely; no other test sees it.
 //   openReport   Writes a report page from a model and opens it. Returns a ReportPage.
 //   (automatic)  Any uncaught error in the page fails the test after it has run.
-const { test: base, expect } = require('@playwright/test');
-const { sampleReportPath, readModel, writeReport } = require('./report-file');
-const { ReportPage } = require('./report-page');
+import { test as base, expect, type Page } from '@playwright/test';
+import { sampleReportPath, readModel, writeReport } from './report-file.ts';
+import { ReportPage } from './report-page.ts';
+import type { ReportModel } from './report-model.ts';
 
-const test = base.extend({
+export interface OpenReportOptions {
+  /** The model to render; default: the test's copy of the sample. */
+  model?: ReportModel;
+  /** File name (without .html) in the test's output directory; default: report. */
+  name?: string;
+  /** Appended to the page URL, for example '?tag=area:users'. */
+  query?: string;
+}
+
+/** The openReport fixture: writes a report page from a model and opens it. */
+export type OpenReport = (options?: OpenReportOptions) => Promise<ReportPage>;
+
+interface ReportFixtures {
+  sample: ReportModel;
+  openReport: OpenReport;
+  failOnPageErrors: undefined;
+}
+
+interface ReportWorkerFixtures {
+  sampleModel: ReportModel;
+}
+
+export const test = base.extend<ReportFixtures, ReportWorkerFixtures>({
   // Parsed once per worker; each test gets its own copy.
   sampleModel: [
     // Playwright requires the fixtures object as the first parameter, even when it is empty.
@@ -21,11 +44,7 @@ const test = base.extend({
     await use(structuredClone(sampleModel));
   },
 
-  /**
-   * openReport({ model, name, query }) writes `model` (default: the sample) to `<name>.html` in the
-   * test's output directory, opens it with `query` appended (for example '?tag=area:users'),
-   * and waits for web fonts so that measurements are stable.
-   */
+  // Writes the model, opens the page, and waits for web fonts so that measurements are stable.
   openReport: async ({ page, sample }, use, testInfo) => {
     await use(async ({ model = sample, name = 'report', query = '' } = {}) => {
       const url = writeReport(testInfo.outputPath(`${name}.html`), model);
@@ -37,18 +56,18 @@ const test = base.extend({
 
   failOnPageErrors: [
     async ({ page }, use) => {
-      const errors = [];
+      const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await use();
+      await use(undefined);
       expect(errors, 'uncaught errors in the report page').toEqual([]);
     },
     { auto: true },
   ],
 });
 
+export { expect };
+
 /** Saves a screenshot of the page to the test's output directory, for people to look at. */
-async function saveScreenshot(page, name) {
+export async function saveScreenshot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
-
-module.exports = { test, expect, saveScreenshot };

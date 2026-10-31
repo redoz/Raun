@@ -1,17 +1,22 @@
 // The tag filter: a bar of every tag in the run, chips on each card, and the selection kept in the URL.
-const { test, expect, saveScreenshot } = require('../support/fixtures');
-const { expectNoHorizontalPageScroll } = require('../support/layout');
+import type { Page } from '@playwright/test';
+import { test, expect, saveScreenshot } from '../support/fixtures.ts';
+import { expectNoHorizontalPageScroll } from '../support/layout.ts';
+import type { ReportModel, ReportScenario } from '../support/report-model.ts';
 
 // The sample tags every scenario suite=appointments, the booking class area=booking, the two bulk
 // imports area=users + owner=identity (through [UserImport]), and the lifecycle class area=lifecycle.
-const tagsOf = (scenario) => (scenario.tags ?? []).map((tag) => `${tag.key}:${tag.value}`);
-const titlesOf = (scenarios) => scenarios.map((scenario) => scenario.displayName);
-const titlesTagged = (model, tag) => titlesOf(model.scenarios.filter((scenario) => tagsOf(scenario).includes(tag)));
+const tagsOf = (scenario: ReportScenario): string[] => (scenario.tags ?? []).map((tag) => `${tag.key}:${tag.value}`);
+const titlesOf = (scenarios: ReportScenario[]): string[] => scenarios.map((scenario) => scenario.displayName);
+const titlesTagged = (model: ReportModel, tag: string): string[] =>
+  titlesOf(model.scenarios.filter((scenario) => tagsOf(scenario).includes(tag)));
 
-const filterOption = (page, tag) => page.locator(`.tag-filter-option[data-tag="${tag}"]`);
-const selectedTags = (page) =>
-  page.locator('.tag-filter-option[aria-pressed="true"]').evaluateAll((options) => options.map((o) => o.dataset.tag));
-const tagsInUrl = (page) => new URL(page.url()).searchParams.getAll('tag');
+const filterOption = (page: Page, tag: string) => page.locator(`.tag-filter-option[data-tag="${tag}"]`);
+const selectedTags = (page: Page) =>
+  page
+    .locator('.tag-filter-option[aria-pressed="true"]')
+    .evaluateAll((options: HTMLElement[]) => options.map((o) => o.dataset.tag));
+const tagsInUrl = (page: Page): string[] => new URL(page.url()).searchParams.getAll('tag');
 
 test('the sample carries the tags these checks rely on', ({ sample }) => {
   expect(titlesTagged(sample, 'area:users')).toEqual(['bulk user import', 'bulk user import via LINQ']);
@@ -28,7 +33,9 @@ test('the bar offers every tag once, with nothing selected and every scenario sh
 }) => {
   const report = await openReport();
 
-  const offered = await page.locator('.tag-filter-option').evaluateAll((options) => options.map((o) => o.dataset.tag));
+  const offered = await page
+    .locator('.tag-filter-option')
+    .evaluateAll((options: HTMLElement[]) => options.map((o) => o.dataset.tag));
   expect(offered.toSorted()).toEqual([...new Set(sample.scenarios.flatMap(tagsOf))].toSorted());
   expect(await selectedTags(page)).toEqual([]);
   expect(await report.visibleScenarioTitles()).toEqual(titlesOf(sample.scenarios));

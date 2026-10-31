@@ -17,7 +17,7 @@ The name is Old Norse *raun*, meaning a trial, or proof by experience.
 | `src/Raun.Mtp` | The MTP adapter: discovery, node reporter, filter translation, entry-point bootstrap |
 | `src/Raun.Aspire` | Aspire AppHost bootstrap as the run's preflight node |
 | `test/*` | xUnit v3 test projects. Generator tests snapshot the emitted source with `test/Shared/Snapshot.cs` |
-| `test/Browser` | The HTML report's JavaScript tests: Playwright specs, Node unit tests, a load profiler |
+| `test/Browser` | The HTML report's tests, in TypeScript: Playwright specs, Node unit tests, a load profiler |
 | `samples/AppointmentTests` | Canonical end-to-end sample with simulated time. It demonstrates the HTML report |
 | `samples/AspireAppointments` | Aspire end-to-end sample that drives a real AppHost |
 | `docs/superpowers/specs` | One design document per feature. Each records rejected alternatives |
@@ -44,12 +44,14 @@ dotnet run --project samples/AspireAppointments/AspireAppointments.Tests/AspireA
   In that case, add a comment that says why.
 - Add new analyzer rules to `src/Raun.Generator/AnalyzerReleases.Unshipped.md`. Rule RS2000 reports
   a rule missing from that file.
-- The report's JavaScript tests are in `test/Browser`, and its README says how to run them. `npm run lint` must pass.
-  Prettier owns the layout. ESLint caps function length, statement count, nesting and complexity. It also forbids
-  conditionals around assertions, unawaited assertions and fixed waits. Do not silence a rule: split the test into
-  named helpers. A reader decides from the test code whether a result can be trusted, so write it for that reader
-  and never compress it onto one line. A new check is not done until a broken copy of the template, given in
-  `RAUN_REPORT_TEMPLATE`, has made it fail.
+- The report's tests are TypeScript in `test/Browser`, and its README says how to run them. `npm run lint` must pass.
+  It runs Prettier, ESLint and a strict `tsc` type-check. `support/report-model.ts` types the report JSON, and a spec
+  checks it against a real report, so a change to `HtmlReportModel` means updating that file. ESLint caps function
+  length, statement count, nesting and complexity. It also forbids conditionals around assertions, unawaited
+  promises and fixed waits. Do not silence a rule or cast to `any`: split the test into named helpers. A reader
+  decides from the test code whether a result can be trusted, so write it for that reader and never compress it
+  onto one line. A new check is not done until a broken copy of the template, given in `RAUN_REPORT_TEMPLATE`,
+  has made it fail.
 
 ## Conventions
 

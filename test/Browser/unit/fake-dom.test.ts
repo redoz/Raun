@@ -1,11 +1,11 @@
-// Unit tests for the fake DOM itself (support/fake-dom.js). The report tests can only be trusted if
+// Unit tests for the fake DOM itself (support/fake-dom.ts). The report tests can only be trusted if
 // the fake either behaves like the browser or refuses loudly, so these pin both halves.
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { FakeDocument, el } = require('./support/fake-dom.js');
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FakeDocument, el, type FakeElement } from './support/fake-dom.ts';
 
 /** <div.outer><section.middle><p.inner data-kind="x"></p></section></div> */
-function nestedTree() {
+function nestedTree(): { outer: FakeElement; middle: FakeElement; inner: FakeElement } {
   const outer = el('div', 'outer');
   const middle = el('section', 'middle');
   const inner = el('p', 'inner');
@@ -59,7 +59,7 @@ test('removeAttribute undoes setAttribute for hidden and data attributes', () =>
 
 test('element events reach document listeners unless stopped, and never from a detached tree', () => {
   const page = new FakeDocument();
-  const seen = [];
+  const seen: (FakeElement | undefined)[] = [];
   page.addEventListener('click', (event) => seen.push(event.target));
   const { outer, inner } = nestedTree();
 
@@ -70,7 +70,9 @@ test('element events reach document listeners unless stopped, and never from a d
   inner.dispatch('click');
   assert.deepEqual(seen, [inner]);
 
-  outer.addEventListener('click', (event) => event.stopPropagation());
+  outer.addEventListener('click', (event) => {
+    event.stopPropagation();
+  });
   const stopped = inner.dispatch('click');
   assert.equal(stopped.propagationStopped, true);
   assert.deepEqual(seen, [inner]);

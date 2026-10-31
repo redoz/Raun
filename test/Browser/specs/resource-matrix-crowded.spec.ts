@@ -1,12 +1,15 @@
 // Failures, and scenarios with more lanes than fit. Thirteen lanes (the crowded fixture) fold into
 // one activity column; the activity column opens the full lanes in a popover laid over the card.
 // The viewer can also fold or unfold the lanes with a card tool, and that choice is remembered.
-const { test, expect } = require('../support/fixtures');
-const { expectNear } = require('../support/layout');
-const { nextFrames } = require('../support/report-page');
-const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
-const { MATRIX_VIEWPORT, WIDE_VIEWPORT } = require('../support/resource-matrix');
-const { laneColors } = require('../support/resource-matrix-measure');
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, type OpenReport } from '../support/fixtures.ts';
+import type { StepRowElement } from '../support/report-dom.ts';
+import type { ReportModel, ReportScenario } from '../support/report-model.ts';
+import { expectNear } from '../support/layout.ts';
+import { nextFrames } from '../support/report-page.ts';
+import { SAMPLE, scenarioNamed } from '../support/sample-scenarios.ts';
+import { MATRIX_VIEWPORT, WIDE_VIEWPORT, defined } from '../support/resource-matrix.ts';
+import { laneColors } from '../support/resource-matrix-measure.ts';
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
@@ -18,22 +21,30 @@ test('a failed step still opens its evidence by itself beside the matrix', async
 });
 
 /** The crowded fixture, opened; with its scenario model and the locators the checks use. */
-async function openCrowded(openReport, sample, page) {
+interface CrowdedReport {
+  scenario: ReportScenario;
+  /** The lanes popover. */
+  lanes: Locator;
+  /** The popover's sideways lane scroller. */
+  scroller: Locator;
+}
+
+async function openCrowded(openReport: OpenReport, sample: ReportModel, page: Page): Promise<CrowdedReport> {
   const model = crowdedFixture(sample);
   await openReport({ model, name: 'resource-matrix-crowded' });
-  const scenario = model.scenarios[0];
+  const scenario = defined(model.scenarios[0], 'the crowded scenario');
   const lanes = page.getByRole('dialog', { name: `Resource lanes for ${scenario.displayName}` });
   return { scenario, lanes, scroller: lanes.locator('.matrix-scroll') };
 }
 
 /** Clicks the first activity cell that shows a count, which opens the lanes popover. */
-async function openLanes(page, lanes) {
+async function openLanes(page: Page, lanes: Locator): Promise<void> {
   await page.locator('.matrix-summary').filter({ hasText: /[0-9]/ }).first().click();
   await expect(lanes, 'activity opens a resource lane popover').toBeVisible();
 }
 
 /** The popover lies exactly over the card (within 2px), row for row, with no scroll of its own. */
-async function expectLanesOverCard(lanes) {
+async function expectLanesOverCard(lanes: Locator): Promise<void> {
   const geometry = await lanesOverlayAlignment(lanes);
   const detail = JSON.stringify(geometry);
   expectNear(geometry.top, 0, { under: 2 }, `the overlay sits on the scenario: ${detail}`);
@@ -47,10 +58,10 @@ async function expectLanesOverCard(lanes) {
 }
 
 /** Waits until the popover has followed the card again (its `edge` within 2px of the card's). */
-const lanesFollowCard = (page, edge) =>
+const lanesFollowCard = (page: Page, edge: 'top' | 'height'): Promise<void> =>
   expect.poll(async () => (await lanesDistanceFromCard(page))[edge]).toBeLessThan(2);
 
-const reportScroller = (page) => page.locator('.report-view:has(>.tests-narrative)');
+const reportScroller = (page: Page): Locator => page.locator('.report-view:has(>.tests-narrative)');
 
 test('crowded lanes fold into one activity column', async ({ openReport, sample, page }) => {
   await openCrowded(openReport, sample, page);
@@ -68,7 +79,9 @@ test('the lanes popover stays laid over the card while the report scrolls and st
   await expectLanesOverCard(lanes);
 
   await test.step('scrolling the report moves the popover with the card, never over the app bar', async () => {
-    await reportScroller(page).evaluate((node) => (node.scrollTop += 180));
+    await reportScroller(page).evaluate((node) => {
+      node.scrollTop += 180;
+    });
     await lanesFollowCard(page, 'top');
     await expectLanesOverCard(lanes);
     expect(await appBarHitBesideLanes(lanes), 'the scrolling overlay cannot cover the toolbar').toBe(true);
@@ -85,7 +98,9 @@ test('the lanes popover stays laid over the card while the report scrolls and st
   });
 
   await test.step('scrolling back brings it back to the top of the card', async () => {
-    await reportScroller(page).evaluate((node) => (node.scrollTop = 0));
+    await reportScroller(page).evaluate((node) => {
+      node.scrollTop = 0;
+    });
     await lanesFollowCard(page, 'top');
   });
 });
@@ -127,7 +142,7 @@ test('the popover gives every lane its own colour and scrolls sideways', async (
 });
 
 test.describe('the arrow buttons of the popover', () => {
-  async function openLanesWithSelection(openReport, sample, page) {
+  async function openLanesWithSelection(openReport: OpenReport, sample: ReportModel, page: Page) {
     const { lanes, scroller } = await openCrowded(openReport, sample, page);
     await openLanes(page, lanes);
     const lane = lanes.locator('.matrix-resource').first();
@@ -208,13 +223,16 @@ test('a click outside dismisses the popover without stealing focus', async ({ op
 });
 
 test.describe('the lanes toggle', () => {
-  const toggle = (page) => page.locator('.card-tools .matrix-toggle');
-  const inlineLanes = (page) => page.locator('.card .matrix-resource:visible');
+  const toggle = (page: Page): Locator => page.locator('.card-tools .matrix-toggle');
+  const inlineLanes = (page: Page): Locator => page.locator('.card .matrix-resource:visible');
   /** Lets the report use all of a wide window. */
-  const unlimitedWidth = (page) => page.locator('.tests-narrative').evaluate((node) => (node.style.maxWidth = 'none'));
+  const unlimitedWidth = (page: Page): Promise<void> =>
+    page.locator('.tests-narrative').evaluate((node: HTMLElement) => {
+      node.style.maxWidth = 'none';
+    });
 
   /** Expanded lanes are all inline and, when they do not fit, scroll the card sideways. */
-  async function expectExpandedLanesScroll(page, scenario) {
+  async function expectExpandedLanesScroll(page: Page, scenario: ReportScenario): Promise<void> {
     const size = await page.locator('.card .scenario-scroll').evaluate((node) => ({
       scroll: node.scrollWidth,
       client: node.clientWidth,
@@ -277,33 +295,47 @@ test.describe('the lanes toggle', () => {
 // Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
 
 /** The card's width and height. */
-const cardSize = (card) =>
+const cardSize = (card: Locator): Promise<{ width: number; height: number }> =>
   card.evaluate((element) => {
     const { width, height } = element.getBoundingClientRect();
     return { width, height };
   });
+
+interface LanesOverlayAlignment {
+  /** Popover top minus card top. */
+  top: number;
+  /** Popover height minus card height. */
+  height: number;
+  /** Each popover step row against the card's own row at the same index. */
+  rows: { top: number; height: number }[];
+  verticalOverflow: number;
+}
 
 /**
  * How the lanes popover lies over its scenario card, once every step animation has finished: its
  * top and height against the card's, each of its step rows against the card's own row at the same
  * index, and how far its lane scroller overflows vertically.
  */
-function lanesOverlayAlignment(lanes) {
+function lanesOverlayAlignment(lanes: Locator): Promise<LanesOverlayAlignment> {
   return lanes.evaluate(async (popup) => {
     const card = popup.closest('.card');
-    const rows = Array.from(card.querySelectorAll('.scenario-scroll .step-entry'));
-    await Promise.all(rows.map((row) => row.stepAnimation?.finished));
+    const sheet = card?.querySelector('.scenario-sheet');
+    const scroller = popup.querySelector('.matrix-scroll');
+    if (!card || !sheet || !scroller) throw new Error('the lanes popover is not over a card with a step sheet');
+    const rows = Array.from(card.querySelectorAll<StepRowElement>('.scenario-scroll .step-entry'));
+    await Promise.all(rows.map((row) => row.stepAnimation?.finished ?? Promise.resolve()));
     await new Promise(requestAnimationFrame);
     const cardBox = card.getBoundingClientRect();
     const popupBox = popup.getBoundingClientRect();
-    const original = Array.from(card.querySelector('.scenario-sheet').querySelectorAll('.step-entry'));
-    const scroller = popup.querySelector('.matrix-scroll');
+    const original = Array.from(sheet.querySelectorAll('.step-entry'));
     return {
       top: popupBox.top - cardBox.top,
       height: popupBox.height - cardBox.height,
       rows: Array.from(popup.querySelectorAll('.step-entry')).map((row, index) => {
         const overlay = row.getBoundingClientRect();
-        const source = original[index].getBoundingClientRect();
+        const sourceRow = original.at(index);
+        if (!sourceRow) throw new Error(`the card has no step row ${index} under the popover's`);
+        const source = sourceRow.getBoundingClientRect();
         return { top: overlay.top - source.top, height: overlay.height - source.height };
       }),
       verticalOverflow: scroller.scrollHeight - scroller.clientHeight,
@@ -312,19 +344,22 @@ function lanesOverlayAlignment(lanes) {
 }
 
 /** How far the lanes popover's top and height are from its card's, as absolute distances. */
-function lanesDistanceFromCard(page) {
+function lanesDistanceFromCard(page: Page): Promise<{ top: number; height: number }> {
   return page.evaluate(() => {
     const popup = document.querySelector('.matrix-lanes-popover');
+    const card = popup?.closest('.card');
+    if (!popup || !card) throw new Error('no lanes popover over a card');
     const popupBox = popup.getBoundingClientRect();
-    const cardBox = popup.closest('.card').getBoundingClientRect();
+    const cardBox = card.getBoundingClientRect();
     return { top: Math.abs(popupBox.top - cardBox.top), height: Math.abs(popupBox.height - cardBox.height) };
   });
 }
 
 /** Whether a click 10px inside the popover's right edge, at the app bar's middle height, hits the app bar. */
-function appBarHitBesideLanes(lanes) {
+function appBarHitBesideLanes(lanes: Locator): Promise<boolean> {
   return lanes.evaluate((popup) => {
     const bar = document.querySelector('.appbar');
+    if (!bar) throw new Error('the report has no app bar');
     const barBox = bar.getBoundingClientRect();
     return bar.contains(
       document.elementFromPoint(popup.getBoundingClientRect().right - 10, barBox.top + barBox.height / 2),
@@ -332,19 +367,26 @@ function appBarHitBesideLanes(lanes) {
   });
 }
 
+/** A scroller that records the scrollLeft positions it passes through. */
+interface RecordingScroller extends HTMLElement {
+  scrollPositions?: number[];
+}
+
 /** Starts recording every scrollLeft the scroller passes through. */
-function recordScrollPositions(scroller) {
-  return scroller.evaluate((node) => {
-    node.scrollPositions = [];
-    node.addEventListener('scroll', () => node.scrollPositions.push(node.scrollLeft));
+function recordScrollPositions(scroller: Locator): Promise<void> {
+  return scroller.evaluate((node: RecordingScroller) => {
+    const positions: number[] = [];
+    node.scrollPositions = positions;
+    node.addEventListener('scroll', () => positions.push(node.scrollLeft));
   });
 }
 
 /** The scroll positions recorded since recordScrollPositions. */
-const recordedScrollPositions = (scroller) => scroller.evaluate((node) => node.scrollPositions);
+const recordedScrollPositions = (scroller: Locator): Promise<number[]> =>
+  scroller.evaluate((node: RecordingScroller) => node.scrollPositions ?? []);
 
 /** The scroller's scrollLeft once it has stayed put for four animation frames. */
-function settledScrollLeft(scroller) {
+function settledScrollLeft(scroller: Locator): Promise<number> {
   return scroller.evaluate(async (node) => {
     let previous = node.scrollLeft;
     let stableFrames = 0;
@@ -358,8 +400,8 @@ function settledScrollLeft(scroller) {
 }
 
 /** Clicks the button twice within one task, as fast as a person never could. */
-const clickTwiceAtOnce = (button) =>
-  button.evaluate((element) => {
+const clickTwiceAtOnce = (button: Locator): Promise<void> =>
+  button.evaluate((element: HTMLElement) => {
     element.click();
     element.click();
   });
@@ -372,13 +414,16 @@ const clickTwiceAtOnce = (button) =>
  * The reschedule scenario on its own, failed in its first Then step. The sample passes everywhere,
  * so this is how the matrix is seen next to failure evidence (which opens by itself).
  */
-function failureFixture(model) {
+function failureFixture(model: ReportModel): ReportModel {
   const scenario = scenarioNamed(model, SAMPLE.reschedule);
   model.scenarios = [scenario];
   scenario.scenarioId = 'matrix-failure-fixture';
   scenario.displayName += ' (failure fixture)';
   scenario.status = 'failed';
-  const failedStep = scenario.steps.find((step) => !step.isLifecycle && step.phase === 'Then');
+  const failedStep = defined(
+    scenario.steps.find((step) => !step.isLifecycle && step.phase === 'Then'),
+    'a Then step in the reschedule scenario',
+  );
   failedStep.status = 'failed';
   failedStep.exception = 'Matrix failure fixture: expected the appointment to use the later slot.';
   model.summary = { ...model.summary, passed: 0, failed: 1, skipped: 0 };
@@ -391,11 +436,14 @@ function failureFixture(model) {
  * 1600px, so the card shows its one activity column and the lanes popover instead; the long
  * exception makes the card tall enough to scroll the report under the popover.
  */
-function crowdedFixture(model) {
+function crowdedFixture(model: ReportModel): ReportModel {
   failureFixture(model);
-  const scenario = model.scenarios[0];
-  const seed = scenario.resources[0];
-  const arrange = scenario.steps.find((step) => !step.isLifecycle);
+  const scenario = defined(model.scenarios[0], 'the failure fixture scenario');
+  const seed = defined(scenario.resources[0], 'a resource to copy');
+  const arrange = defined(
+    scenario.steps.find((step) => !step.isLifecycle),
+    'an ordinary step',
+  );
   for (let index = 0; index < 8; index++) {
     const resource = { ...seed, id: `matrix-fixture-${index}`, key: `fixture-${index}`, events: [] };
     scenario.resources.push(resource);
@@ -409,9 +457,9 @@ function crowdedFixture(model) {
     });
   }
   scenario.displayName = 'Many resources (matrix fixture)';
-  scenario.steps.find((step) => step.status === 'failed').exception = Array.from(
-    { length: 80 },
-    (_, line) => `Exception detail ${line}`,
-  ).join('\n');
+  defined(
+    scenario.steps.find((step) => step.status === 'failed'),
+    'the failed step',
+  ).exception = Array.from({ length: 80 }, (_, line) => `Exception detail ${line}`).join('\n');
   return model;
 }

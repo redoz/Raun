@@ -1,18 +1,22 @@
 {
   "name": "raun-report-browser-tests",
   "private": true,
+  "type": "module",
   "scripts": {
     "test": "playwright test",
-    "test:unit": "node --test \"unit/**/*.test.js\"",
-    "lint": "prettier --check . && eslint .",
+    "test:unit": "node --test --disable-warning=ExperimentalWarning \"unit/**/*.test.ts\"",
+    "typecheck": "tsc",
+    "lint": "prettier --check . && eslint . && tsc",
     "format": "prettier --write . && eslint --fix ."
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.61.0",
+    "@types/node": "22.20.5",
     "eslint": "10.13.0",
     "eslint-plugin-playwright": "2.12.1",
-    "globals": "17.13.0",
-    "prettier": "3.9.10"
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.71.2"
   }
 }

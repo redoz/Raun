@@ -3,14 +3,14 @@
 // Every test renders the report template from this checkout (src/Raun/Reporting/Html) with the
 // model taken from a real AppointmentTests report, then drives it in headless Chromium.
 // Produce that report first and point RAUN_SAMPLE_REPORT at it; see README.md.
-const path = require('node:path');
-const { defineConfig } = require('@playwright/test');
+import path from 'node:path';
+import { defineConfig } from '@playwright/test';
 
-const repositoryRoot = path.resolve(__dirname, '../..');
+const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
-module.exports = defineConfig({
+export default defineConfig({
   testDir: 'specs',
-  testMatch: '*.spec.js',
+  testMatch: '*.spec.ts',
   // Screenshots, traces and the rendered fixture pages of each test land here.
   outputDir: path.join(repositoryRoot, 'artifacts/browser-tests'),
 

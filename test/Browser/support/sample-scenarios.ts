@@ -2,9 +2,10 @@
 //
 // The sample report is real data, so a renamed or removed scenario must fail loudly where it is
 // looked up, not leave a check with nothing to look at.
+import type { ReportModel, ReportScenario } from './report-model.ts';
 
 /** Scenarios of the sample, by display name. */
-const SAMPLE = {
+export const SAMPLE = {
   // Patient edits, relationships between resources, step notes and logs: the richest matrix.
   travelReminder: 'out-of-town patients get a travel reminder',
   // One patient seen as a registry row, a domain object and a string key.
@@ -22,13 +23,11 @@ const SAMPLE = {
   // Two more runs of the conditional booking: the booking waits, or the patient declines to.
   waitlisted: 'a patient whose booking waits is put on the waitlist',
   declinesWaitlist: 'a patient can decline the waitlist',
-};
+} as const;
 
 /** The scenario of `model` titled exactly `displayName`; throws when there is none. */
-function scenarioNamed(model, displayName) {
+export function scenarioNamed(model: ReportModel, displayName: string): ReportScenario {
   const scenario = model.scenarios.find((candidate) => candidate.displayName === displayName);
   if (!scenario) throw new Error(`The sample has no scenario named '${displayName}'`);
   return scenario;
 }
-
-module.exports = { SAMPLE, scenarioNamed };

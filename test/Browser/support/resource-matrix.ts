@@ -5,23 +5,24 @@
 //
 // This module holds what more than one matrix spec uses: the window sizes, narrowing the sample to
 // one scenario, opening every scenario, and the check that step notes sit under their titles.
-const { expectNear } = require('./layout');
-const { expect } = require('@playwright/test');
-const { scenarioNamed } = require('./sample-scenarios');
+import { expect, type Locator, type Page } from '@playwright/test';
+import { expectNear } from './layout.ts';
+import { scenarioNamed } from './sample-scenarios.ts';
+import type { ReportEffect, ReportModel, ReportScenario } from './report-model.ts';
 
 /** Most checks were written against a wide desktop window; geometry tolerances assume it. */
-const MATRIX_VIEWPORT = { width: 1600, height: 1100 };
+export const MATRIX_VIEWPORT = { width: 1600, height: 1100 };
 /** Wide enough that even the crowded fixture's lanes fit inline. */
-const WIDE_VIEWPORT = { width: 2400, height: 1100 };
+export const WIDE_VIEWPORT = { width: 2400, height: 1100 };
 
 /** Every effect the steps of `scenario` recorded, in step order. */
-const effectsOf = (scenario) => scenario.steps.flatMap((step) => step.effects);
+export const effectsOf = (scenario: ReportScenario): ReportEffect[] => scenario.steps.flatMap((step) => step.effects);
 
 /**
  * The model with only the scenario named `displayName` left in it, so the page holds exactly one
  * card. Changes the model in place (the test's own copy) and returns it.
  */
-function onlyScenario(model, displayName) {
+export function onlyScenario(model: ReportModel, displayName: string): ReportModel {
   model.scenarios = [scenarioNamed(model, displayName)];
   return model;
 }
@@ -31,9 +32,9 @@ function onlyScenario(model, displayName) {
 // ---------------------------------------------------------------------------------------------
 
 /** Opens and closes every collapsed card at once, so every card has built its matrix. */
-function buildEveryScenario(page) {
+export function buildEveryScenario(page: Page): Promise<void> {
   return page.evaluate(() => {
-    for (const head of document.querySelectorAll('.card.collapsed .card-head')) {
+    for (const head of document.querySelectorAll<HTMLElement>('.card.collapsed .card-head')) {
       head.click();
       head.click();
     }
@@ -41,22 +42,23 @@ function buildEveryScenario(page) {
 }
 
 /** Opens every collapsed card and waits until every animation on the page has finished. */
-async function openEveryScenario(page) {
+export async function openEveryScenario(page: Page): Promise<void> {
   await page.evaluate(() => {
-    for (const head of document.querySelectorAll('.card.collapsed .card-head')) head.click();
+    for (const head of document.querySelectorAll<HTMLElement>('.card.collapsed .card-head')) head.click();
   });
   await settlePageAnimations(page);
 }
 
 /** Waits for every running animation on the page; a cancelled one counts as settled. */
-function settlePageAnimations(page) {
-  return page.evaluate(() =>
-    Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))),
+async function settlePageAnimations(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
   );
 }
 
 /** The step row (`.step-entry`) that contains `locator`. */
-const stepRowOf = (locator) => locator.locator('xpath=ancestor::*[contains(@class,"step-entry")][1]');
+export const stepRowOf = (locator: Locator): Locator =>
+  locator.locator('xpath=ancestor::*[contains(@class,"step-entry")][1]');
 
 // ---------------------------------------------------------------------------------------------
 // Assertions shared by more than one spec.
@@ -66,7 +68,7 @@ const stepRowOf = (locator) => locator.locator('xpath=ancestor::*[contains(@clas
  * Step notes in the matrix sit right under their title (same left edge within 1px, 1-5px below),
  * and the step's timing background covers the whole note but stops before the first lane.
  */
-async function expectNotesAlignedWithTitles(page) {
+export async function expectNotesAlignedWithTitles(page: Page): Promise<void> {
   const notes = await noteOffsetsFromTitles(page);
   expect(notes.length, 'the sample includes step notes').toBeGreaterThan(0);
   for (const note of notes) {
@@ -87,33 +89,56 @@ async function expectNotesAlignedWithTitles(page) {
   }
 }
 
+interface NoteOffset {
+  /** The note's left edge minus the title's left edge. */
+  left: number;
+  /** The note's top minus the title's bottom. */
+  gap: number;
+}
+
 /** For every matrix step note: its left edge relative to the step title, and its gap below the title. */
-function noteOffsetsFromTitles(page) {
+function noteOffsetsFromTitles(page: Page): Promise<NoteOffset[]> {
   return page.locator('.matrix-row>.step-notes').evaluateAll((nodes) =>
     nodes.map((node) => {
-      const note = node.querySelector('.step-note').getBoundingClientRect();
-      const title = node.parentElement.querySelector('.step-head .dn').getBoundingClientRect();
+      const noteElement = node.querySelector('.step-note');
+      const titleElement = node.parentElement?.querySelector('.step-head .dn');
+      if (!noteElement || !titleElement) throw new Error('a matrix step note has no note or no step title');
+      const note = noteElement.getBoundingClientRect();
+      const title = titleElement.getBoundingClientRect();
       return { left: note.left - title.left, gap: note.top - title.bottom };
     }),
   );
+}
+
+interface TimingBesideNotes {
+  /** The row's data-step. */
+  step: string;
+  track: { top: number; bottom: number; right: number };
+  notes: { top: number; bottom: number };
+  /** Left edge of the row's first visible matrix cell; undefined when it has none. */
+  cellLeft: number | undefined;
 }
 
 /**
  * For every visible step row with notes: the timing background (gantt track), the notes, and the
  * left edge of the row's first visible matrix cell (none when the row has no visible cell).
  */
-function timingBackgroundsBesideNotes(page) {
-  return page.locator('.step-entry:has(>.step-notes)').evaluateAll((rows) =>
+function timingBackgroundsBesideNotes(page: Page): Promise<TimingBesideNotes[]> {
+  return page.locator('.step-entry:has(>.step-notes)').evaluateAll((rows: HTMLElement[]) =>
     rows
       .filter((row) => row.getBoundingClientRect().height > 0)
       .map((row) => {
-        const track = row.querySelector('.gantt-track').getBoundingClientRect();
-        const notes = row.querySelector('.step-notes').getBoundingClientRect();
+        const trackElement = row.querySelector('.gantt-track');
+        const notesElement = row.querySelector('.step-notes');
+        if (!trackElement || !notesElement)
+          throw new Error(`step row ${row.dataset.step ?? '?'} has no gantt track or notes`);
+        const track = trackElement.getBoundingClientRect();
+        const notes = notesElement.getBoundingClientRect();
         const cell = Array.from(row.querySelectorAll('.matrix-cell,.matrix-summary-cell'))
           .map((candidate) => candidate.getBoundingClientRect())
           .find((rect) => rect.width > 0);
         return {
-          step: row.dataset.step,
+          step: row.dataset.step ?? '(no data-step)',
           track: { top: track.top, bottom: track.bottom, right: track.right },
           notes: { top: notes.top, bottom: notes.bottom },
           cellLeft: cell?.left,
@@ -122,13 +147,12 @@ function timingBackgroundsBesideNotes(page) {
   );
 }
 
-module.exports = {
-  MATRIX_VIEWPORT,
-  WIDE_VIEWPORT,
-  effectsOf,
-  onlyScenario,
-  buildEveryScenario,
-  openEveryScenario,
-  stepRowOf,
-  expectNotesAlignedWithTitles,
-};
+// ---------------------------------------------------------------------------------------------
+// Looking things up in the model.
+// ---------------------------------------------------------------------------------------------
+
+/** `value`, or a clear error naming `what` was expected when it is missing (a find that matched nothing). */
+export function defined<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`Expected ${what}, but there is none`);
+  return value;
+}

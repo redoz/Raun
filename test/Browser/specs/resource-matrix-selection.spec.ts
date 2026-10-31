@@ -1,23 +1,32 @@
 // Interacting with the matrix of the travel reminder: connections from inputs to the action that
 // used them, selecting a lane, and inspecting (and copying from) an event's captured snapshot.
-const { test, expect } = require('../support/fixtures');
-const { expectNear } = require('../support/layout');
-const { stepAnimationSettled } = require('../support/report-page');
-const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
-const { MATRIX_VIEWPORT, effectsOf, openEveryScenario, stepRowOf } = require('../support/resource-matrix');
-const { STRAIGHT_PATH, focusedSnapshot, PATH_START } = require('../support/resource-matrix-measure');
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, type OpenReport } from '../support/fixtures.ts';
+import { expectNear } from '../support/layout.ts';
+import { stepAnimationSettled, type ScenarioCard } from '../support/report-page.ts';
+import { SAMPLE, scenarioNamed } from '../support/sample-scenarios.ts';
+import { MATRIX_VIEWPORT, defined, effectsOf, openEveryScenario, stepRowOf } from '../support/resource-matrix.ts';
+import { STRAIGHT_PATH, focusedSnapshot, PATH_START } from '../support/resource-matrix-measure.ts';
 
 test.use({ viewport: MATRIX_VIEWPORT });
 
+declare global {
+  interface Window {
+    /** What the report copied, in order, once recordClipboard has replaced the clipboard. */
+    resourceCopies?: string[];
+  }
+}
+
 /** The report with every card open, as a reader who opened them all sees it; and the travel reminder. */
-async function everyScenarioOpen(openReport, page) {
+async function everyScenarioOpen(openReport: OpenReport, page: Page): Promise<ScenarioCard> {
   const report = await openReport();
   await openEveryScenario(page);
   return report.card(SAMPLE.travelReminder);
 }
 
-const inspector = (page) => page.locator('.resource-hover');
-const showEditEvidence = (scope) => scope.getByRole('button', { name: /^Update Patient:.*Show evidence/ });
+const inspector = (page: Page): Locator => page.locator('.resource-hover');
+const showEditEvidence = (scope: Locator): Locator =>
+  scope.getByRole('button', { name: /^Update Patient:.*Show evidence/ });
 
 test.describe('connections', () => {
   test('connect resource inputs to the action, straight across the full row, before anything is selected', async ({
@@ -152,7 +161,7 @@ test.describe("an event's snapshot inspector", () => {
 
     await showEditEvidence(card.root).click();
 
-    expect(await focusedSnapshot(page)).toBe(edit.data);
+    expect(await focusedSnapshot(page)).toBe(edit?.data);
   });
 });
 
@@ -163,10 +172,11 @@ test('the snapshot inspector copies property names, string values and the whole 
 }) => {
   const card = await everyScenarioOpen(openReport, page);
   const edit = effectsOf(scenarioNamed(sample, SAMPLE.travelReminder)).find((effect) => effect.effect === 'Update');
+  const editData = defined(edit?.data ?? undefined, 'a captured snapshot of the first Update');
   await showEditEvidence(card.root).click();
   await recordClipboard(page);
   const property = inspector(page).locator('.resource-json-key').first();
-  const propertyName = JSON.parse(await property.textContent());
+  const propertyName = await jsonStringIn(property);
 
   await test.step('one click copies the raw property name', async () => {
     await property.click();
@@ -177,7 +187,7 @@ test('the snapshot inspector copies property names, string values and the whole 
   await test.step('keyboard activation copies a raw string value', async () => {
     await property.click();
     const value = inspector(page).locator('.resource-json-string').first();
-    const valueText = JSON.parse(await value.textContent());
+    const valueText = await jsonStringIn(value);
     await value.focus();
     await value.press('Enter');
     expect(await lastCopied(page)).toBe(valueText);
@@ -186,8 +196,8 @@ test('the snapshot inspector copies property names, string values and the whole 
   await test.step('the whole object copies as formatted JSON, and the popup does not move', async () => {
     const boxBefore = await inspector(page).boundingBox();
     await inspector(page).getByRole('button', { name: 'Copy entire object' }).click();
-    const whole = await lastCopied(page);
-    expect(JSON.parse(whole), 'the copy keeps the complete captured evidence').toEqual(JSON.parse(edit.data));
+    const whole = defined(await lastCopied(page), 'a copy of the whole object');
+    expect(JSON.parse(whole), 'the copy keeps the complete captured evidence').toEqual(JSON.parse(editData));
     expect(whole, 'the copy is formatted').toContain('\n');
     expect(await inspector(page).boundingBox(), 'copy feedback does not move or resize the popup').toEqual(boxBefore);
   });
@@ -208,7 +218,7 @@ test('the snapshot inspector copies property names, string values and the whole 
 test('matrix cards render (screenshots for review)', async ({ openReport, page }) => {
   const report = await openReport();
   await openEveryScenario(page);
-  const shots = [
+  const shots: [string, string][] = [
     [SAMPLE.travelReminder, 'resource-matrix-desktop'],
     [SAMPLE.bulkImport, 'resource-matrix-colors'],
     [SAMPLE.reschedule, 'resource-matrix-resources'],
@@ -224,23 +234,35 @@ test('matrix cards render (screenshots for review)', async ({ openReport, page }
  * At this instant, without retrying: how many elements of the inspector still show copy feedback,
  * and the tooltip of its first property name.
  */
-function copyFeedbackNow(inspectorPopup) {
+function copyFeedbackNow(inspectorPopup: Locator): Promise<{ feedback: number; propertyTitle: string | null }> {
   return inspectorPopup.evaluate((popup) => ({
     feedback: popup.querySelectorAll('[data-copy-state]').length,
-    propertyTitle: popup.querySelector('.resource-json-key').getAttribute('title'),
+    propertyTitle: popup.querySelector('.resource-json-key')?.getAttribute('title') ?? null,
   }));
+}
+
+/** The string a JSON token of the inspector (a quoted property name or string value) shows. */
+async function jsonStringIn(token: Locator): Promise<string> {
+  const text = await token.textContent();
+  if (text === null) throw new Error(`${token.toString()} has no text`);
+  // Trust boundary: the inspector renders keys and string values as JSON string literals.
+  return JSON.parse(text) as string;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Measurements used only by this file. Each runs in the page and returns plain numbers or strings.
 
 /** A connection's height against its row's, and its path. */
-function connectionShape(connection) {
-  return connection.evaluate((svg) => ({
-    height: svg.getBoundingClientRect().height,
-    rowHeight: svg.closest('.matrix-row').clientHeight,
-    path: svg.querySelector('path').getAttribute('d'),
-  }));
+function connectionShape(connection: Locator): Promise<{ height: number; rowHeight: number; path: string | null }> {
+  return connection.evaluate((svg: SVGGraphicsElement) => {
+    const row = svg.closest('.matrix-row');
+    if (!row) throw new Error('a connection outside a matrix row');
+    return {
+      height: svg.getBoundingClientRect().height,
+      rowHeight: row.clientHeight,
+      path: svg.querySelector('path')?.getAttribute('d') ?? null,
+    };
+  });
 }
 
 /**
@@ -248,14 +270,28 @@ function connectionShape(connection) {
  * row's first matrix cell (both relative to the row's top); plus this connection's and the row's
  * heights.
  */
-function connectionLanesAgainstSource(connection) {
-  return connection.evaluate((svg, pattern) => {
+interface ConnectionLanes {
+  height: number;
+  rowHeight: number;
+  /** Mean start height of the row's connections, from the row's top. */
+  laneCenter: number;
+  /** Centre of the row's first matrix cell, from the row's top. */
+  sourceCenter: number;
+}
+
+function connectionLanesAgainstSource(connection: Locator): Promise<ConnectionLanes> {
+  return connection.evaluate((svg: SVGGraphicsElement, pattern) => {
     const row = svg.closest('.matrix-row');
+    const sourceCell = row?.querySelector('.matrix-cell');
+    if (!row || !sourceCell) throw new Error('a connection outside a matrix row with a cell');
     const bounds = row.getBoundingClientRect();
-    const source = row.querySelector('.matrix-cell').getBoundingClientRect();
-    const starts = Array.from(row.querySelectorAll('.matrix-connection'), (each) =>
-      Number(each.querySelector('path').getAttribute('d').match(new RegExp(pattern))[2]),
-    );
+    const source = sourceCell.getBoundingClientRect();
+    const starts = Array.from(row.querySelectorAll('.matrix-connection'), (each) => {
+      const path = each.querySelector('path')?.getAttribute('d') ?? '';
+      const start = new RegExp(pattern).exec(path);
+      if (!start) throw new Error(`connection path '${path}' does not start with a move`);
+      return Number(start[2]);
+    });
     return {
       height: svg.getBoundingClientRect().height,
       rowHeight: row.clientHeight,
@@ -266,7 +302,7 @@ function connectionLanesAgainstSource(connection) {
 }
 
 /** The lane line's (::before) left offset in a continuation cell, and half the cell's width. */
-function lifelinePosition(cell) {
+function lifelinePosition(cell: Locator): Promise<{ lineLeft: number; halfWidth: number }> {
   return cell.evaluate((element) => ({
     lineLeft: parseFloat(getComputedStyle(element, '::before').left),
     halfWidth: element.clientWidth / 2,
@@ -277,7 +313,7 @@ function lifelinePosition(cell) {
  * Whether the element is what a click at its centre would hit even with a transparent full-page
  * cover at the highest z-index: true only for an element in the browser's top layer.
  */
-function isAboveEverything(locator) {
+function isAboveEverything(locator: Locator): Promise<boolean> {
   return locator.evaluate((element) => {
     const cover = document.createElement('div');
     cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent';
@@ -292,14 +328,20 @@ function isAboveEverything(locator) {
 }
 
 /** Replaces navigator.clipboard with one that records what the report copies. */
-const recordClipboard = (page) =>
+const recordClipboard = (page: Page): Promise<void> =>
   page.evaluate(() => {
-    window.resourceCopies = [];
+    const copies: string[] = [];
+    window.resourceCopies = copies;
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: async (text) => window.resourceCopies.push(text) },
+      value: {
+        writeText: (text: string) => {
+          copies.push(text);
+          return Promise.resolve();
+        },
+      },
     });
   });
 
 /** The text the report copied last (after recordClipboard). */
-const lastCopied = (page) => page.evaluate(() => window.resourceCopies.at(-1));
+const lastCopied = (page: Page): Promise<string | undefined> => page.evaluate(() => window.resourceCopies?.at(-1));

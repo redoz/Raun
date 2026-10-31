@@ -1,9 +1,12 @@
 // The step graph beside the matrix: each step's timing strip, and the prerequisite links between
 // steps. Links must follow the recorded prerequisites exactly: forks, joins, guarded branches,
 // nesting, and long chains, without inventing links between siblings or through merges.
-const { test, expect } = require('../support/fixtures');
-const { SAMPLE, scenarioNamed } = require('../support/sample-scenarios');
-const { buildScenario, reportWith } = require('../support/scenario-builder');
+import type { Page } from '@playwright/test';
+import { test, expect, type OpenReport } from '../support/fixtures.ts';
+import type { ReportPage } from '../support/report-page.ts';
+import type { ReportModel, ReportScenario } from '../support/report-model.ts';
+import { SAMPLE, scenarioNamed } from '../support/sample-scenarios.ts';
+import { buildScenario, reportWith } from '../support/scenario-builder.ts';
 
 test.use({ viewport: { width: 1400, height: 1000 } });
 
@@ -15,21 +18,21 @@ test.use({ viewport: { width: 1400, height: 1000 } });
  * A; B,C,D after A; E,F after D; J after B,C; K after E,F,J.
  */
 const NESTED_STEPS = ['A', 'B', 'C', 'D', 'E', 'F', 'J', 'K'];
-const NESTED_PREREQUISITES = [[], [0], [0], [0], [3], [3], [1, 2], [4, 5, 6]];
+const NESTED_PREREQUISITES: number[][] = [[], [0], [0], [0], [3], [3], [1, 2], [4, 5, 6]];
 
 /**
  * A scenario without resources whose eight steps nest forks inside joins (NESTED_PREREQUISITES).
  * Nesting shows that no real connection is dropped or merged.
  */
-const nestedDependencyScenario = (sample) =>
+const nestedDependencyScenario = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'nested-dependencies',
     displayName: 'nested dependencies',
-    steps: NESTED_STEPS.map((name, index) => ({ index, name, after: NESTED_PREREQUISITES[index] })),
+    steps: NESTED_STEPS.map((name, index) => ({ index, name, after: NESTED_PREREQUISITES[index] ?? [] })),
   });
 
 /** Thirty steps in one chain, each after the one before: does the timing graph scale? */
-const longChainScenario = (sample) =>
+const longChainScenario = (sample: ReportModel): ReportScenario =>
   buildScenario(sample, {
     scenarioId: 'long-chain',
     displayName: 'a 30-step chain',
@@ -44,20 +47,27 @@ const longChainScenario = (sample) =>
 // Opening a scenario and reading its step graph.
 
 /** Renders a report holding only `scenario`, opens its card, and returns the report page. */
-async function openScenario(openReport, sample, scenario, name) {
+async function openScenario(
+  openReport: OpenReport,
+  sample: ReportModel,
+  scenario: ReportScenario,
+  name: string,
+): Promise<ReportPage> {
   const report = await openReport({ model: reportWith(sample, scenario), name });
   await report.card(scenario.displayName).open();
   return report;
 }
 
 /** Every prerequisite link on the page (or under `scope`) as [from, to] step indexes. */
-const prerequisiteLinks = (page, scope = '') =>
+const prerequisiteLinks = (page: Page, scope = ''): Promise<[number, number][]> =>
   page
     .locator(`${scope} .predecessor-link`)
-    .evaluateAll((links) => links.map((link) => [Number(link.dataset.from), Number(link.dataset.to)]));
+    .evaluateAll((links: HTMLElement[]) =>
+      links.map((link): [number, number] => [Number(link.dataset.from), Number(link.dataset.to)]),
+    );
 
 /** The left edge of every visible step status square. */
-const statusSquareLefts = (page) =>
+const statusSquareLefts = (page: Page): Promise<number[]> =>
   page
     .locator('.step-head > .scenario-status')
     .evaluateAll((nodes) =>
@@ -65,7 +75,7 @@ const statusSquareLefts = (page) =>
     );
 
 /** The left edge and width of every step title. */
-const titleSpans = (page) =>
+const titleSpans = (page: Page): Promise<{ left: number; width: number }[]> =>
   page
     .locator('.step-entry .dn')
     .evaluateAll((nodes) =>
@@ -73,7 +83,7 @@ const titleSpans = (page) =>
     );
 
 test.describe('parallel arrange', () => {
-  const openParallel = (openReport, sample) =>
+  const openParallel = (openReport: OpenReport, sample: ReportModel) =>
     openScenario(openReport, sample, scenarioNamed(sample, SAMPLE.parallelArrange), 'step-timing');
 
   test('has a timing strip per ordinary step, and prerequisites that keep the fork and join', async ({

@@ -7,30 +7,50 @@
 // global object holds only the `globals` the test passes. So a test states exactly which template
 // code it trusts and which browser and report pieces it replaces with stand-ins.
 //
+// The template's script is plain, untyped JavaScript. Each test file declares an interface for the
+// functions and constants it uses from its slices (their parameters and results as the template
+// uses them) and treats the context loadTemplateSlices returns as that interface. Nothing checks the
+// interface against the template: a function that is missing or renamed fails when a test calls it.
+//
 // RAUN_REPORT_TEMPLATE points the tests at another template (the browser tests honour the same
 // variable), for example a deliberately broken copy to confirm that a check can fail.
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 
-const repositoryRoot = path.resolve(__dirname, '../../../..');
-const templatePath = path.resolve(
+const repositoryRoot = path.resolve(import.meta.dirname, '../../../..');
+export const templatePath = path.resolve(
   process.env.RAUN_REPORT_TEMPLATE ?? path.join(repositoryRoot, 'src/Raun/Reporting/Html/report-template.html'),
 );
 
 /** The template text, read once per test file. */
-const template = fs.readFileSync(templatePath, 'utf8');
+export const template = fs.readFileSync(templatePath, 'utf8');
 
-function indexOfMarker(marker, from = 0) {
+/** A piece of the template's script: from the first `from` up to, not including, the next `to`. */
+export interface TemplateSlice {
+  from: string;
+  to: string;
+}
+
+function indexOfMarker(marker: string, from = 0): number {
   const index = template.indexOf(marker, from);
   if (index < 0) throw new Error(`The report template (${templatePath}) no longer contains ${JSON.stringify(marker)}.`);
   return index;
 }
 
 /** The template text from the first `from` up to, not including, the first `to` after it. */
-function sliceTemplate({ from, to }) {
+function sliceTemplate({ from, to }: TemplateSlice): string {
   const start = indexOfMarker(from);
   return template.slice(start, indexOfMarker(to, start + from.length));
+}
+
+export interface LoadOptions {
+  /** The whole global scope the template code sees (document, el, ...). */
+  globals: object;
+  /** The template code to run, in order. */
+  slices: TemplateSlice[];
+  /** Top-level constants to copy onto `context.exposed`. */
+  expose?: string[];
 }
 
 /**
@@ -39,13 +59,8 @@ function sliceTemplate({ from, to }) {
  * Function declarations in a slice become properties of the returned context, so a test calls them
  * as `context.messageHtml(...)`. Top-level `const`/`let` bindings do not; name the ones a test needs
  * in `expose` and they are copied onto `context.exposed` after the slices have run.
- *
- * @param {object} options
- * @param {object} options.globals  the whole global scope the template code sees (document, el, ...)
- * @param {{from: string, to: string}[]} options.slices  the template code to run, in order
- * @param {string[]} [options.expose]  top-level constants to copy onto `context.exposed`
  */
-function loadTemplateSlices({ globals, slices, expose = [] }) {
+export function loadTemplateSlices({ globals, slices, expose = [] }: LoadOptions): vm.Context {
   const context = vm.createContext({ ...globals });
   for (const slice of slices) vm.runInContext(sliceTemplate(slice), context);
   if (expose.length > 0) vm.runInContext(`this.exposed = { ${expose.join(', ')} };`, context);
@@ -57,7 +72,7 @@ function loadTemplateSlices({ globals, slices, expose = [] }) {
  * the context. `globals.document` must already hold the elements the script looks up by id
  * (`model`, `report`, `run-summary`).
  */
-function runWholeReportScript(globals) {
+export function runWholeReportScript(globals: object): vm.Context {
   const opening = '  <script>';
   const code = template.slice(indexOfMarker(opening) + opening.length, template.lastIndexOf('  </script>'));
   const context = vm.createContext({ ...globals });
@@ -65,4 +80,8 @@ function runWholeReportScript(globals) {
   return context;
 }
 
-module.exports = { template, templatePath, loadTemplateSlices, runWholeReportScript };
+/** Evaluates `code` in a context the report script ran in; the result is whatever the script returns. */
+export function evaluateIn(context: vm.Context, code: string): unknown {
+  const result: unknown = vm.runInContext(code, context);
+  return result;
+}
