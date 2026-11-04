@@ -195,7 +195,7 @@ test('the snapshot inspector copies property names, string values and the whole 
 
   await test.step('the whole object copies as formatted JSON, and the popup does not move', async () => {
     const boxBefore = await inspector(page).boundingBox();
-    await inspector(page).getByRole('button', { name: 'Copy entire object' }).click();
+    await inspector(page).getByRole('button', { name: 'Copy JSON' }).click();
     const whole = defined(await lastCopied(page), 'a copy of the whole object');
     expect(JSON.parse(whole), 'the copy keeps the complete captured evidence').toEqual(JSON.parse(editData));
     expect(whole, 'the copy is formatted').toContain('\n');

@@ -706,6 +706,43 @@ test('resource hover shows captured reference data, preserves highlighting and c
   assert.equal(view.querySelector('.resource-hover'), null);
 });
 
+test('resource hover offers copy ID, label and JSON side by side, and is wide enough to read', async () => {
+  const copied = recordClipboard();
+  const labelled = { ...RESOURCE, id: 'labelled', label: 'Alice Andersson' };
+  const view = drill([stepWith('copy', message(part('Alice', labelled.id, '{"name":"Alice"}')))], {
+    resources: [labelled],
+  });
+
+  queryOne(view, RESOURCE_CONTROL).dispatch('mouseover');
+  const buttons = queryOne(view, '.resource-hover .resource-hover-actions').querySelectorAll('button');
+  assert.deepEqual(
+    buttons.map((button) => button.getAttribute('data-resource-copy')),
+    ['id', 'label', 'data'],
+  );
+  assert.deepEqual(buttons.map(textOf), ['Copy ID', 'Copy label', 'Copy JSON']);
+  for (const button of buttons) button.dispatch('click');
+  await clipboardWritten();
+  assert.deepEqual(copied, [labelled.key, 'Alice Andersson', JSON.stringify({ name: 'Alice' }, null, 2)]);
+  pressEscape(queryOne(view, '.resource-hover'));
+});
+
+test('a resource without a label offers no label to copy', () => {
+  const view = drill([stepWith('plain', message(part('Seed', RESOURCE.id)))]);
+
+  queryOne(view, RESOURCE_CONTROL).dispatch('mouseover');
+
+  assert.ok(queryOne(view, '[data-resource-copy="label"]').disabled, 'nothing to copy without a label');
+  pressEscape(queryOne(view, '.resource-hover'));
+});
+
+test('the resource hover card is at least 420px and at most 640px wide, within the viewport', () => {
+  // The fake DOM does no layout, so this reads the card's CSS rule from the template.
+  const rule = /\.resource-hover\{[^}]*\}/.exec(template)?.[0];
+  assert.ok(rule, 'the template styles .resource-hover');
+  assert.match(rule, /max-width:min\(640px,/);
+  assert.match(rule, /min-width:min\(420px,/);
+});
+
 test('identity-only resource focus never borrows data from another reference', () => {
   const other = { ...RESOURCE, id: 'other' };
   const step = stepWith('focus', message(part('id', RESOURCE.id)));

@@ -698,6 +698,27 @@ test('the timing background takes in multiline notes, at wide and narrow widths'
   }
 });
 
+test('sync markers sit mid-row on their timing band, which a note makes taller than the heading', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  await showScenario(openReport, sample, stepWithEvidence(sample));
+
+  for (const width of [1200, 560]) {
+    await page.setViewportSize({ width, height: 1100 });
+    // The guide is redrawn by a resize observer once the new width has been laid out.
+    await expect(page.locator('.gantt-join-marker[data-source-step="flow-0"]')).not.toHaveCount(0);
+    await nextFrames(page);
+
+    const offsets = await markerOffsetsFromRowMiddle(page);
+    expect(offsets, `both markers of the join from step 0 are drawn (at ${width}px)`).toHaveLength(2);
+    for (const { step, offset } of offsets) {
+      expectNear(offset, 0, { within: 1 }, `Sync marker is centred on its row at width ${width}: ${step ?? '?'}`);
+    }
+  }
+});
+
 test('opened logs sit below the timing background', async ({ openReport, sample, page }) => {
   await showScenario(openReport, sample, stepWithEvidence(sample));
   const row = stepRow(page, 'flow-0');
@@ -1275,6 +1296,15 @@ test('resting on the timing area fades step text; pointing at a title or leaving
   await page.waitForTimeout(1000);
   expect(await titleOpacity(page), 'Resting on the timing area fades step text').toBeLessThan(0.3);
   expect(await barOpacity(page), 'Timing bars stay visible while text fades').toBeGreaterThan(0.05);
+  // The bars are read against the step's status node and its duration, so those stay. (With timing
+  // shown the heading has no offset; the bar's position is the offset.)
+  await expect(page.locator('[data-step="flow-0"] .step-head .step-offset')).toHaveCount(0);
+  for (const part of STEADY_STEP_PARTS) {
+    expect(
+      await effectiveOpacity(page, `[data-step="flow-0"] .step-head ${part}`),
+      `The step node and its timings do not fade with the text: ${part}`,
+    ).toBeGreaterThan(0.9);
+  }
 
   await page.mouse.move(title.x, title.y);
   // eslint-disable-next-line playwright/no-wait-for-timeout -- how soon the text returns is what is measured.
@@ -1367,6 +1397,22 @@ const opacityOf = async (page: Page, selector: string): Promise<number> =>
   Number(await computedStyleOf(page, selector, 'opacity'));
 const titleOpacity = (page: Page) => opacityOf(page, '[data-step="flow-0"] .dn');
 const barOpacity = (page: Page) => opacityOf(page, '[data-step="flow-0"] .gantt-bar');
+/** Parts of a step heading that stay put while the step text fades. */
+const STEADY_STEP_PARTS = ['.scenario-status', '.step-duration'];
+/**
+ * How opaque the first element matching `selector` looks: its opacity times every ancestor's,
+ * since a faded parent fades its children however opaque they are themselves.
+ */
+const effectiveOpacity = (page: Page, selector: string): Promise<number> =>
+  page.evaluate((target) => {
+    const element = document.querySelector(target);
+    if (!element) throw new Error(`No ${target} in the report`);
+    let opacity = 1;
+    for (let node: Element | null = element; node && node !== document.body; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+    return opacity;
+  }, selector);
 const barVisibility = (page: Page) => computedStyleOf(page, '.gantt-bar', 'visibility');
 /** The visibility of the first bar, wait hatch and sync-line layer. */
 const timingVisibility = (page: Page): Promise<string[]> =>
@@ -1682,6 +1728,23 @@ function joinMarkers(join: Locator): Promise<JoinMarker[]> {
     .evaluateAll((markers: (HTMLElement | SVGElement)[]) =>
       markers.map((marker) => ({ step: marker.dataset.sourceStep, kind: marker.dataset.kind })),
     );
+}
+
+/**
+ * For every join marker on the page: the step it marks, and how far its vertical middle sits from
+ * the middle of that step's timing band (positive = below).
+ */
+function markerOffsetsFromRowMiddle(page: Page): Promise<{ step: string | undefined; offset: number }[]> {
+  return page.locator('.gantt-join-marker').evaluateAll((markers: (HTMLElement | SVGElement)[]) =>
+    markers.map((marker) => {
+      const step = marker.dataset.sourceStep;
+      const track = document.querySelector(`.step-entry[data-step="${step ?? ''}"] .gantt-track`);
+      if (!track) throw new Error(`No timing band for the step a marker marks: ${step ?? '(none)'}`);
+      const own = marker.getBoundingClientRect();
+      const band = track.getBoundingClientRect();
+      return { step, offset: (own.top + own.bottom) / 2 - (band.top + band.bottom) / 2 };
+    }),
+  );
 }
 
 /** The vertical segments of a join guide, in order: the row each crosses and whether it is solid. */
