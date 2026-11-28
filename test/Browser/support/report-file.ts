@@ -25,7 +25,7 @@ export function sampleReportPath(): string {
   const reportPath = process.env.RAUN_SAMPLE_REPORT;
   if (!reportPath) {
     throw new Error(
-      'Set RAUN_SAMPLE_REPORT to the raun-report.html that the AppointmentTests sample produced (see test/Browser/README.md).',
+      'Set RAUN_SAMPLE_REPORT to the HTML report that the AppointmentTests sample wrote, AppointmentTests_net10.0.html (see test/Browser/README.md).',
     );
   }
   return path.resolve(reportPath);

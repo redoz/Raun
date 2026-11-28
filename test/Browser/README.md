@@ -40,7 +40,7 @@ Produce the sample report (from the repository root):
 
 Then, in this folder:
 
-    RAUN_SAMPLE_REPORT=../../artifacts/matrix-sample/raun-report.html npm test
+    RAUN_SAMPLE_REPORT=../../artifacts/matrix-sample/AppointmentTests_net10.0.html npm test
     npm run test:unit
     npm run lint
 
@@ -50,14 +50,14 @@ name matches. Screenshots, the rendered pages and traces of failed tests land in
 
 Environment:
 
-- `RAUN_SAMPLE_REPORT` (required for `npm test`): the sample's `raun-report.html`.
+- `RAUN_SAMPLE_REPORT` (required for `npm test`): the HTML report that the sample wrote, `AppointmentTests_net10.0.html`.
 - `RAUN_REPORT_TEMPLATE`: use another template instead of the one in `src/`. To check that a test
   can fail, break a copy of the template and point this at it.
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE`: use an existing Chromium instead of Playwright's download.
 
 ## Profiling load time
 
-    node tools/report-perf.ts /absolute/path/to/raun-report.html --scenarios 300 --runs 3
+    node tools/report-perf.ts /absolute/path/to/AppointmentTests_net10.0.html --scenarios 300 --runs 3
 
 Clones the sample's scenarios to the requested count, renders them with the current template (or
 `--template`), and prints time to settled, Chromium's script, layout and style totals, and CPU time

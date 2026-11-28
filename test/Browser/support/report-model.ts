@@ -51,6 +51,8 @@ export interface ReportStep {
   isLifecycle?: boolean;
   isBranchBinding?: boolean;
   isValueMerge?: boolean;
+  /** The one array a local bound to an array group holds; drawn as no row of its own. */
+  isGroupArray?: boolean;
   phase: string;
   displayName: string;
   titleMessage: ReportMessage | null;

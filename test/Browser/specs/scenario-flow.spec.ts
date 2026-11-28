@@ -10,6 +10,7 @@ import { test, expect, saveScreenshot, type OpenReport } from '../support/fixtur
 import { expectNear, expectNoHorizontalPageScroll } from '../support/layout.ts';
 import { stepAnimationSettled, nextFrames, type ScenarioCard } from '../support/report-page.ts';
 import { SAMPLE, scenarioNamed } from '../support/sample-scenarios.ts';
+import { defined } from '../support/resource-matrix.ts';
 import { buildStep, buildScenario, reportWith, inArm, notTaken } from '../support/scenario-builder.ts';
 import type { ReportModel, ReportScenario, ReportStep } from '../support/report-model.ts';
 
@@ -838,6 +839,32 @@ test('a prerequisite link skips a successful merge and leads to the step behind 
 
   await expect(stepRow(page, 'flow-0').locator('.step-gantt')).toBeFocused();
   await expect(stepRow(page, 'flow-1')).toBeHidden();
+});
+
+test('the array of an array group adds no row, and a step that reads it names the steps of the group', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  const imported = scenarioNamed(sample, SAMPLE.bulkImport);
+  const groupArray = defined(
+    imported.steps.find((step) => step.isGroupArray),
+    'the array node of a real array group bound to a local',
+  );
+  const arrayReader = defined(
+    imported.steps.find((step) => step.dependsOn.includes(groupArray.index)),
+    'a step that reads the array',
+  );
+  await showScenario(openReport, sample, imported);
+
+  await expect(stepRow(page, groupArray.stepId), 'The array of an array group does not add a visible row').toBeHidden();
+  const linkedFrom = await stepRow(page, arrayReader.stepId)
+    .locator('.predecessor-link')
+    .evaluateAll((links: HTMLElement[]) => links.map((link) => Number(link.dataset.from)));
+  expect(linkedFrom, 'A step that reads the array names the steps of the group as its prerequisites').toEqual([
+    ...arrayReader.dependsOn.filter((from) => from !== groupArray.index),
+    ...groupArray.dependsOn,
+  ]);
 });
 
 test('a failed value merge stays visible for diagnosis', async ({ openReport, sample, page }) => {
