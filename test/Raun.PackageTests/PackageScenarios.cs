@@ -47,7 +47,8 @@ public sealed class PackageScenarios : Scenarios
     public async Task PackagesSuitTheBaseline()
     {
         var feed = await Given.BuiltPackages();
-        await (Then.AnalyzersLoadOnTheirRoslynBaseline(feed), Then.Net10DependenciesStayOn10(feed), Then.PackagesDependOnEachOtherExactly(feed));
+        await (Then.AnalyzersLoadOnTheirRoslynBaseline(feed), Then.Net10DependenciesStayOn10(feed), Then.PackagesDependOnEachOtherExactly(feed),
+            Then.EditorFixesShipBesideTheGenerator(feed));
     }
 }
 
@@ -129,6 +130,17 @@ public sealed class PackageThen : Then
     public Task PackagesDependOnEachOtherExactly([Read] PackageFeed feed)
     {
         foreach (var line in PackageContents.VerifyRaunDependenciesAreExact(feed.Directory))
+        {
+            Context.Log(line);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    [StepName("Then {feed} ships the editor code fixes beside the generator, and nothing the IDE supplies")]
+    public Task EditorFixesShipBesideTheGenerator([Read] PackageFeed feed)
+    {
+        foreach (var line in PackageContents.VerifyEditorFixesShipBesideTheGenerator(feed.Directory))
         {
             Context.Log(line);
         }

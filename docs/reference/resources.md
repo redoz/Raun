@@ -215,6 +215,23 @@ explicit action calls record observation events; link calls do not repeat action
 See the [domain attributes](../../samples/AppointmentTests/BookingAttributes.cs) and
 [action sample](../../samples/AppointmentTests/ResourceActionScenarios.cs).
 
+### Writing them from usage in the IDE
+
+The Raun package ships code fixes, so you can write the attribute you want first and let the IDE
+write the declarations:
+
+- On `[return: Booked]` with no `Booked` type, the fix offers to create `Booked` as a Create, Read,
+  Update or Delete action, or on top of one of your own actions. You pick the effect: the name decides
+  nothing.
+- On `[Booked.Patient]` with no `PatientAttribute` in `Booked`, the fix offers to create the role, and
+  you pick the action it applies to the patient.
+- On RAUN036, a role with no bound parameter, the fix binds each role that has exactly one compatible
+  parameter. Where several fit, it offers each one by name. Where none fits, it offers to add the
+  parameter to the step's signature, and it leaves the callers' new argument to you.
+
+The fixes never change generated source or declarations in other assemblies, and they have no Fix
+All. They have been tested through Roslyn, not yet inside Visual Studio or ReSharper.
+
 ## Key-only inputs
 
 Annotate a `string` or `ResourceKey` parameter with `[ResourceKey<TResource>]` and an action or packaged role:

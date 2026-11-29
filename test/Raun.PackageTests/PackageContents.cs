@@ -127,6 +127,73 @@ public static partial class PackageContents
         return checkedDependencies;
     }
 
+    /// <summary>
+    /// The Raun package carries the editor code fixes, <c>Raun.CodeFixes.dll</c>, in the same
+    /// analyzer folder as the generator, and nothing the IDE supplies itself. The IDE loads the fixes
+    /// from there; the compiler loads only the generator and the analyzers. Bundling
+    /// Microsoft.CodeAnalysis or System.Composition, or a runtime or generator assembly that
+    /// references the fixes, would put Roslyn Workspaces into a compiler or test-host load.
+    /// Returns what it checked.
+    /// </summary>
+    public static IReadOnlyList<string> VerifyEditorFixesShipBesideTheGenerator(string feed)
+    {
+        var package = Assert.Single(Directory.EnumerateFiles(feed, "*.nupkg"), file => RaunPackage().IsMatch(Path.GetFileName(file)));
+        using var archive = ZipFile.OpenRead(package);
+        var fixes = Assert.Single(archive.Entries, e => e.FullName.EndsWith("/Raun.CodeFixes.dll", StringComparison.Ordinal));
+        var generator = Assert.Single(archive.Entries, e => e.FullName.EndsWith("/Raun.Generator.dll", StringComparison.Ordinal));
+        Assert.True(
+            RoslynFolder().IsMatch(fixes.FullName) && Path.GetDirectoryName(fixes.FullName) == Path.GetDirectoryName(generator.FullName),
+            $"{fixes.FullName} must sit beside {generator.FullName}, in an analyzers/dotnet/roslynX.Y folder.");
+        var checkedItems = new List<string> { $"{fixes.FullName} sits beside {generator.FullName}" };
+
+        var bundled = archive.Entries
+            .Where(e => e.Name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal)
+                || e.Name.StartsWith("System.Composition", StringComparison.Ordinal))
+            .Select(e => e.FullName)
+            .ToList();
+        Assert.True(bundled.Count == 0, $"{Path.GetFileName(package)} bundles what the IDE supplies: {string.Join(", ", bundled)}");
+
+        var loadedOutsideTheEditor = archive.Entries
+            .Where(e => e.FullName.StartsWith("lib/", StringComparison.Ordinal) && e.FullName.EndsWith(".dll", StringComparison.Ordinal))
+            .Append(generator);
+        foreach (var entry in loadedOutsideTheEditor)
+        {
+            var editorOnly = References(entry)
+                .Where(name => name == "Raun.CodeFixes"
+                    || name.Contains("Workspaces", StringComparison.Ordinal)
+                    || name.StartsWith("System.Composition", StringComparison.Ordinal))
+                .ToList();
+            Assert.True(editorOnly.Count == 0, $"{entry.FullName} references editor-only {string.Join(", ", editorOnly)}");
+            checkedItems.Add($"{entry.FullName} references no editor assembly");
+        }
+
+        using var stream = archive.Entries.Single(e => e.FullName.EndsWith(".nuspec", StringComparison.Ordinal)).Open();
+        var dependencies = XDocument.Load(stream).Descendants()
+            .Where(e => e.Name.LocalName == "dependency")
+            .Select(e => (string)e.Attribute("id")!)
+            .Where(id => id == "Raun.CodeFixes" || id.Contains("CodeAnalysis", StringComparison.Ordinal))
+            .ToList();
+        Assert.True(dependencies.Count == 0, $"{Path.GetFileName(package)} depends on {string.Join(", ", dependencies)}");
+        checkedItems.Add($"{Path.GetFileName(package)} depends on no Roslyn package");
+        return checkedItems;
+    }
+
+    private static List<string> References(ZipArchiveEntry entry)
+    {
+        using var buffer = new MemoryStream();
+        using (var stream = entry.Open())
+        {
+            stream.CopyTo(buffer);
+        }
+
+        buffer.Position = 0;
+        using var pe = new PEReader(buffer);
+        var metadata = pe.GetMetadataReader();
+        return metadata.AssemblyReferences
+            .Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))
+            .ToList();
+    }
+
     private static List<(string Name, Version Version)> RoslynReferences(ZipArchiveEntry entry)
     {
         using var buffer = new MemoryStream();
@@ -147,6 +214,9 @@ public static partial class PackageContents
 
     [GeneratedRegex(@"^analyzers/dotnet/roslyn(\d+)\.(\d+)/.*\.dll$", RegexOptions.None, 1000)]
     private static partial Regex RoslynFolder();
+
+    [GeneratedRegex(@"^Raun\.\d.*\.nupkg$", RegexOptions.None, 1000)]
+    private static partial Regex RaunPackage();
 
     [GeneratedRegex(@"(\d+)\.", RegexOptions.None, 1000)]
     private static partial Regex LeadingMajor();
