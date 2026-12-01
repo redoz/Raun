@@ -89,13 +89,7 @@ public sealed class DeclareResourceAccessCodeFixProvider : CodeFixProvider
             var method = state.MethodSyntax;
             var list = SyntaxFactory.AttributeList(SyntaxFactory.SingletonSeparatedList(attribute))
                 .WithTarget(SyntaxFactory.AttributeTargetSpecifier(SyntaxFactory.Token(SyntaxKind.ReturnKeyword)));
-            var edited = method.AttributeLists.Count == 0
-                ? method.WithoutLeadingTrivia().AddAttributeLists(list.WithLeadingTrivia(method.GetLeadingTrivia())
-                    .WithTrailingTrivia(SyntaxFactory.ElasticCarriageReturnLineFeed))
-                : method.AddAttributeLists(list
-                    .WithLeadingTrivia(method.AttributeLists.Last().GetLeadingTrivia().Reverse()
-                        .TakeWhile(trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)).Reverse())
-                    .WithTrailingTrivia(method.AttributeLists.Last().GetTrailingTrivia()));
+            var edited = AttributeListEdits.Add(method, list);
             root = root.ReplaceNode(method, edited.WithAdditionalAnnotations(Formatter.Annotation));
         }
         var changed = document.WithSyntaxRoot(root);
