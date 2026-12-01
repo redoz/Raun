@@ -41,12 +41,9 @@ public sealed class MakeStepStateReadonlyCodeFixProvider : CodeFixProvider
 
     private static async Task<Solution> ApplyAsync(Document original, TextSpan span, CancellationToken cancellationToken)
     {
-        var solution = original.Project.Solution.Workspace.CurrentSolution;
-        var document = solution.GetDocument(original.Id) ?? original;
-        // A saved action must not act on a different member after intervening edits.
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await document.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return document.Project.Solution;
+        var document = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+            return original.Project.Solution.Workspace.CurrentSolution;
         var state = await GetStateAsync(document, span, cancellationToken).ConfigureAwait(false);
         if (state is null)
             return document.Project.Solution;

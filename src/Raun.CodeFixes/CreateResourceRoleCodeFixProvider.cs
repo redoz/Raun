@@ -39,10 +39,9 @@ public sealed class CreateResourceRoleCodeFixProvider : CodeFixProvider
     private static async Task<Document> ApplyAsync(Document original, TextSpan span, string ownerId, string roleName,
         string actionId, CancellationToken cancellationToken)
     {
-        var current = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await current.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return current;
+        var current = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (current is null)
+            return original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         var state = await GetStateAsync(current, span, cancellationToken).ConfigureAwait(false);
         if (state is null || state.Owner.GetDocumentationCommentId() != ownerId || state.RoleName != roleName
             || DocumentationCommentId.GetFirstSymbolForDeclarationId(actionId, state.Compilation) is not INamedTypeSymbol action

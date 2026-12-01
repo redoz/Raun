@@ -69,11 +69,9 @@ public sealed class ContendedResourceKindCodeFixProvider : CodeFixProvider
 
     private static async Task<Document> ApplyAsync(Document original, TextSpan span, string choice, CancellationToken cancellationToken)
     {
-        var document = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
-        // A saved action must not act on a different declaration after intervening edits.
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await document.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return document;
+        var document = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+            return original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         var state = await GetStateAsync(document, span, cancellationToken).ConfigureAwait(false);
         if (state is null || !Choices(state).Any(candidate => candidate.Choice == choice))
             return document;

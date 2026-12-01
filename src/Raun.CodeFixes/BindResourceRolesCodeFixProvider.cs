@@ -58,10 +58,9 @@ public sealed class BindResourceRolesCodeFixProvider : CodeFixProvider
     private static async Task<Document> ApplyAsync(Document original, TextSpan span, string ownerId, string source,
         string? roleName, string? parameterName, bool add, CancellationToken cancellationToken)
     {
-        var document = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await document.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return document;
+        var document = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+            return original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         var state = await ResourceBindingState.ReadAsync(document, span, ownerId, source, cancellationToken).ConfigureAwait(false);
         if (state is null)
             return document;

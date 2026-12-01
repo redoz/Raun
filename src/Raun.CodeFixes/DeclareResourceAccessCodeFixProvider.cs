@@ -62,11 +62,9 @@ public sealed class DeclareResourceAccessCodeFixProvider : CodeFixProvider
 
     private static async Task<Document> ApplyAsync(Document original, TextSpan span, string actionId, CancellationToken cancellationToken)
     {
-        var document = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
-        // A saved action must not act on a different value after intervening edits.
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await document.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return document;
+        var document = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+            return original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         var state = await GetStateAsync(document, span, cancellationToken).ConfigureAwait(false);
         var action = state is null ? null : Choices(state).FirstOrDefault(choice => choice.AttributeType.GetDocumentationCommentId() == actionId);
         if (state is null || action is null)

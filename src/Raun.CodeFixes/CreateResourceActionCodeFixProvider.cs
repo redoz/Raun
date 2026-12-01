@@ -41,11 +41,9 @@ public sealed class CreateResourceActionCodeFixProvider : CodeFixProvider
     private static async Task<Document> CreateAsync(Document original, TextSpan span, string name,
         string baseId, CancellationToken cancellationToken)
     {
-        var document = original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
-        // A saved action must not act on a different token after intervening edits.
-        if (!(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await document.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return document;
+        var document = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+            return original.Project.Solution.Workspace.CurrentSolution.GetDocument(original.Id) ?? original;
         var state = await GetStateAsync(document, span, cancellationToken).ConfigureAwait(false);
         if (state is null || state.Name != name)
             return document;
