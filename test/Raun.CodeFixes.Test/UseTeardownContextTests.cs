@@ -141,7 +141,7 @@ public sealed class UseTeardownContextTests
         var action = Assert.Single(await host.ActionsAsync(provider));
         Assert.Equal($"Use the teardown context '{parameter}'", action.Title);
 
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
 
         Assert.Equal(Step(after), (await changed.GetTextAsync()).ToString());
         await CodeFixTestHost.AssertCompilesAsync(changed);

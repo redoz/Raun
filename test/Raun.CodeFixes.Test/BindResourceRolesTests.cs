@@ -20,7 +20,7 @@ public sealed class BindResourceRolesTests
         using var host = Host("PatientRow patient, Slot slot");
         var actions = await host.ActionsAsync(new BindResourceRolesCodeFixProvider());
         var action = Assert.Single(actions, a => a.Title == "Bind Booked relationships to parameters");
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var method = (await changed.GetSyntaxRootAsync())!.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Book");

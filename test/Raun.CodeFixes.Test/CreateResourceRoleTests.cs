@@ -21,7 +21,7 @@ public sealed class CreateResourceRoleTests
             """, useCore: true);
         var actions = await host.ActionsAsync(new CreateResourceRoleCodeFixProvider());
         var action = Assert.Single(actions, a => a.Title == "Create Booked.Patient using Read (Read)");
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var marker = (await changed.Project.GetCompilationAsync())!.GetTypeByMetadataName("Booked+PatientAttribute")!;

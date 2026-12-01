@@ -45,7 +45,7 @@ public sealed class MakeScenarioAsyncTests
         var action = Assert.Single(await host.ActionsAsync(provider));
         Assert.Equal("Make 'Admits' async", action.Title);
 
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
 
         Assert.Equal(Scenario(expected), (await changed.GetTextAsync()).ToString());
         await CodeFixTestHost.AssertCompilesAsync(changed);
@@ -90,6 +90,31 @@ public sealed class MakeScenarioAsyncTests
     public async Task Refuses_a_rewrite_that_would_not_compile_or_changes_the_result(string signature, string body)
     {
         using var host = new CodeFixTestHost(Scenario(signature, body), useCore: true);
+        Assert.Empty(await host.ActionsAsync(new MakeScenarioAsyncCodeFixProvider()));
+    }
+
+    // void -> Task changes a signature another declaration fixes; the edit could never compile.
+    [Theory]
+    [InlineData("""
+        public abstract class Base : ClinicSuite { public virtual void Admits() { } }
+        public sealed class Admissions : Base
+        {
+            [Scenario]
+            public override void Admits() { _ = Given.Admitted(); }
+        }
+        """)]
+    [InlineData("""
+        public interface IAdmits { void Admits(); }
+        public sealed class Admissions : ClinicSuite, IAdmits
+        {
+            [Scenario]
+            public void Admits() { _ = Given.Admitted(); }
+        }
+        """)]
+    public async Task Refuses_a_void_scenario_whose_signature_is_not_its_own(string scenarios)
+    {
+        using var host = new CodeFixTestHost(Suite + scenarios, useCore: true);
+        await CodeFixTestHost.AssertGeneratorReportsAsync(host.Document, "RAUN001");
         Assert.Empty(await host.ActionsAsync(new MakeScenarioAsyncCodeFixProvider()));
     }
 

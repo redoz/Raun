@@ -32,7 +32,7 @@ public sealed class CreateResourceActionTests
         var actions = await host.ActionsAsync(provider);
         Assert.Equal(4, actions.Count);
         var action = Assert.Single(actions, a => a.Title == $"Create Booked as a {effect} action");
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var compilation = (await changed.Project.GetCompilationAsync())!;

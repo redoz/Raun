@@ -42,7 +42,7 @@ public sealed class MakeStepStateReadonlyTests
         var provider = new MakeStepStateReadonlyCodeFixProvider();
         var action = Assert.Single(await host.ActionsAsync(provider));
         Assert.Equal($"Make '{name}' readonly", action.Title);
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await AssertNoRaun022Async(changed);
         var text = (await changed.GetTextAsync()).ToString();
@@ -62,7 +62,7 @@ public sealed class MakeStepStateReadonlyTests
         var provider = new MakeStepStateReadonlyCodeFixProvider();
         var action = Assert.Single(await host.ActionsAsync(provider));
         Assert.Equal($"Make '{name}' get-only", action.Title);
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await AssertNoRaun022Async(changed);
         Assert.Contains("// Keep this comment.\n    " + expected, (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal));
@@ -76,7 +76,7 @@ public sealed class MakeStepStateReadonlyTests
         var actions = await host.ActionsAsync(new MakeStepStateReadonlyCodeFixProvider());
         var action = Assert.Single(actions);
         Assert.Equal("Make 'low', 'high' readonly", action.Title);
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await AssertNoRaun022Async(changed);
     }
@@ -108,6 +108,32 @@ public sealed class MakeStepStateReadonlyTests
     {
         using var host = Host(members, other: "public struct Counter { private int n; public void Next() => n++; }");
         Assert.Empty(await host.ActionsAsync(new MakeStepStateReadonlyCodeFixProvider()));
+    }
+
+    // The setter is part of a contract the edit would break: an interface asks for it, or 'required'
+    // needs one. Refused before offering, not by the compile check after choosing.
+    [Theory]
+    [InlineData("public int Count { get; set; }", "public interface IHasCount { int Count { get; set; } } public sealed partial class Steps : IHasCount { }")]
+    [InlineData("public int Count { get; set; }", "public interface IHasCount { int Count { set; } } public sealed partial class Steps : IHasCount { }")]
+    [InlineData("public required string Name { get; set; }", "")]
+    [InlineData("public required int count;", "")]
+    public async Task Does_not_offer_a_setter_a_contract_needs(string members, string other)
+    {
+        using var host = Host(members, other: other);
+        var compilation = (await host.Document.Project.GetCompilationAsync())!;
+        var diagnostics = await compilation.WithAnalyzers([new ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.Contains(diagnostics, d => d.Id == "RAUN022");
+        Assert.Empty(await host.ActionsAsync(new MakeStepStateReadonlyCodeFixProvider()));
+    }
+
+    [Fact]
+    public async Task Offers_a_property_whose_interface_only_reads_it()
+    {
+        using var host = Host("public int Count { get; set; } = 1;",
+            other: "public interface IHasCount { int Count { get; } } public sealed partial class Steps : IHasCount { }");
+        var action = Assert.Single(await host.ActionsAsync(new MakeStepStateReadonlyCodeFixProvider()));
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
     }
 
     [Theory]

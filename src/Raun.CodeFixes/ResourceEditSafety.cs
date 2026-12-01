@@ -17,15 +17,19 @@ internal static class ResourceEditSafety
     }
 
     internal static bool IsStepMethod(IMethodSymbol method, Compilation compilation)
+        => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public
+            && IsStepClass(method.ContainingType, compilation);
+
+    /// <summary>True when <paramref name="type"/> derives from <c>Raun.Phase</c>: a class of steps.</summary>
+    internal static bool IsStepClass(INamedTypeSymbol? type, Compilation compilation)
     {
-        if (method.IsStatic || method.DeclaredAccessibility != Accessibility.Public)
-            return false;
         var phase = compilation.GetTypeByMetadataName("Raun.Phase");
-        for (var current = method.ContainingType; current is not null; current = current.BaseType)
+        for (var current = type; current is not null; current = current.BaseType)
             if (SymbolEqualityComparer.Default.Equals(current, phase))
                 return true;
         return false;
     }
+
     internal static async Task<bool> IsEditableAsync(Document document, CancellationToken cancellationToken)
     {
         var path = document.FilePath ?? document.Name;

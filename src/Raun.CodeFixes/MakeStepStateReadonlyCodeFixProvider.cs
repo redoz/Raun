@@ -106,6 +106,8 @@ public sealed class MakeStepStateReadonlyCodeFixProvider : CodeFixProvider
             members = [.. declaration.Declaration.Variables.Select(variable => model.GetDeclaredSymbol(variable, cancellationToken)!)];
             if (members.OfType<IFieldSymbol>().Any(symbol => !Immutable(symbol.Type)))
                 return null; // A readonly struct field is copied before every mutation; calls would silently change meaning.
+            if (members.OfType<IFieldSymbol>().Any(symbol => symbol.IsRequired))
+                return null; // A required member must stay settable.
         }
         else if (node is PropertyDeclarationSyntax { AccessorList: { } accessors } declared
                  && declared.Identifier.Span.IntersectsWith(span)
@@ -113,7 +115,8 @@ public sealed class MakeStepStateReadonlyCodeFixProvider : CodeFixProvider
                  && accessors.Accessors.Any(accessor => accessor.IsKind(SyntaxKind.GetAccessorDeclaration))
                  && accessors.Accessors.Any(accessor => accessor.IsKind(SyntaxKind.SetAccessorDeclaration))
                  && model.GetDeclaredSymbol(declared, cancellationToken) is { IsVirtual: false, IsOverride: false, IsAbstract: false,
-                     ExplicitInterfaceImplementations.Length: 0 } symbol)
+                     IsRequired: false, ExplicitInterfaceImplementations.Length: 0 } symbol
+                 && !ImplementsASetter(symbol))
         {
             property = declared;
             members = [symbol];
@@ -121,12 +124,7 @@ public sealed class MakeStepStateReadonlyCodeFixProvider : CodeFixProvider
         else
             return null;
 
-        var type = members[0].ContainingType;
-        var phase = model.Compilation.GetTypeByMetadataName("Raun.Phase");
-        var isStep = false;
-        for (var current = type; current is not null; current = current.BaseType)
-            isStep |= SymbolEqualityComparer.Default.Equals(current, phase);
-        if (!isStep)
+        if (!ResourceEditSafety.IsStepClass(members[0].ContainingType, model.Compilation))
             return null;
 
         var projects = new HashSet<ProjectId> { document.Project.Id };
@@ -142,6 +140,13 @@ public sealed class MakeStepStateReadonlyCodeFixProvider : CodeFixProvider
         }
         return new MemberState(root, field, property, members, [.. projects]);
     }
+
+    // An interface whose property has a setter needs this one to keep it.
+    private static bool ImplementsASetter(IPropertySymbol property)
+        => property.ContainingType.AllInterfaces
+            .SelectMany(contract => contract.GetMembers(property.Name).OfType<IPropertySymbol>())
+            .Any(member => member.SetMethod is not null && SymbolEqualityComparer.Default.Equals(
+                property.ContainingType.FindImplementationForInterfaceMember(member), property));
 
     private static bool Immutable(ITypeSymbol type)
         => type.IsReferenceType || type.TypeKind is TypeKind.Enum or TypeKind.Pointer || type.SpecialType != SpecialType.None || type.IsReadOnly;

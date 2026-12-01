@@ -14,7 +14,8 @@ namespace Raun.CodeFixes;
 /// RAUN001: declares a <c>[Scenario]</c> method <c>async Task</c> (or <c>async ValueTask</c>). A
 /// <c>void</c> result becomes <c>Task</c>; a non-async <c>Task</c> or <c>ValueTask</c> only gains
 /// <c>async</c>. Offered only where that is all it takes: a block body with no <c>return</c> of a
-/// value, which async would turn into an error. Any other result type is the author's to change.
+/// value, which async would turn into an error, and, for <c>void</c>, a method whose signature no
+/// override or interface fixes. Any other result type is the author's to change.
 /// </summary>
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(MakeScenarioAsyncCodeFixProvider)), Shared]
 public sealed class MakeScenarioAsyncCodeFixProvider : CodeFixProvider
@@ -89,11 +90,19 @@ public sealed class MakeScenarioAsyncCodeFixProvider : CodeFixProvider
             return null;
         if (symbol.IsAsync && !returnsVoid)
             return null;
+        // void -> Task changes a signature another declaration also fixes: an overridden or interface member.
+        if (returnsVoid && (symbol.IsOverride || symbol.ExplicitInterfaceImplementations.Length > 0 || ImplementsAnInterface(symbol)))
+            return null;
         // A value returned from the body is an error once the method is async.
         if (ReturnsAValue(body))
             return null;
         return new ScenarioState(root, method, model, returnsVoid);
     }
+
+    private static bool ImplementsAnInterface(IMethodSymbol method)
+        => method.ContainingType.AllInterfaces
+            .SelectMany(contract => contract.GetMembers(method.Name).OfType<IMethodSymbol>())
+            .Any(member => SymbolEqualityComparer.Default.Equals(method.ContainingType.FindImplementationForInterfaceMember(member), method));
 
     private static bool ReturnsAValue(BlockSyntax body)
         => body.DescendantNodes(node => node is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
