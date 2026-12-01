@@ -65,7 +65,10 @@ internal sealed class CodeFixTestHost : IDisposable
         var actions = new List<CodeAction>();
         var diagnostics = compilation.GetDiagnostics();
         if (provider.FixableDiagnosticIds.Any(id => id.StartsWith("RAUN", StringComparison.Ordinal)))
+        {
             diagnostics = diagnostics.AddRange(await compilation.WithAnalyzers([new ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync());
+            diagnostics = diagnostics.AddRange(GeneratorDiagnostics(compilation));
+        }
         foreach (var diagnostic in diagnostics.Where(d =>
                      d.Location.SourceTree == tree && provider.FixableDiagnosticIds.Contains(d.Id)))
         {
@@ -73,6 +76,20 @@ internal sealed class CodeFixTestHost : IDisposable
                 (action, _) => actions.Add(action), CancellationToken.None));
         }
         return actions.DistinctBy(action => action.EquivalenceKey).ToArray();
+    }
+
+    /// <summary>
+    /// What only the generator reports: the parser's verdict on a [Scenario] body (RAUN001, ...). The
+    /// IDE shows these beside the analyzer's; ids the analyzer reports itself are left to it, so no
+    /// diagnostic is seen twice.
+    /// </summary>
+    internal static ImmutableArray<Diagnostic> GeneratorDiagnostics(Compilation compilation)
+    {
+        var parseOptions = (CSharpParseOptions)compilation.SyntaxTrees.First().Options;
+        CSharpGeneratorDriver.Create([new Raun.Generator.ScenarioGenerator().AsSourceGenerator()], parseOptions: parseOptions)
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics);
+        var analyzerIds = new ScenarioAnalyzer().SupportedDiagnostics.Select(d => d.Id).ToHashSet();
+        return [.. diagnostics.Where(d => !analyzerIds.Contains(d.Id))];
     }
 
     internal static async Task<Document> ApplyAsync(CodeAction action, Document document)
