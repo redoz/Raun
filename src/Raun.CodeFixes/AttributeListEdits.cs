@@ -16,8 +16,12 @@ internal static class AttributeListEdits
         var last = member.AttributeLists.Last();
         var indentation = last.GetLeadingTrivia().Reverse()
             .TakeWhile(trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia)).Reverse();
+        // A comment trailing the last list belongs to that list; the new one ends its line bare.
+        var trailing = last.GetTrailingTrivia().Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+            ? SyntaxFactory.TriviaList(EndOfLine(member))
+            : last.GetTrailingTrivia();
         return member.WithAttributeLists(member.AttributeLists.Add(list
-            .WithLeadingTrivia(indentation).WithTrailingTrivia(last.GetTrailingTrivia())));
+            .WithLeadingTrivia(indentation).WithTrailingTrivia(trailing)));
     }
 
     // Match the file's line endings; the formatter only fills in elastic trivia with its own default.

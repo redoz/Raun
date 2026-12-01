@@ -27,7 +27,7 @@ public sealed class ContendedResourceKindTests
         Assert.Equal(
             ["Add [ExclusiveResource] to 'Printer'", "Add [SharedResource] to 'Printer'", "Add [PooledResource(2)] to 'Printer'"],
             actions.Select(a => a.Title));
-        var changed = await CodeFixTestHost.ApplyAsync(Assert.Single(actions, a => a.Title == title), host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(Assert.Single(actions, a => a.Title == title), host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var text = (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -67,13 +67,59 @@ public sealed class ContendedResourceKindTests
         {
             using var fresh = Host(attributes);
             var action = Assert.Single(await fresh.ActionsAsync(provider), a => a.Title == title);
-            var changed = await CodeFixTestHost.ApplyAsync(action, fresh.Document);
+            var changed = await CodeFixTestHost.ApplyChangingAsync(action, fresh.Document);
             await CodeFixTestHost.AssertCompilesAsync(changed);
             await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
             var text = (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
             Assert.Contains("// Keep this comment.\n" + expected + "public sealed class Printer", text);
             Assert.Empty(await fresh.ActionsAsync(provider, changed));
         }
+    }
+
+    // Inside a block namespace every line is indented; removing a list must not add its indentation
+    // to what follows it.
+    [Theory]
+    [InlineData("Keep only [ExclusiveResource] on 'Printer'", "[ExclusiveResource]\n")]
+    [InlineData("Keep only [SharedResource] on 'Printer'", "[SharedResource]\n")]
+    public async Task Keeps_indentation_when_removing_a_kind(string title, string expected)
+    {
+        using var host = new CodeFixTestHost("""
+            using Raun;
+            namespace Lab
+            {
+                // Keep this comment.
+                [ExclusiveResource]
+                [SharedResource]
+                public sealed class Printer : IContendedResource { }
+            }
+            """, useCore: true);
+        var action = Assert.Single(await host.ActionsAsync(new ContendedResourceKindCodeFixProvider()), a => a.Title == title);
+
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+
+        var text = (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("\n    // Keep this comment.\n    " + expected + "    public sealed class Printer", text);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+    }
+
+    // A comment trailing the last list explains that list; the new one goes on its own line without it.
+    [Fact]
+    public async Task Adds_a_kind_without_copying_a_trailing_comment()
+    {
+        using var host = new CodeFixTestHost("""
+            using Raun;
+            namespace Lab
+            {
+                [System.Serializable] // why
+                public sealed class Printer : IContendedResource { }
+            }
+            """, useCore: true);
+        var action = Assert.Single(await host.ActionsAsync(new ContendedResourceKindCodeFixProvider()), a => a.Title == "Add [ExclusiveResource] to 'Printer'");
+
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+
+        var text = (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("\n    [System.Serializable] // why\n    [ExclusiveResource]\n    public sealed class Printer", text);
     }
 
     [Fact]

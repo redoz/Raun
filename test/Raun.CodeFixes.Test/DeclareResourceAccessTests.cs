@@ -28,7 +28,7 @@ public sealed class DeclareResourceAccessTests
             ["Add [Read] to parameter 'slot'", "Add [Updated] to parameter 'slot'", "Add [Deleted] to parameter 'slot'",
                 "Add [Reserved] (Update) to parameter 'slot'"],
             actions.Select(a => a.Title));
-        var changed = await CodeFixTestHost.ApplyAsync(Assert.Single(actions, a => a.Title == $"Add [{access}] to parameter 'slot'"), host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(Assert.Single(actions, a => a.Title == $"Add [{access}] to parameter 'slot'"), host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var text = (await changed.GetTextAsync()).ToString();
@@ -51,7 +51,7 @@ public sealed class DeclareResourceAccessTests
             ["Add [return: Created] to 'Book'", "Add [return: Read] to 'Book'", "Add [return: Updated] to 'Book'",
                 "Add [return: Reserved] (Update) to 'Book'"],
             actions.Select(a => a.Title));
-        var changed = await CodeFixTestHost.ApplyAsync(Assert.Single(actions, a => a.Title == $"Add [return: {access}] to 'Book'"), host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(Assert.Single(actions, a => a.Title == $"Add [return: {access}] to 'Book'"), host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
         var text = (await changed.GetTextAsync()).ToString();
@@ -78,7 +78,7 @@ public sealed class DeclareResourceAccessTests
     {
         using var host = Host("[Read] Patient patient, " + parameter);
         var actions = await host.ActionsAsync(new DeclareResourceAccessCodeFixProvider());
-        var changed = await CodeFixTestHost.ApplyAsync(Assert.Single(actions, a => a.Title == $"Add [Read] to parameter '{name}'"), host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(Assert.Single(actions, a => a.Title == $"Add [Read] to parameter '{name}'"), host.Document);
         await CodeFixTestHost.AssertCompilesAsync(changed);
         await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
     }
@@ -182,5 +182,17 @@ public sealed class DeclareResourceAccessTests
         var method = (await changed.GetSyntaxRootAsync())!.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Book");
         Assert.Equal(["StepName(\"book for {patient}\")", "Created"],
             method.AttributeLists.Select(list => list.Attributes.Single().ToString()));
+    }
+
+    [Fact]
+    public async Task Adds_return_access_without_copying_a_trailing_comment()
+    {
+        using var host = Host("[Read] Patient patient", returnAttribute: "[StepName(\"book for {patient}\")] // why");
+        var actions = await host.ActionsAsync(new DeclareResourceAccessCodeFixProvider());
+
+        var changed = await CodeFixTestHost.ApplyChangingAsync(Assert.Single(actions, a => a.Title == "Add [return: Created] to 'Book'"), host.Document);
+
+        var text = (await changed.GetTextAsync()).ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("    [StepName(\"book for {patient}\")] // why\n    [return: Created]\n    public Task<Booking> Book(", text);
     }
 }

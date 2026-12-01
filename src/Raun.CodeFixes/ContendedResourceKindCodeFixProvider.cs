@@ -122,7 +122,8 @@ public sealed class ContendedResourceKindCodeFixProvider : CodeFixProvider
                 attributes = attributes.Remove(attribute);
             if (attributes.Count == 0)
             {
-                carried = carried.AddRange(list.GetLeadingTrivia());
+                // What follows already has its own indentation; carry the comments, not the list's.
+                carried = carried.AddRange(WithoutIndentation(list.GetLeadingTrivia()));
                 continue;
             }
             var kept = list.WithAttributes(attributes);
@@ -134,6 +135,14 @@ public sealed class ContendedResourceKindCodeFixProvider : CodeFixProvider
             return result;
         var first = result.GetFirstToken();
         return result.ReplaceToken(first, first.WithLeadingTrivia(carried.AddRange(first.LeadingTrivia)));
+    }
+
+    private static IEnumerable<SyntaxTrivia> WithoutIndentation(SyntaxTriviaList trivia)
+    {
+        var count = trivia.Count;
+        while (count > 0 && trivia[count - 1].IsKind(SyntaxKind.WhitespaceTrivia))
+            count--;
+        return trivia.Take(count);
     }
 
     private static async Task<KindState?> GetStateAsync(Document document, TextSpan span, CancellationToken cancellationToken)
