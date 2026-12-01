@@ -55,6 +55,9 @@ Declare shared infrastructure with resource tokens:
 Put `[Uses<T>]` on steps, scenarios, classes, or assemblies. Shared use permits concurrent holders; a pool limits their number.
 Exclusive use waits for all holders to finish. Raun acquires the full set before Setup and releases it after teardown.
 The report shows time spent waiting.
+On RAUN015, a token with no kind or more than one, the IDE fix offers `[ExclusiveResource]`,
+`[SharedResource]` or `[PooledResource(2)]` with the capacity selected, keeps one of several kinds, or
+raises a pool capacity below 1 to 1.
 
 ## Reports and test selection
 

@@ -283,3 +283,30 @@ process**, including other scenarios. This bypasses managed shutdown handlers. R
 run, external resources can remain, and HTML/TRX reports or buffered logs can be incomplete. Grace is
 measured in real time, including when step timing is simulated.
 Pass `Context.CancellationToken` to asynchronous work so it can stop.
+
+## Fixes in the IDE
+
+The Raun package ships code fixes for the mistakes the analyzer and the generator report while you
+write a scenario. Each fix offers explicit choices and guesses nothing from names:
+
+- **RAUN001**, a scenario that is not `async Task`: the fix adds `async` and turns `void` into `Task`.
+  It keeps `ValueTask` and refuses a body that returns a value.
+- **RAUN002**, plain code in a scenario body: "Move into a new Given step" (or When, Then, or any other
+  phase the scenario class exposes) moves the statement, or a run of such statements, into a new
+  method on that step class and calls it with `await`. Locals the code reads become parameters, and
+  one local it declares and the scenario uses later becomes the step's result. The new method is
+  called `NewStep` and opens for renaming. The fix refuses code that writes to an outer local, has
+  two results, uses `this` or other scenario members, or would move into generated or referenced
+  code.
+- **RAUN008**, a `[StepName]` placeholder that does not bind: the fix offers each name that would
+  bind, closest spelling first, and keeps any member path, alignment and format.
+- **RAUN014**, a cleanup that uses the registering step's context: the fix rewrites the lambda to take
+  the teardown context, so `() => ctx.Log(...)` becomes `teardown => teardown.Log(...)`.
+- **RAUN022**, mutable state on a step class: the fix makes the field `readonly`, or removes an auto
+  property's setter, only when nothing outside its own initializer and constructors writes it. Otherwise
+  move the state into the world or a step result yourself.
+
+[Resources](resources.md#writing-them-from-usage-in-the-ide) and
+[contended resources](running-tests.md) have fixes of their own. The fixes never change generated
+source and have no Fix All. They have been tested through Roslyn, not yet inside Visual Studio or
+ReSharper.

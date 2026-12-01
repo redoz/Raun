@@ -228,6 +228,9 @@ write the declarations:
 - On RAUN036, a role with no bound parameter, the fix binds each role that has exactly one compatible
   parameter. Where several fit, it offers each one by name. Where none fits, it offers to add the
   parameter to the step's signature, and it leaves the callers' new argument to you.
+- On RAUN009, a resource-typed parameter or return with no declared access, the fix offers `[Read]`,
+  `[Updated]` or `[Deleted]` on a parameter and `[return: Created]`, `[return: Read]` or
+  `[return: Updated]` on a return, followed by your own actions with an allowed effect.
 
 The fixes never change generated source or declarations in other assemblies, and they have no Fix
 All. They have been tested through Roslyn, not yet inside Visual Studio or ReSharper.
