@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.CodeAnalysis.Diagnostics;
 using System.Collections.Immutable;
+using Raun.Generator;
 using Raun.Generator.Analysis;
 using Xunit;
 
@@ -111,6 +112,20 @@ internal sealed class CodeFixTestHost : IDisposable
         var compilation = (await document.Project.GetCompilationAsync())!;
         var diagnostics = await compilation.WithAnalyzers([new ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    /// <summary>Asserts the generator reports no diagnostic with the given id after an edit.</summary>
+    internal static async Task AssertGeneratorReportsNoneAsync(Document document, string id)
+    {
+        var compilation = (await document.Project.GetCompilationAsync())!;
+        Assert.Empty(GeneratorDiagnostics(compilation).Where(d => d.Id == id));
+    }
+
+    /// <summary>Asserts the generator reports the given id, so a refusal is not vacuous.</summary>
+    internal static async Task AssertGeneratorReportsAsync(Document document, string id)
+    {
+        var compilation = (await document.Project.GetCompilationAsync())!;
+        Assert.Contains(GeneratorDiagnostics(compilation), d => d.Id == id);
     }
 
     internal Document AddSource(string fileName, string source)
