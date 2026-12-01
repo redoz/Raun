@@ -73,11 +73,23 @@ internal sealed class CodeFixTestHost : IDisposable
         foreach (var diagnostic in diagnostics.Where(d =>
                      d.Location.SourceTree == tree && provider.FixableDiagnosticIds.Contains(d.Id)))
         {
-            await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic,
+            await provider.RegisterCodeFixesAsync(new CodeFixContext(document, AsTheIdeReports(diagnostic),
                 (action, _) => actions.Add(action), CancellationToken.None));
         }
         return actions.DistinctBy(action => action.EquivalenceKey).ToArray();
     }
+
+    /// <summary>
+    /// A diagnostic as the IDE hands it to a code fix: rebuilt from its formatted message, so its
+    /// descriptor's message has no format holes and its arguments are gone. Only the id, location,
+    /// and properties survive to tell a provider what was reported.
+    /// </summary>
+    private static Diagnostic AsTheIdeReports(Diagnostic diagnostic)
+        => Diagnostic.Create(diagnostic.Id, diagnostic.Descriptor.Category,
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), diagnostic.Severity,
+            diagnostic.DefaultSeverity, diagnostic.Descriptor.IsEnabledByDefault, diagnostic.WarningLevel,
+            diagnostic.Descriptor.Title, diagnostic.Descriptor.Description, diagnostic.Descriptor.HelpLinkUri,
+            diagnostic.Location, diagnostic.AdditionalLocations, diagnostic.Descriptor.CustomTags, diagnostic.Properties);
 
     /// <summary>
     /// What only the generator reports: the parser's verdict on a [Scenario] body (RAUN001, ...). The
@@ -99,6 +111,16 @@ internal sealed class CodeFixTestHost : IDisposable
         var change = Assert.Single(operations.OfType<ApplyChangesOperation>());
         Assert.True(document.Project.Solution.Workspace.TryApplyChanges(change.ChangedSolution));
         return document.Project.Solution.Workspace.CurrentSolution.GetDocument(document.Id)!;
+    }
+
+    /// <summary>Applies <paramref name="action"/> and asserts it changed the document's text: an
+    /// offered fix that does nothing is a refusal that should have happened at registration.</summary>
+    internal static async Task<Document> ApplyChangingAsync(CodeAction action, Document document)
+    {
+        var before = (await document.GetTextAsync()).ToString();
+        var changed = await ApplyAsync(action, document);
+        Assert.NotEqual(before, (await changed.GetTextAsync()).ToString());
+        return changed;
     }
 
     internal static async Task AssertCompilesAsync(Document document)

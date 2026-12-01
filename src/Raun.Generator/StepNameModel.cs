@@ -1,6 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Raun.Generator.Lowering;
 
 namespace Raun.Generator;
@@ -12,48 +12,23 @@ public readonly record struct StepNamePlaceholder(string Text, int Start);
 /// <summary>Shares <c>[StepName]</c> placeholder binding between the generator, analyzers, and editor actions.</summary>
 public static class StepNameModel
 {
+    /// <summary>RAUN008's property holding the unbound placeholder's text, as <see cref="Placeholders"/> reads it.</summary>
+    public const string PlaceholderProperty = "Raun.Placeholder";
+
+    /// <summary>RAUN008's property holding where that text starts in its template; absent when the
+    /// template is not interpolation content and is reported whole.</summary>
+    public const string PlaceholderStartProperty = "Raun.PlaceholderStart";
+
     /// <summary>
     /// The placeholders of <paramref name="template"/>, in order, with the same text the analyzer
     /// reports for them. Empty for a template that is not C# interpolation content, which the
     /// analyzer reports whole.
     /// </summary>
     public static IReadOnlyList<StepNamePlaceholder> Placeholders(string template)
-    {
-        var placeholders = new List<StepNamePlaceholder>();
-        var parsed = TemplateInterpolation.Read(template, out var source);
-        if (parsed is null)
-        {
-            return placeholders;
-        }
-
-        // The parsed source is $@"template" with every quote doubled; map its offsets back.
-        var templateIndex = new int[source.Length + 1];
-        for (int t = 0, s = 3; t <= template.Length; t++)
-        {
-            templateIndex[s] = t;
-            if (t < template.Length && template[t] == '"')
-            {
-                templateIndex[s + 1] = t;
-                s += 2;
-            }
-            else
-            {
-                s++;
-            }
-        }
-
-        foreach (var part in parsed.Contents)
-        {
-            if (part is InterpolationSyntax hole)
-            {
-                var start = templateIndex[hole.Span.Start + 1];
-                var end = templateIndex[hole.Span.End - 1];
-                placeholders.Add(new StepNamePlaceholder(template.Substring(start, end - start), start));
-            }
-        }
-
-        return placeholders;
-    }
+        => TemplateTokenizer.Tokenize(template)
+            .Where(token => token.IsPlaceholder && token.Start >= 0)
+            .Select(token => new StepNamePlaceholder(token.Text, token.Start))
+            .ToList();
 
     /// <summary>Whether <paramref name="placeholder"/> binds against <paramref name="method"/> exactly as
     /// the generator renders it; otherwise <paramref name="reason"/> is what RAUN008 says.</summary>

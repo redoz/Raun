@@ -72,31 +72,39 @@ public sealed class BindPlaceholderCodeFixProvider : CodeFixProvider
         if (model?.GetDeclaredSymbol(method, cancellationToken) is not IMethodSymbol symbol)
             return null;
 
-        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
-        string? placeholder = null;
-        var holes = new List<int>();
+        // The IDE rebuilds a diagnostic from its formatted message, so the hole is read from the
+        // properties the analyzer reported, never matched against the descriptor's format.
+        if (!diagnostic.Properties.TryGetValue(StepNameModel.PlaceholderProperty, out var placeholder) || placeholder is null
+            || !diagnostic.Properties.TryGetValue(StepNameModel.PlaceholderStartProperty, out var startText)
+            || !int.TryParse(startText, NumberStyles.None, CultureInfo.InvariantCulture, out var reportedStart)
+            || NameOf(placeholder) is not { } name
+            || symbol.Parameters.Any(parameter => parameter.Name == name.Value))
+            return null;
+
+        var holes = new List<TextSpan>();
+        var reportedFound = false;
         foreach (var attribute in method.AttributeLists.SelectMany(list => list.Attributes))
         {
             if (model.GetSymbolInfo(attribute, cancellationToken).Symbol?.ContainingType is not { Name: "StepNameAttribute" } type
                 || type.ContainingNamespace.ToDisplayString() != "Raun"
-                || attribute.ArgumentList?.Arguments.FirstOrDefault(argument => argument.NameEquals is null && argument.NameColon is null) is not { } argument
+                || TemplateArgument(attribute) is not { } argument
                 || model.GetConstantValue(argument.Expression, cancellationToken).Value is not string template)
                 continue;
-            // Matched by the message the analyzer reported, so only that placeholder is touched.
-            var reported = StepNameModel.Placeholders(template)
-                .Where(candidate => !StepNameModel.TryBind(symbol, candidate.Text, out var reason)
-                    && Diagnostic.Create(diagnostic.Descriptor, Location.None, candidate.Text, symbol.Name, reason)
-                        .GetMessage(CultureInfo.InvariantCulture) == message)
-                .ToArray();
+            // Every hole with the reported text is the same mistake; each is renamed at its own offsets.
+            var reported = StepNameModel.Placeholders(template).Where(hole => hole.Text == placeholder).ToArray();
             if (reported.Length == 0)
                 continue;
             if (argument.Expression is not LiteralExpressionSyntax literal || ValueOffset(literal.Token) is not { } offset)
                 return null;
-            placeholder = reported[0].Text;
-            holes.AddRange(reported.Select(hole => literal.Token.SpanStart + offset + hole.Start));
+            foreach (var hole in reported)
+            {
+                if (NameOf(hole.Text) is not { } holeName)
+                    return null;
+                reportedFound |= hole.Start == reportedStart;
+                holes.Add(new TextSpan(literal.Token.SpanStart + offset + hole.Start + holeName.Start, holeName.Length));
+            }
         }
-        if (placeholder is null || NameOf(placeholder) is not { } name
-            || symbol.Parameters.Any(parameter => parameter.Name == name.Value))
+        if (!reportedFound)
             return null;
 
         var candidates = symbol.Parameters
@@ -108,9 +116,13 @@ public sealed class BindPlaceholderCodeFixProvider : CodeFixProvider
             .OrderBy(candidate => candidate.Distance).ThenBy(candidate => candidate.Order)
             .Select(candidate => new Candidate(candidate.Name, candidate.Placeholder))
             .ToArray();
-        return candidates.Length == 0 ? null : new PlaceholderState(placeholder, candidates,
-            holes.Select(start => new TextSpan(start + name.Start, name.Length)).ToArray());
+        return candidates.Length == 0 ? null : new PlaceholderState(placeholder, candidates, holes);
     }
+
+    /// <summary>The template argument: the first positional one, or one named <c>template:</c>.</summary>
+    private static AttributeArgumentSyntax? TemplateArgument(AttributeSyntax attribute)
+        => attribute.ArgumentList?.Arguments.FirstOrDefault(argument => argument.NameEquals is null
+            && (argument.NameColon is null || argument.NameColon.Name.Identifier.ValueText == "template"));
 
     /// <summary>Where a string literal's value starts in its text, or null when the text is not the
     /// value verbatim (an escape sequence, a doubled quote, a multi-line raw string).</summary>

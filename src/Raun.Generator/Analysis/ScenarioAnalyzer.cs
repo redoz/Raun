@@ -563,8 +563,16 @@ public sealed class ScenarioAnalyzer : DiagnosticAnalyzer
             if (token.IsPlaceholder && !PlaceholderPath.TryBind(method, token.Text, out _, out var reason))
             {
                 var location = method.Locations.FirstOrDefault() ?? Location.None;
+                // The IDE hands code fixes the formatted message only; the fix reads the hole from here.
+                var properties = ImmutableDictionary<string, string?>.Empty.Add(StepNameModel.PlaceholderProperty, token.Text);
+                if (token.Start >= 0)
+                {
+                    properties = properties.Add(StepNameModel.PlaceholderStartProperty,
+                        token.Start.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
                 context.ReportDiagnostic(Diagnostic.Create(
-                    Descriptors.UnboundPlaceholder, location, token.Text, method.Name, reason));
+                    Descriptors.UnboundPlaceholder, location, properties, token.Text, method.Name, reason));
             }
         }
     }

@@ -45,7 +45,7 @@ public sealed class BindPlaceholderTests
         var provider = new BindPlaceholderCodeFixProvider();
         var action = Assert.Single(await host.ActionsAsync(provider), action => action.Title == title);
 
-        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
 
         Assert.Equal(Steps(after), (await changed.GetTextAsync()).ToString());
         await CodeFixTestHost.AssertCompilesAsync(changed);
@@ -54,6 +54,35 @@ public sealed class BindPlaceholderTests
         var diagnostics = await compilation.WithAnalyzers([new Raun.Generator.Analysis.ScenarioAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         Assert.DoesNotContain(diagnostics, d => d.Id == "RAUN008");
         Assert.Empty(await host.ActionsAsync(provider, changed));
+    }
+
+    // Two different unbound placeholders: each is its own diagnostic with its own actions, and an
+    // action renames only its own hole, at that hole's offsets.
+    [Theory]
+    [InlineData("patinet", "patient", """[StepName("patient {patient} goes to {wrad} now")]""")]
+    [InlineData("wrad", "ward", """[StepName("patient {patinet} goes to {ward} now")]""")]
+    public async Task Renames_only_its_own_placeholder_when_two_are_unbound(string placeholder, string name, string after)
+    {
+        using var host = new CodeFixTestHost(Steps("""[StepName("patient {patinet} goes to {wrad} now")]"""), useCore: true);
+        var actions = await host.ActionsAsync(new BindPlaceholderCodeFixProvider());
+        Assert.Equal(6, actions.Count);
+        var action = Assert.Single(actions, action => action.EquivalenceKey == $"Raun.BindPlaceholder:{placeholder}:{name}");
+
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+
+        Assert.Equal(Steps(after), (await changed.GetTextAsync()).ToString());
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+    }
+
+    [Fact]
+    public async Task Reads_a_template_passed_by_name()
+    {
+        using var host = new CodeFixTestHost(Steps("""[StepName(template: "patient {patinet}")]"""), useCore: true);
+        var action = Assert.Single(await host.ActionsAsync(new BindPlaceholderCodeFixProvider()), action => action.Title == "Use {patient}");
+
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+
+        Assert.Equal(Steps("""[StepName(template: "patient {patient}")]"""), (await changed.GetTextAsync()).ToString());
     }
 
     [Fact]
@@ -83,6 +112,24 @@ public sealed class BindPlaceholderTests
     {
         using var host = new CodeFixTestHost(Steps(attributes, signature), useCore: true);
         Assert.Empty(await host.ActionsAsync(new BindPlaceholderCodeFixProvider()));
+    }
+
+    [Fact]
+    public async Task Refuses_a_diagnostic_that_does_not_say_which_placeholder()
+    {
+        using var host = new CodeFixTestHost(Steps("""[StepName("patient {patinet}")]"""), useCore: true);
+        var root = (await host.Document.GetSyntaxRootAsync())!;
+        var method = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Single();
+        var diagnostic = Microsoft.CodeAnalysis.Diagnostic.Create("RAUN008", "Raun",
+            "Display-name placeholder 'patinet' of 'Admitted' does not bind: no parameter",
+            Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, Microsoft.CodeAnalysis.DiagnosticSeverity.Warning, true, 1,
+            location: method.Identifier.GetLocation());
+        var actions = new List<Microsoft.CodeAnalysis.CodeActions.CodeAction>();
+
+        await new BindPlaceholderCodeFixProvider().RegisterCodeFixesAsync(new Microsoft.CodeAnalysis.CodeFixes.CodeFixContext(
+            host.Document, diagnostic, (action, _) => actions.Add(action), CancellationToken.None));
+
+        Assert.Empty(actions);
     }
 
     [Theory]
