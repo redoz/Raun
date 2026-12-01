@@ -79,8 +79,7 @@ public static class ResourceCodeModel
             if (value is IArrayTypeSymbol array) { element = array.ElementType; collection = true; }
             else if (value.SpecialType != SpecialType.System_String && value is INamedTypeSymbol named)
             {
-                var sequence = new[] { named }.Concat(named.AllInterfaces).FirstOrDefault(i => i.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
-                if (sequence is not null) { element = sequence.TypeArguments[0]; collection = true; }
+                if (SequenceElement(named) is { } sequenceElement) { element = sequenceElement; collection = true; }
             }
         }
         if (keyOwner is not null && value.SpecialType != SpecialType.System_String
@@ -96,13 +95,17 @@ public static class ResourceCodeModel
         if (value is IArrayTypeSymbol array) { value = array.ElementType; }
         else if (value is INamedTypeSymbol collection && value.SpecialType != SpecialType.System_String)
         {
-            var sequence = new[] { collection }.Concat(collection.AllInterfaces)
-                .FirstOrDefault(i => i.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
-            if (sequence is not null) { value = sequence.TypeArguments[0]; }
+            if (SequenceElement(collection) is { } sequenceElement) { value = sequenceElement; }
         }
         return Closed(value) && value is INamedTypeSymbol { SpecialType: SpecialType.None, TypeKind: TypeKind.Class or TypeKind.Struct }
             && !TryCanonical(compilation, value, out _);
     }
+
+    // A constructed IEnumerable<User> has SpecialType.None; only its definition is IEnumerable_T.
+    private static ITypeSymbol? SequenceElement(INamedTypeSymbol type)
+        => new[] { type }.Concat(type.AllInterfaces)
+            .FirstOrDefault(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+            ?.TypeArguments[0];
 
     internal static bool TryCanonical(Compilation compilation, ITypeSymbol value, out ITypeSymbol? canonical)
     {

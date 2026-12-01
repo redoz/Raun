@@ -72,6 +72,8 @@ public sealed class DeclareResourceAccessTests
 
     [Theory]
     [InlineData("Slot[] slots", "slots")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<Slot> slots", "slots")]
+    [InlineData("System.Collections.Generic.List<Slot> slots", "slots")]
     [InlineData("[ResourceKey<Slot>] string slot", "slot")]
     [InlineData("PatientRow row", "row")]
     public async Task Handles_every_resource_shaped_parameter(string parameter, string name)

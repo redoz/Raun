@@ -444,6 +444,76 @@ public class DiagnosticTests
         AssertHas(await GeneratorHarness.DiagnoseAsync(source), "RAUN009");
     }
 
+    [Theory]
+    [InlineData("User[]")]
+    [InlineData("System.Collections.Generic.IReadOnlyList<User>")]
+    [InlineData("System.Collections.Generic.IEnumerable<User>")]
+    [InlineData("System.Collections.Generic.List<User>")]
+    public async Task RAUN009_unannotated_resource_collection(string collection)
+    {
+        // A collection of resources needs its access declared like a single one. The runtime tracks
+        // every element of any IEnumerable<T>, so the analyzer must see more than arrays.
+        var source =
+            $$"""
+            using System.Threading.Tasks;
+            using Raun;
+            namespace Bad;
+            public sealed record User(string Email) : IResource<User>
+            {
+                public static ResourceKey KeyFor(User instance) => instance.Email;
+            }
+            public sealed partial class BadWhen : When<NoWorld>
+            {
+                [StepName("suspending the users")]
+                public async Task Suspend({{collection}} users) { await Task.Yield(); }
+
+                [StepName("the users")]
+                public async Task<{{collection}}> Users() { await Task.Yield(); return default!; }
+            }
+
+            public abstract class BadSuite : Scenarios<NoWorld>
+            {
+                public BadWhen When => Steps<BadWhen>();
+            }
+            """;
+
+        var diagnostics = await GeneratorHarness.DiagnoseAsync(source);
+        Assert.Equal(2, diagnostics.Count(d => d.Id == "RAUN009"));
+    }
+
+    [Theory]
+    [InlineData("System.Collections.Generic.IReadOnlyList<User>")]
+    [InlineData("System.Collections.Generic.List<User>")]
+    public async Task RAUN009_clean_when_a_resource_collection_declares_access(string collection)
+    {
+        var source =
+            $$"""
+            using System.Threading.Tasks;
+            using Raun;
+            namespace Good;
+            public sealed record User(string Email) : IResource<User>
+            {
+                public static ResourceKey KeyFor(User instance) => instance.Email;
+            }
+            public sealed partial class GoodWhen : When<NoWorld>
+            {
+                [StepName("suspending the users")]
+                public async Task Suspend([Updated] {{collection}} users) { await Task.Yield(); }
+
+                [StepName("the users")]
+                [return: Read]
+                public async Task<{{collection}}> Users() { await Task.Yield(); return default!; }
+            }
+
+            public abstract class GoodSuite : Scenarios<NoWorld>
+            {
+                public GoodWhen When => Steps<GoodWhen>();
+            }
+            """;
+
+        Assert.DoesNotContain(await GeneratorHarness.DiagnoseAsync(source), d => d.Id.StartsWith("RAUN", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RAUN009_clean_when_roles_are_declared()
     {
