@@ -329,7 +329,7 @@ public sealed class MoveIntoStepTests
     }
 
     [Fact]
-    public async Task Brings_the_scenario_namespace_to_a_step_class_elsewhere()
+    public async Task Qualifies_scenario_types_for_a_step_class_elsewhere()
     {
         using var host = new CodeFixTestHost("""
             using Raun;
@@ -357,9 +357,217 @@ public sealed class MoveIntoStepTests
             """);
         var changed = await MoveAsync(host, "Move into a new Given step");
         var steps = (await changed.Project.GetDocument(stepsDocument.Id)!.GetTextAsync()).ToString();
-        Assert.Contains("using Clinic;", steps);
-        Assert.DoesNotContain("using Other;", steps);
-        Assert.Contains("var greeting = new Greeting(\"hi\");", steps);
+        Assert.DoesNotContain("using", steps);
+        Assert.Contains("var greeting = new Clinic.Greeting(\"hi\");", steps);
+        Assert.Contains("Task<Clinic.Greeting> NewStep()", steps);
         Assert.Contains("var greeting = await Given.NewStep();", await BodyAsync(changed));
+    }
+
+    /// <summary>Asserts an edit adds no compiler warning the document did not already have.</summary>
+    private static async Task AssertNoNewWarningsAsync(Document before, Document after)
+    {
+        static async Task<List<string>> WarningsAsync(Document document)
+            => [.. (await document.Project.GetCompilationAsync())!.GetDiagnostics()
+                .Where(d => d.Severity == DiagnosticSeverity.Warning)
+                .Select(d => d.Id + ": " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
+        var old = await WarningsAsync(before);
+        var added = await WarningsAsync(after);
+        foreach (var warning in old)
+            added.Remove(warning);
+        Assert.Empty(added);
+    }
+
+    /// <summary>What every name in the nodes binds to: locals and parameters by name, the rest by symbol.</summary>
+    private static async Task<string[]> BoundSymbolsAsync(Document document, IEnumerable<SyntaxNode> nodes)
+    {
+        var model = (await document.GetSemanticModelAsync())!;
+        return [.. nodes.SelectMany(n => n.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
+            .Select(n => model.GetSymbolInfo(n).Symbol)
+            .Where(s => s is not null and not INamespaceSymbol)
+            .Select(s => s is ILocalSymbol or IParameterSymbol
+                ? "local " + s.Name
+                : ((s as IMethodSymbol)?.ReducedFrom ?? s!).OriginalDefinition.ToDisplayString())
+            .Distinct().Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
+    public async Task A_var_local_flowing_out_returns_its_non_null_flow_state()
+    {
+        using var host = new CodeFixTestHost("#nullable enable\n" + Scenario("""
+                    var name = "n".Trim();
+                    await Then.Done(name.Length);
+            """), useCore: true);
+        var before = host.Document;
+        var changed = await MoveAsync(host, "Move into a new Given step");
+        Assert.Equal("Task<string>", (await MethodAsync(changed, "NewStep")).ReturnType.ToString());
+        await AssertNoNewWarningsAsync(before, changed);
+    }
+
+    [Fact]
+    public async Task A_var_local_flowing_in_takes_its_non_null_flow_state()
+    {
+        using var host = new CodeFixTestHost("#nullable enable\n" + Scenario("""
+                    var name = await When.Named(1);
+                    var n = await Given.Count();
+                    System.Console.WriteLine(name.Length + n);
+            """), useCore: true);
+        var before = host.Document;
+        var changed = await MoveAsync(host, "Move into a new Then step");
+        Assert.Equal("(string name, int n)", (await MethodAsync(changed, "NewStep")).ParameterList.ToString());
+        await AssertNoNewWarningsAsync(before, changed);
+    }
+
+    [Fact]
+    public async Task A_maybe_null_var_local_stays_nullable()
+    {
+        using var host = new CodeFixTestHost("#nullable enable\n" + Scenario("""
+                    var name = await When.Maybe();
+                    System.Console.WriteLine(name?.Length);
+            """, steps: Steps.Replace("public Task<string> Named(", "public Task<string?> Maybe() => Task.FromResult<string?>(null);\n    public Task<string> Named(", StringComparison.Ordinal)), useCore: true);
+        var before = host.Document;
+        var changed = await MoveAsync(host, "Move into a new Then step");
+        Assert.Equal("(string? name)", (await MethodAsync(changed, "NewStep")).ParameterList.ToString());
+        await AssertNoNewWarningsAsync(before, changed);
+    }
+
+    [Fact]
+    public async Task An_explicitly_nullable_local_keeps_its_annotation()
+    {
+        using var host = new CodeFixTestHost("#nullable enable\n" + Scenario("""
+                    string? name = "n";
+                    await Then.Done(name.Length);
+            """), useCore: true);
+        var changed = await MoveAsync(host, "Move into a new Given step");
+        Assert.Contains("string? name = await Given.NewStep();", await BodyAsync(changed));
+        Assert.Equal("Task<string?>", (await MethodAsync(changed, "NewStep")).ReturnType.ToString());
+    }
+
+    private const string RebindingScenario = """
+        using Raun;
+        using System.Threading.Tasks;
+        using Clinic.Text;
+        using static Clinic.Printer;
+        namespace Clinic;
+        public sealed class Note { public string Text => "clinic"; }
+        public static class Printer { public static void Print(string text) { } }
+        public sealed class ClinicScenarios : Scenarios
+        {
+            public Other.OtherGiven Given => Steps<Other.OtherGiven>();
+            [Scenario("a clinic")]
+            public async Task Runs()
+            {
+                await Given.Ready();
+                System.Console.WriteLine(new Note().Text);
+                Print("hi".Loud());
+            }
+        }
+        """;
+
+    private const string RebindingSteps = """
+        namespace Other;
+        public sealed class Note { public string Text => "other"; }
+        public static class OtherShout { public static string Loud(this string text) => text; }
+        public sealed class OtherGiven : Raun.Given
+        {
+            public System.Threading.Tasks.Task Ready() => System.Threading.Tasks.Task.CompletedTask;
+            public static void Print(string text) { }
+        }
+        """;
+
+    private const string RebindingExtensions = """
+        namespace Clinic.Text;
+        public static class Shout { public static string Loud(this string text) => text + "!"; }
+        """;
+
+    [Fact]
+    public async Task Moved_names_bind_to_what_they_bound_to_in_the_scenario()
+    {
+        using var host = new CodeFixTestHost(RebindingScenario, "Scenarios.cs", useCore: true);
+        host.AddSource("Extensions.cs", RebindingExtensions);
+        var stepsDocument = host.AddSource("Steps.cs", RebindingSteps);
+        var before = host.Document;
+        var moved = (await MethodAsync(before, "Runs")).Body!.Statements.Skip(1).ToArray();
+        var expected = await BoundSymbolsAsync(before, moved);
+        Assert.Contains("Clinic.Note", expected);
+        Assert.Contains("Clinic.Text.Shout.Loud(string)", expected);
+        Assert.Contains("Clinic.Printer.Print(string)", expected);
+
+        var changed = await MoveAsync(host, "Move 2 statements into a new Given step");
+        var steps = changed.Project.GetDocument(stepsDocument.Id)!;
+        var step = await MethodAsync(steps, "NewStep");
+        var body = step.Body!.Statements.Where(s => s is not ReturnStatementSyntax).ToArray();
+        var actual = await BoundSymbolsAsync(steps, body);
+        Assert.Empty(expected.Except(actual));
+        // Anything more is a qualifier written out for a member the scenario named bare.
+        Assert.All(actual.Except(expected), extra => Assert.Contains(expected, e => e.StartsWith(extra + ".", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_type_the_step_file_names_differently_stays_the_scenario_type()
+    {
+        using var host = new CodeFixTestHost(RebindingScenario.Replace("""
+                    Print("hi".Loud());
+
+            """, "", StringComparison.Ordinal), "Scenarios.cs", useCore: true);
+        host.AddSource("Extensions.cs", RebindingExtensions);
+        var stepsDocument = host.AddSource("Steps.cs", RebindingSteps);
+        var changed = await MoveAsync(host, "Move into a new Given step");
+        var steps = changed.Project.GetDocument(stepsDocument.Id)!;
+        var model = (await steps.GetSemanticModelAsync())!;
+        var creation = (await MethodAsync(steps, "NewStep")).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+        Assert.Equal("Clinic.Note", model.GetTypeInfo(creation).Type!.ToDisplayString());
+        var text = (await steps.GetTextAsync()).ToString();
+        Assert.DoesNotContain("using static", text);
+        Assert.DoesNotContain("using Clinic.Text;", text);
+    }
+
+    [Fact]
+    public async Task Offers_the_move_without_compiling_and_leaves_code_that_would_not_compile_unchanged()
+    {
+        using var host = new CodeFixTestHost(Scenario("""
+                    System.Console.WriteLine(new Note().Text);
+            """, steps: "file sealed class Note { public string Text => \"file\"; }"), "Scenarios.cs", useCore: true);
+        host.AddSource("Steps.cs", "using Raun;\nusing System.Threading.Tasks;\nnamespace Clinic;\n" + Steps);
+        var action = Assert.Single(await host.ActionsAsync(new MoveIntoStepCodeFixProvider()), a => a.Title == "Move into a new Given step");
+        var before = (await host.Document.GetTextAsync()).ToString();
+        var changed = await CodeFixTestHost.ApplyAsync(action, host.Document);
+        Assert.Equal(before, (await changed.GetTextAsync()).ToString());
+    }
+
+    [Fact]
+    public async Task Moves_a_statement_out_of_a_switch_section()
+    {
+        using var host = new CodeFixTestHost(Scenario("""
+                    switch (await Given.Count())
+                    {
+                        case 1:
+                            System.Console.WriteLine("one");
+                            break;
+                        default:
+                            await Then.Done(0);
+                            break;
+                    }
+            """), useCore: true);
+        await CodeFixTestHost.AssertGeneratorReportsAsync(host.Document, "RAUN002");
+        var changed = await MoveAsync(host, "Move into a new When step");
+        var body = await BodyAsync(changed);
+        Assert.Contains("await When.NewStep();", body);
+        Assert.DoesNotContain("WriteLine", body);
+    }
+
+    [Fact]
+    public async Task Moves_a_braceless_if_arm()
+    {
+        using var host = new CodeFixTestHost(Scenario("""
+                    if (await Given.Count() is 1)
+                        System.Console.WriteLine("one");
+                    else
+                        await Then.Done(0);
+            """), useCore: true);
+        await CodeFixTestHost.AssertGeneratorReportsAsync(host.Document, "RAUN002");
+        var changed = await MoveAsync(host, "Move into a new When step");
+        var body = await BodyAsync(changed);
+        Assert.Contains("await When.NewStep();", body);
+        Assert.DoesNotContain("WriteLine", body);
     }
 }

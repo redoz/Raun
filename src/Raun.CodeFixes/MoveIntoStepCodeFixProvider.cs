@@ -25,7 +25,8 @@ public sealed class MoveIntoStepCodeFixProvider : CodeFixProvider
         {
             foreach (var phase in region.Phases)
             {
-                if (await MoveAsync(context.Document, context.Span, phase, run.IsRun, context.CancellationToken).ConfigureAwait(false) is null)
+                // Offered on the checks that need no edited compilation; applying it checks that it compiles.
+                if (!region.CanMove(run, phase))
                     continue;
                 var title = run.IsRun
                     ? $"Move {run.Count} statements into a new {phase} step"
@@ -40,13 +41,11 @@ public sealed class MoveIntoStepCodeFixProvider : CodeFixProvider
     private static async Task<Solution> ApplyAsync(Document original, TextSpan span, string phase, bool isRun,
         CancellationToken cancellationToken)
     {
-        var solution = original.Project.Solution.Workspace.CurrentSolution;
-        var current = solution.GetDocument(original.Id);
         // A saved action must not move different code after intervening edits.
-        if (current is null || !(await original.GetTextAsync(cancellationToken).ConfigureAwait(false)).ContentEquals(
-                await current.GetTextAsync(cancellationToken).ConfigureAwait(false)))
-            return solution;
-        return await MoveAsync(current, span, phase, isRun, cancellationToken).ConfigureAwait(false) ?? solution;
+        var current = await SavedActionDocument.CurrentAsync(original, cancellationToken).ConfigureAwait(false);
+        if (current is null)
+            return original.Project.Solution.Workspace.CurrentSolution;
+        return await MoveAsync(current, span, phase, isRun, cancellationToken).ConfigureAwait(false) ?? current.Project.Solution;
     }
 
     private static async Task<Solution?> MoveAsync(Document document, TextSpan span, string phase, bool isRun,

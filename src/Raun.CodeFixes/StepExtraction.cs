@@ -17,13 +17,15 @@ internal sealed class StepExtraction
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    private StepExtraction(Document document, SyntaxNode root, SemanticModel model, BlockSyntax block,
-        INamedTypeSymbol scenario, IReadOnlyList<PhaseTarget> targets, IReadOnlyList<StatementRun> runs)
+    private StepExtraction(Document document, SyntaxNode root, SemanticModel model, SyntaxNode container,
+        IReadOnlyList<StatementSyntax> statements, INamedTypeSymbol scenario, IReadOnlyList<PhaseTarget> targets,
+        IReadOnlyList<StatementRun> runs)
     {
         Document = document;
         Root = root;
         Model = model;
-        Block = block;
+        Container = container;
+        Statements = statements;
         Scenario = scenario;
         Targets = targets;
         Runs = runs;
@@ -32,7 +34,13 @@ internal sealed class StepExtraction
     internal Document Document { get; }
     internal SyntaxNode Root { get; }
     internal SemanticModel Model { get; }
-    internal BlockSyntax Block { get; }
+
+    /// <summary>What holds the moved statements: a block, a switch section, or a braceless if/else arm
+    /// (the statement itself, then the only one).</summary>
+    private SyntaxNode Container { get; }
+
+    private IReadOnlyList<StatementSyntax> Statements { get; }
+
     internal INamedTypeSymbol Scenario { get; }
     internal IReadOnlyList<PhaseTarget> Targets { get; }
 
@@ -50,9 +58,9 @@ internal sealed class StepExtraction
             return null;
         var statement = root.FindNode(span, getInnermostNodeForTie: true).FirstAncestorOrSelf<StatementSyntax>();
         if (statement is not (ExpressionStatementSyntax or LocalDeclarationStatementSyntax) || !IsMovable(statement)
-            || statement.Parent is not BlockSyntax block
-            || block.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not MethodDeclarationSyntax method
-            || block.Ancestors().TakeWhile(a => a != method).Any(a => a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
+            || Holder(statement) is not ({ } container, { } statements)
+            || statement.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not MethodDeclarationSyntax method
+            || statement.Ancestors().TakeWhile(a => a != method).Any(a => a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
             return null;
         var model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
         var scenarioAttribute = model?.Compilation.GetTypeByMetadataName("Raun.ScenarioAttribute");
@@ -64,83 +72,121 @@ internal sealed class StepExtraction
         if (targets.Count == 0)
             return null;
 
-        var index = block.Statements.IndexOf(statement);
+        var index = statements.ToList().IndexOf(statement);
         var first = index;
         var last = index;
-        while (first > 0 && IsPlain(block.Statements[first - 1]))
+        while (first > 0 && IsPlain(statements[first - 1]))
             first--;
-        while (last < block.Statements.Count - 1 && IsPlain(block.Statements[last + 1]))
+        while (last < statements.Count - 1 && IsPlain(statements[last + 1]))
             last++;
         var runs = new List<StatementRun> { new(index, 1, isRun: false) };
         if (last > first)
             runs.Add(new StatementRun(first, last - first + 1, isRun: true));
-        return new StepExtraction(document, root, model, block, scenarioMethod.ContainingType, targets, runs);
+        return new StepExtraction(document, root, model, container, statements, scenarioMethod.ContainingType, targets, runs);
     }
 
+    /// <summary>
+    /// Where a statement sits: a block's or a switch section's list, or alone as a braceless if/else arm.
+    /// A braceless arm holds one expression statement, and takes back the one awaited call.
+    /// </summary>
+    private static (SyntaxNode Container, IReadOnlyList<StatementSyntax> Statements)? Holder(StatementSyntax statement)
+        => statement.Parent switch
+        {
+            BlockSyntax block => (block, block.Statements),
+            SwitchSectionSyntax section => (section, section.Statements),
+            IfStatementSyntax or ElseClauseSyntax when statement is ExpressionStatementSyntax => (statement, new[] { statement }),
+            _ => null,
+        };
+
+    /// <summary>Whether the move can be offered: the checks that need no edited compilation. Whether the
+    /// edit compiles is only known on applying it, which then leaves the code as it was.</summary>
+    internal bool CanMove(StatementRun run, string phase)
+    {
+        var target = Targets.First(t => t.Property.Name == phase);
+        return !target.Declaration.Span.Contains(Container.Span) && Analyze(StatementsOf(run)) is not null;
+    }
+
+    private List<StatementSyntax> StatementsOf(StatementRun run) => Statements.Skip(run.Start).Take(run.Count).ToList();
+
+    private SyntaxNode Replace(StatementRun run, StatementSyntax call)
+    {
+        var kept = Statements.Where((_, i) => i < run.Start || i >= run.Start + run.Count).ToList();
+        kept.Insert(run.Start, call);
+        return Container switch
+        {
+            BlockSyntax block => block.WithStatements(SyntaxFactory.List(kept)),
+            SwitchSectionSyntax section => section.WithStatements(SyntaxFactory.List(kept)),
+            _ => call,
+        };
+    }
+
+    /// <summary>
+    /// The edited solution, or null when the move does not stand: it cannot be made, or it would add a
+    /// compiler error to the scenario's file or the step class's.
+    /// </summary>
     internal async Task<Solution?> MoveAsync(StatementRun run, string phase, CancellationToken cancellationToken)
     {
         var target = Targets.First(t => t.Property.Name == phase);
-        var statements = Block.Statements.Skip(run.Start).Take(run.Count).ToList();
+        var statements = StatementsOf(run);
         var flow = Analyze(statements);
-        if (flow is null)
+        if (flow is null || target.Declaration.Span.Contains(Container.Span))
             return null;
-        if (target.Declaration.Span.Contains(Block.Span))
-            return null;
+
+        // Every name is written out in full where it was bound, so the step's file cannot bind it to
+        // anything else; the simplifier then shortens each only as far as it still binds the same there.
+        var expanded = new List<StatementSyntax>();
+        foreach (var statement in statements)
+        {
+            expanded.Add(await Simplifier.ExpandAsync(statement, Document, cancellationToken: cancellationToken).ConfigureAwait(false));
+        }
 
         var name = FreshName(target.Type);
         var newline = (await Document.GetTextAsync(cancellationToken).ConfigureAwait(false)).ToString().Contains("\r\n") ? "\r\n" : "\n";
-        var method = StepMethod(name, statements, flow, newline);
-        var call = Call(phase, name, flow, statements);
-
+        var method = StepMethod(name, expanded, flow, newline);
+        var replaced = Replace(run, Call(phase, name, flow, statements));
         var solution = Document.Project.Solution;
-        var kept = Block.Statements.Where((_, i) => i < run.Start || i >= run.Start + run.Count).ToList();
-        kept.Insert(run.Start, call);
-        var newBlock = Block.WithStatements(SyntaxFactory.List(kept));
         Solution changed;
         if (target.Document.Id == Document.Id)
         {
-            changed = solution.WithDocumentSyntaxRoot(Document.Id, Root.ReplaceNodes(new SyntaxNode[] { Block, target.Declaration },
-                (original, _) => original == Block ? newBlock : target.Declaration.AddMembers(method)));
+            changed = solution.WithDocumentSyntaxRoot(Document.Id, Root.ReplaceNodes(new[] { Container, target.Declaration },
+                (original, _) => original == Container ? replaced : target.Declaration.AddMembers(method)));
         }
         else
         {
             var stepRoot = (await target.Document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false))!;
-            changed = solution.WithDocumentSyntaxRoot(Document.Id, Root.ReplaceNode(Block, newBlock))
+            changed = solution.WithDocumentSyntaxRoot(Document.Id, Root.ReplaceNode(Container, replaced))
                 .WithDocumentSyntaxRoot(target.Document.Id, stepRoot.ReplaceNode(target.Declaration, target.Declaration.AddMembers(method)));
-            // The moved code may name types through the scenario's namespace, then through its file's usings.
-            var bare = changed;
-            foreach (var withFileUsings in new[] { false, true })
-            {
-                if (!await IntroducesErrorsAsync(changed, cancellationToken).ConfigureAwait(false))
-                    return changed;
-                if ((await bare.GetDocument(target.Document.Id)!.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false)) is not CompilationUnitSyntax unit)
-                    return null;
-                changed = bare.WithDocumentSyntaxRoot(target.Document.Id, unit.AddUsings(MissingUsings(unit, target, withFileUsings).ToArray()));
-            }
         }
-        return await IntroducesErrorsAsync(changed, cancellationToken).ConfigureAwait(false) ? null : changed;
+        var stepDocument = changed.GetDocument(target.Document.Id)!;
+        stepDocument = await Simplifier.ReduceAsync(stepDocument, Simplifier.Annotation, cancellationToken: cancellationToken).ConfigureAwait(false);
+        changed = stepDocument.Project.Solution;
+        return await IntroducesErrorsAsync(changed, target.Document, cancellationToken).ConfigureAwait(false) ? null : changed;
     }
 
-    private async Task<bool> IntroducesErrorsAsync(Solution changed, CancellationToken cancellationToken)
+    /// <summary>Whether the edit adds a compiler error to a file it touched. Only those files are bound,
+    /// not the whole compilation.</summary>
+    private async Task<bool> IntroducesErrorsAsync(Solution changed, Document stepDocument, CancellationToken cancellationToken)
     {
-        var after = await changed.GetProject(Document.Project.Id)!.GetCompilationAsync(cancellationToken).ConfigureAwait(false);
-        return after is null || ResourceEditSafety.IntroducesCompilerErrors(Model.Compilation, after, cancellationToken);
-    }
-
-    private IEnumerable<UsingDirectiveSyntax> MissingUsings(CompilationUnitSyntax stepUnit, PhaseTarget target, bool withFileUsings)
-    {
-        var present = new HashSet<string>(stepUnit.Usings.Select(u => u.NormalizeWhitespace().ToString()), StringComparer.Ordinal);
-        var wanted = withFileUsings ? ((CompilationUnitSyntax)Root).Usings.Select(u => u.WithoutTrivia()).ToList() : [];
-        var scenarioNamespace = Scenario.ContainingNamespace;
-        if (!scenarioNamespace.IsGlobalNamespace
-            && !SymbolEqualityComparer.Default.Equals(scenarioNamespace, target.Type.ContainingNamespace))
-            wanted.Add(SyntaxFactory.UsingDirective(SyntaxFactory.ParseName(scenarioNamespace.ToDisplayString())));
-        foreach (var directive in wanted)
+        foreach (var before in stepDocument.Id == Document.Id ? new[] { Document } : new[] { Document, stepDocument })
         {
-            if (present.Add(directive.NormalizeWhitespace().ToString()))
-                yield return directive.NormalizeWhitespace().WithTrailingTrivia(SyntaxFactory.ElasticCarriageReturnLineFeed)
-                    .WithAdditionalAnnotations(Formatter.Annotation);
+            var after = changed.GetDocument(before.Id);
+            var oldModel = await before.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+            var newModel = after is null ? null : await after.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+            if (oldModel is null || newModel is null
+                || IntroducesErrors(oldModel.GetDiagnostics(cancellationToken: cancellationToken), newModel.GetDiagnostics(cancellationToken: cancellationToken)))
+                return true;
         }
+        return false;
+    }
+
+    /// <summary>Errors compared as a multiset of id and message, so moved code keeps the errors it had.</summary>
+    private static bool IntroducesErrors(IEnumerable<Diagnostic> before, IEnumerable<Diagnostic> after)
+    {
+        static IEnumerable<IGrouping<(string, string), Diagnostic>> Errors(IEnumerable<Diagnostic> diagnostics)
+            => diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
+                .GroupBy(d => (d.Id, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)));
+        var old = Errors(before).ToDictionary(g => g.Key, g => g.Count());
+        return Errors(after).Any(g => !old.TryGetValue(g.Key, out var count) || g.Count() > count);
     }
 
     /// <summary>Data flow across the moved statements, or null when they cannot stand alone in a step.</summary>
@@ -178,8 +224,67 @@ internal sealed class StepExtraction
 
         var isAsync = statements.Any(s => s.DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax))
             .OfType<AwaitExpressionSyntax>().Any());
-        return new DataFlow(inputs, output, isAsync);
+        return new DataFlow(inputs, [.. inputs.Select(i => InputType(i, statements))],
+            output, output is null ? null : OutputType(output, statements), isAsync);
     }
+
+    /// <summary>
+    /// A parameter's type. A <c>var</c> local of reference type is declared nullable whatever it holds, so it
+    /// takes its flow state where the moved code first reads it: not null there, no <c>?</c>. A type the
+    /// scenario wrote out is kept as written.
+    /// </summary>
+    private ITypeSymbol InputType(ISymbol input, List<StatementSyntax> statements)
+    {
+        var type = TypeOf(input);
+        if (input is not ILocalSymbol local || !IsImplicitlyNullable(local))
+            return type;
+        var read = statements.SelectMany(s => s.DescendantNodes()).OfType<IdentifierNameSyntax>()
+            .FirstOrDefault(n => n.Identifier.ValueText == local.Name
+                && SymbolEqualityComparer.Default.Equals(Model.GetSymbolInfo(n).Symbol, local));
+        return read is not null && Model.GetTypeInfo(read).Nullability.FlowState == NullableFlowState.NotNull
+            ? type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
+            : type;
+    }
+
+    /// <summary>
+    /// The step's result type. A <c>var</c> local of reference type returns its initializer's flow state,
+    /// as long as nothing in the moved code assigns it again; a type the scenario wrote out is kept as written.
+    /// </summary>
+    private ITypeSymbol OutputType(ILocalSymbol output, List<StatementSyntax> statements)
+    {
+        if (!IsImplicitlyNullable(output))
+            return output.Type;
+        var index = statements.FindIndex(s => s is LocalDeclarationStatementSyntax local
+            && local.Declaration.Variables.Any(v => v.Identifier.ValueText == output.Name));
+        if (index < 0
+            || ((LocalDeclarationStatementSyntax)statements[index]).Declaration.Variables
+                .First(v => v.Identifier.ValueText == output.Name).Initializer is not { } initializer
+            || Model.GetTypeInfo(initializer.Value).Nullability.FlowState != NullableFlowState.NotNull)
+            return output.Type;
+        if (index < statements.Count - 1)
+        {
+            var later = Model.AnalyzeDataFlow(statements[index + 1], statements[statements.Count - 1]);
+            if (later is not { Succeeded: true } || later.WrittenInside.Contains(output, SymbolEqualityComparer.Default))
+                return output.Type;
+        }
+        return output.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+    }
+
+    /// <summary>A local whose <c>?</c> comes from being declared <c>var</c>, not from what the scenario wrote.</summary>
+    private static bool IsImplicitlyNullable(ILocalSymbol local)
+        => local.Type.NullableAnnotation == NullableAnnotation.Annotated && !local.Type.IsValueType
+            && local.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).FirstOrDefault() switch
+            {
+                VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax declaration } => declaration.Type.IsVar,
+                SingleVariableDesignationSyntax designation => designation.Parent switch
+                {
+                    DeclarationExpressionSyntax expression => expression.Type.IsVar,
+                    DeclarationPatternSyntax pattern => pattern.Type.IsVar,
+                    VarPatternSyntax or ParenthesizedVariableDesignationSyntax => true,
+                    _ => false,
+                },
+                _ => false,
+            };
 
     /// <summary>An unqualified reference to the scenario class's own members, which a step cannot see.</summary>
     private bool UsesScenarioMember(SimpleNameSyntax name)
@@ -264,15 +369,15 @@ internal sealed class StepExtraction
                 .WithAdditionalAnnotations(Simplifier.Annotation));
         }
 
-        var returnType = SyntaxFactory.ParseTypeName(flow.Output is null ? task : task + "<" + flow.Output.Type.ToDisplayString(TypeFormat) + ">");
+        var returnType = SyntaxFactory.ParseTypeName(flow.Output is null ? task : task + "<" + flow.OutputType!.ToDisplayString(TypeFormat) + ">");
         var modifiers = SyntaxFactory.TokenList(SyntaxFactory.Token(SyntaxKind.PublicKeyword));
         if (flow.IsAsync)
             modifiers = modifiers.Add(SyntaxFactory.Token(SyntaxKind.AsyncKeyword));
         return SyntaxFactory.MethodDeclaration(returnType.WithAdditionalAnnotations(Simplifier.Annotation),
                 SyntaxFactory.Identifier(name).WithAdditionalAnnotations(RenameAnnotation.Create()))
             .WithModifiers(modifiers)
-            .WithParameterList(SyntaxFactory.ParameterList(SyntaxFactory.SeparatedList(flow.Inputs.Select(input =>
-                SyntaxFactory.Parameter(Identifier(input.Name)).WithType(TypeSyntaxFor(TypeOf(input)))))))
+            .WithParameterList(SyntaxFactory.ParameterList(SyntaxFactory.SeparatedList(flow.Inputs.Select((input, i) =>
+                SyntaxFactory.Parameter(Identifier(input.Name)).WithType(TypeSyntaxFor(flow.InputTypes[i]))))))
             .WithBody(SyntaxFactory.Block(body))
             .WithLeadingTrivia(SyntaxFactory.EndOfLine(newline))
             .WithAdditionalAnnotations(Formatter.Annotation);
@@ -377,10 +482,17 @@ internal sealed class StepExtraction
         internal ClassDeclarationSyntax Declaration { get; } = declaration;
     }
 
-    private sealed class DataFlow(IReadOnlyList<ISymbol> inputs, ILocalSymbol? output, bool isAsync)
+    private sealed class DataFlow(IReadOnlyList<ISymbol> inputs, IReadOnlyList<ITypeSymbol> inputTypes,
+        ILocalSymbol? output, ITypeSymbol? outputType, bool isAsync)
     {
         internal IReadOnlyList<ISymbol> Inputs { get; } = inputs;
+
+        /// <summary>Each input's parameter type, in the order of <see cref="Inputs"/>.</summary>
+        internal IReadOnlyList<ITypeSymbol> InputTypes { get; } = inputTypes;
         internal ILocalSymbol? Output { get; } = output;
+
+        /// <summary>The step's result type, when there is an output.</summary>
+        internal ITypeSymbol? OutputType { get; } = outputType;
         internal bool IsAsync { get; } = isAsync;
     }
 }
