@@ -18,6 +18,8 @@
   <ItemGroup>
     <!-- The self-contained HTML report the HtmlReportSink writes; the JSON model is injected into it. -->
     <EmbeddedResource Include="Reporting\Html\report-template.html" />
+    <!-- The page's script, joined at run time in the order the template lists its files. -->
+    <EmbeddedResource Include="Reporting\Html\script\*.js" LogicalName="Raun.Reporting.Html.script.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

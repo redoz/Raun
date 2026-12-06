@@ -14,17 +14,11 @@
 //
 // RAUN_REPORT_TEMPLATE points the tests at another template (the browser tests honour the same
 // variable), for example a deliberately broken copy to confirm that a check can fail.
-import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
-
-const repositoryRoot = path.resolve(import.meta.dirname, '../../../..');
-export const templatePath = path.resolve(
-  process.env.RAUN_REPORT_TEMPLATE ?? path.join(repositoryRoot, 'src/Raun/Reporting/Html/report-template.html'),
-);
+import { joinTemplate, templatePath } from '../../support/report-template.ts';
 
 /** The template text, read once per test file. */
-export const template = fs.readFileSync(templatePath, 'utf8');
+export const template = joinTemplate();
 
 /** A piece of the template's script: from the first `from` up to, not including, the next `to`. */
 export interface TemplateSlice {

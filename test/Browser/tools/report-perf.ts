@@ -11,7 +11,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
-import { repositoryRoot, readModel, readTemplate, writeReport } from '../support/report-file.ts';
+import { readModel, readTemplate, writeReport } from '../support/report-file.ts';
+import { repositoryRoot } from '../support/report-template.ts';
 import type { ReportModel, ReportScenario } from '../support/report-model.ts';
 
 const USAGE = 'usage: report-perf.ts <raun-report.html> [--scenarios 300] [--runs 3] [--out dir] [--template file]';

@@ -8,14 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ReportModel } from './report-model.ts';
-
-export const repositoryRoot = path.resolve(import.meta.dirname, '../../..');
-
-// RAUN_REPORT_TEMPLATE points the tests at another template, for example a deliberately broken
-// copy to confirm that a check can fail. Unset, the tests use the template in src/.
-const templatePath = path.resolve(
-  process.env.RAUN_REPORT_TEMPLATE ?? path.join(repositoryRoot, 'src/Raun/Reporting/Html/report-template.html'),
-);
+import { joinTemplate, templatePath } from './report-template.ts';
 
 // The report template carries this marker where the model JSON goes.
 const MODEL_PLACEHOLDER = '/*__RAUN_REPORT_JSON__*/';
@@ -48,11 +41,10 @@ export function readModel(reportPath: string): ReportModel {
 
 /**
  * The template, ready to take a model: its policy allows the script it has now, as HtmlReportTemplate.cs
- * does it. So a broken copy in RAUN_REPORT_TEMPLATE still runs. Line endings become LF first, because
- * a browser does that before it hashes a script.
+ * does it. So a broken copy in RAUN_REPORT_TEMPLATE still runs.
  */
 export function readTemplate(file: string = templatePath): string {
-  const template = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+  const template = joinTemplate(file);
   const script = REPORT_SCRIPT.exec(template)?.[1];
   if (script === undefined) throw new Error(`${file} has no <script> element; is it the report template?`);
   return template.replace(SCRIPT_HASH_PLACEHOLDER, createHash('sha256').update(script).digest('base64'));
