@@ -149,6 +149,7 @@ public class TeardownTimeoutTests
     [Fact]
     public async Task Required_cleanup_after_scenario_timeout_gets_a_fresh_deadline_token()
     {
+        var clock = new ManualClock();
         var cleaned = false;
         var definition = Definition(ctx => ctx.OnTeardown(Cleanup.Required, cleanup =>
         {
@@ -156,8 +157,12 @@ public class TeardownTimeoutTests
             Assert.False(cleanup.CancellationToken.IsCancellationRequested);
             cleaned = true;
             return Task.CompletedTask;
-        }), scenarioTimeout: TimeSpan.FromMilliseconds(50), body: ctx => Task.Delay(Timeout.InfiniteTimeSpan, ctx.CancellationToken));
-        var results = await new ScenarioScheduler().RunAsync(definition).WaitAsync(TimeSpan.FromSeconds(5));
+        }), scenarioTimeout: TimeSpan.FromMinutes(1), body: ctx =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            return Task.Delay(Timeout.InfiniteTimeSpan, ctx.CancellationToken);
+        });
+        var results = await new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(definition).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(StepStatus.Failed, results[0].Status);
         Assert.Equal(StepStatus.Passed, results[1].Status);
         Assert.True(cleaned);

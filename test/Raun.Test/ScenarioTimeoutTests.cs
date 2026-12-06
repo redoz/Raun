@@ -59,16 +59,18 @@ public class ScenarioTimeoutTests
     [Fact]
     public async Task A_scenario_timeout_keeps_ownership_until_the_body_stops()
     {
+        var clock = new ManualClock();
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var lateCleanup = false;
         var def = Def(
-            TimeSpan.FromMilliseconds(100),
+            Deadline,
             Node(0, async (_, ctx) =>
             {
                 using var registration = ctx.CancellationToken.Register(() => canceled.TrySetResult());
                 ctx.OnTeardown(Cleanup.Required, () => { cleanup.TrySetResult(); return Task.CompletedTask; });
+                clock.Advance(Deadline);
                 await release.Task;
                 ctx.OnTeardown(Cleanup.Required, () => { lateCleanup = true; return Task.CompletedTask; });
                 return null;
@@ -76,7 +78,7 @@ public class ScenarioTimeoutTests
             Node(1, (_, _) => Task.FromResult<object?>(null), dependsOn: [0]),
             TeardownNode(2));
 
-        var run = new ScenarioScheduler().RunAsync(def);
+        var run = new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(def);
         try
         {
             await canceled.Task.WaitAsync(Generous);

@@ -401,7 +401,7 @@ public class SchedulerTests
     public async Task Cancellation_mid_run_stops_pending_steps()
     {
         using var cts = new CancellationTokenSource();
-        var started = new TaskCompletionSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var def = Def(
             Node(0, async (_, ctx) =>
@@ -413,13 +413,42 @@ public class SchedulerTests
             Node(1, Pass(), [0]));
 
         var run = new ScenarioScheduler().RunAsync(def, cancellationToken: cts.Token);
-        await started.Task;
+        await started.Task.WaitAsync(Generous);
         cts.Cancel();
 
         var results = await WithTimeout(run);
 
         Assert.NotEqual(StepStatus.Passed, results[0].Status);
         Assert.Equal(StepStatus.Skipped, results[1].Status);
+    }
+
+    [Fact]
+    public async Task A_step_that_cancels_the_run_itself_is_stopped_and_torn_down()
+    {
+        // Cancel() runs the scheduler's own callback on the step's thread, inside the step body.
+        using var cts = new CancellationTokenSource();
+        var cleanedUp = false;
+        var def = Def(
+            Node(0, async (_, ctx) =>
+            {
+                ctx.OnTeardown(Cleanup.Required, () => { cleanedUp = true; return Task.CompletedTask; });
+#pragma warning disable CA1849 // The synchronous call is the case under test.
+                cts.Cancel();
+#pragma warning restore CA1849
+                await Task.Delay(Timeout.Infinite, ctx.CancellationToken);
+                return null;
+            }),
+            Node(1, Pass(), [0]),
+            new ScenarioNode
+            {
+                Index = 2, StepId = "step-2", Phase = "Then", OperationName = "Teardown", DisplayNameTemplate = "Teardown",
+                DependsOn = [], Kind = NodeKind.Teardown,
+            });
+
+        var results = await WithTimeout(new ScenarioScheduler().RunAsync(def, cancellationToken: cts.Token));
+
+        Assert.Equal([StepStatus.Skipped, StepStatus.Skipped, StepStatus.Passed], results.Select(r => r.Status));
+        Assert.True(cleanedUp);
     }
 
     [Fact]
