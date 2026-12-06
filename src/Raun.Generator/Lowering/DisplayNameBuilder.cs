@@ -19,148 +19,94 @@ internal readonly record struct LoweredDisplayName(string Template, ExpressionSy
 /// </summary>
 internal static class DisplayNameBuilder
 {
-    /// <summary>The display name for one call: <paramref name="written"/> are its arguments as the
-    /// scenario wrote them (for constant folding), <paramref name="lowered"/> the same arguments
-    /// lowered for the generated step, index for index (for runtime holes).</summary>
+    /// <summary>The display name for one call, from the title selected for it: every placeholder binds,
+    /// and the call supplies every parameter they show. A null title shows the method's name.
+    /// <paramref name="written"/> are the arguments as the scenario wrote them (for constant folding),
+    /// <paramref name="values"/> the same arguments as the running title reads them, and
+    /// <paramref name="lowering"/> as they were lowered, index for index.</summary>
     public static LoweredDisplayName Build(
         SemanticModel model,
         IMethodSymbol method,
+        IReadOnlyList<TitlePart>? title,
         SeparatedSyntaxList<ArgumentSyntax> written,
-        IReadOnlyList<ArgumentSyntax> lowered,
-        IReadOnlyList<ArgumentSyntax>? originalLowered = null)
+        IReadOnlyList<ArgumentSyntax> values,
+        LoweredCall lowering,
+        bool listsParams)
     {
-        var template = StepTemplateSelector.Select(method, written) ?? method.Name;
-        var tokens = TemplateTokenizer.Tokenize(template);
+        if (title is null)
+        {
+            return new LoweredDisplayName(method.Name, null, null);
+        }
 
         var constant = new StringBuilder();
         var message = new Message();
         var returns = new List<ReturnHole>();
 
-        foreach (var token in tokens)
+        foreach (var part in title)
         {
-            if (!token.IsPlaceholder)
+            if (part.Path is not { } path)
             {
-                constant.Append(token.Text);
-                message.Append(token.Text);
+                constant.Append(part.Text);
+                message.Append(part.Text);
                 continue;
             }
 
-            var index = -1;
-            PlaceholderPath? path = null;
-            var placeholderText = token.Text;
-            var isReturn = false;
-            if (PlaceholderPath.TryBind(method, token.Text, out path, out _))
+            var placeholderText = part.Text;
+            if (path.ReturnType is { } resultType)
             {
-                if (path!.ReturnType is { } resultType)
+                returns.Add(new ReturnHole(message.MarkReturn(), TypeSyntaxFactory.From(resultType), path.Format, path.Alignment));
+                if (path.Fallback is not { } fallback)
                 {
-                    isReturn = true;
-                    returns.Add(new ReturnHole(message.MarkReturn(), TypeSyntaxFactory.From(resultType), path.Format, path.Alignment));
-                    var unavailable = path.Align("…");
-                    var returnAlignment = path.Alignment;
-                    placeholderText = path.FallbackText ?? "";
-                    path = path.Fallback;
-                    if (path is null)
-                    {
-                        constant.Append(unavailable);
-                        message.AppendUnavailableReturn(returnAlignment);
-                        continue;
-                    }
+                    constant.Append(path.Align("…"));
+                    message.AppendUnavailableReturn(path.Alignment);
+                    continue;
                 }
-                var ordinal = method.Parameters.IndexOf(path.Parameter!);
-                index = CallArguments.IndexOf(written, path.Parameter!.Name, ordinal);
+
+                placeholderText = path.FallbackText ?? "";
+                path = fallback;
             }
 
-            var defaultParameter = isReturn && index < 0 && path?.Parameter is { HasExplicitDefaultValue: true } parameter ? parameter : null;
-            if (index < 0 && defaultParameter is null)
-            {
-                // No argument resolves the placeholder: it stays as written, in both forms.
-                constant.Append('{').Append(placeholderText).Append('}');
-                message.Append("{" + placeholderText + "}");
-                continue;
-            }
+            var parameter = path.Parameter!;
+            var value = AsParameter(parameter.Type, CallArguments.ValueOf(parameter, written, values, listsParams)!);
+            var isKey = path.Members.Count == 0 && AttributeReader.ResourceKeyType(parameter) is not null;
+            message.Append(isKey ? ResourceKeyBinding.Apply(parameter, value) : path.Walk(value), path.Format, path.Alignment);
 
-            var argument = defaultParameter is null ? lowered[index].Expression.WithoutTrivia() : DefaultArgument(defaultParameter);
-            // Bind the value as the called method does before accessing members or inferring the
-            // formatter's generic type. The producer may return a more concrete type than this parameter.
-            var parameterType = TypeSyntaxFactory.FromAnnotated(path!.Parameter!.Type);
-            var boundArgument = CastExpression(parameterType, ParenthesizedExpression(argument));
-            if (path.Members.Count == 0 && AttributeReader.ResourceKeyType(path.Parameter) is not null)
-            {
-                message.Append(ResourceKeyBinding.Apply(path.Parameter, boundArgument), path.Format, path.Alignment);
-                constant.Append('{').Append(placeholderText).Append('}');
-                continue;
-            }
-            message.Append(path.Walk(boundArgument), path.Format, path.Alignment);
-            if (path!.Members.Count > 0)
-            {
-                // A member path is always read at run time, null-safely: the value it projects is not
-                // a compile-time constant even when the argument is.
-                constant.Append('{').Append(placeholderText).Append('}');
-                continue;
-            }
-
-            // A constant folds into the name, formatted as the run time would format it. So does a
-            // lowered argument made only of literals when there is no format: a LINQ unroll binds its
-            // loop variable to a literal, and `$"user-{i}"` becomes "user-1" — each unrolled step then
-            // lists under its own name at discovery time, not three "{name}" entries.
-            var constValue = defaultParameter is null ? model.GetConstantValue(written[index].Expression) : new Optional<object?>(defaultParameter.ExplicitDefaultValue);
-            string? folded = null;
-            if (constValue.HasValue && path.FormatConstant(constValue.Value) is var formatted && (formatted is not null || path.Format is null))
-            {
-                constant.Append(formatted ?? "");
-            }
-            else if (path.Format is null && TryFoldLiterals(defaultParameter is null ? (originalLowered ?? lowered)[index].Expression : argument, out folded))
-            {
-                constant.Append(path.Align(folded!));
-            }
-            else
-            {
-                constant.Append('{').Append(placeholderText).Append('}');
-            }
+            // A key shows its resource, a member path what it projects, and listed params values their
+            // collection. None of those is the compile-time constant the argument may be.
+            var index = CallArguments.IndexOf(written, parameter.Name, parameter.Ordinal);
+            var folded = isKey || path.Members.Count > 0 || (parameter.IsParams && listsParams)
+                ? null
+                : Fold(path, model.GetConstantValue(written[index].Expression), lowering.Arguments[index].Node.Expression);
+            constant.Append(folded ?? "{" + placeholderText + "}");
         }
 
-        var title = message.Build();
-        return new LoweredDisplayName(constant.ToString(), title,
+        return new LoweredDisplayName(constant.ToString(), message.Build(),
             returns.Count == 0 ? null : CompletedTitle(returns, message.PartCount));
     }
 
-    private readonly record struct ReturnHole(int Index, TypeSyntax Type, string? Format, int Alignment);
+    /// <summary>Binds the value as the called method does before accessing members or inferring the
+    /// formatter's generic type: the producer may return a more concrete type than the parameter. An
+    /// anonymous type is the argument's own already, and values listed for a span are an array.</summary>
+    private static ExpressionSyntax AsParameter(ITypeSymbol parameter, ExpressionSyntax value)
+        => SymbolHelpers.ContainsAnonymousType(parameter) || (parameter.IsRefLikeType && value is ArrayCreationExpressionSyntax)
+            ? value
+            : CastExpression(TypeSyntaxFactory.FromAnnotated(parameter), ParenthesizedExpression(value));
 
-    private static CastExpressionSyntax DefaultArgument(IParameterSymbol parameter)
+    /// <summary>A constant folds into the name, formatted as the run time would format it. So does a
+    /// lowered argument made only of literals when there is no format: a LINQ unroll binds its
+    /// loop variable to a literal, and <c>$"user-{i}"</c> becomes "user-1" — each unrolled step then
+    /// lists under its own name at discovery time, not three "{name}" entries.</summary>
+    private static string? Fold(PlaceholderPath path, Optional<object?> constant, ExpressionSyntax lowered)
     {
-        var value = parameter.ExplicitDefaultValue;
-        ExpressionSyntax expression = value switch
+        if (constant.HasValue && (path.FormatConstant(constant.Value) ?? (path.Format is null ? "" : null)) is { } formatted)
         {
-            null when !parameter.Type.IsValueType => PostfixUnaryExpression(SyntaxKind.SuppressNullableWarningExpression,
-                DefaultExpression(TypeSyntaxFactory.From(parameter.Type))),
-            null => DefaultExpression(TypeSyntaxFactory.From(parameter.Type)),
-            string text => LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(text)),
-            char character => LiteralExpression(SyntaxKind.CharacterLiteralExpression, Literal(character)),
-            bool boolean => LiteralExpression(boolean ? SyntaxKind.TrueLiteralExpression : SyntaxKind.FalseLiteralExpression),
-            int number => Literals.Num(number),
-            long number when number == long.MinValue => Access(Names.Global("System", "Int64"), "MinValue"),
-            long number => SignedNumber(number, Literal(System.Math.Abs(number))),
-            float number when float.IsNaN(number) => Access(Names.Global("System", "Single"), "NaN"),
-            float number when float.IsPositiveInfinity(number) => Access(Names.Global("System", "Single"), "PositiveInfinity"),
-            float number when float.IsNegativeInfinity(number) => Access(Names.Global("System", "Single"), "NegativeInfinity"),
-            float number => SignedNumber(number, Literal(System.Math.Abs(number))),
-            double number when double.IsNaN(number) => Access(Names.Global("System", "Double"), "NaN"),
-            double number when double.IsPositiveInfinity(number) => Access(Names.Global("System", "Double"), "PositiveInfinity"),
-            double number when double.IsNegativeInfinity(number) => Access(Names.Global("System", "Double"), "NegativeInfinity"),
-            double number => SignedNumber(number, Literal(System.Math.Abs(number))),
-            decimal number => SignedNumber(number, Literal(System.Math.Abs(number))),
-            uint number => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(number)),
-            ulong number => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(number)),
-            _ => Literals.Num(System.Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture)),
-        };
-        return CastExpression(TypeSyntaxFactory.From(parameter.Type), ParenthesizedExpression(expression));
+            return formatted;
+        }
+
+        return path.Format is null && TryFoldLiterals(lowered, out var folded) ? path.Align(folded!) : null;
     }
 
-    private static ExpressionSyntax SignedNumber<T>(T value, SyntaxToken magnitude) where T : struct, System.IComparable<T>
-    {
-        var literal = LiteralExpression(SyntaxKind.NumericLiteralExpression, magnitude);
-        return value.CompareTo(default) < 0 ? PrefixUnaryExpression(SyntaxKind.UnaryMinusExpression, literal) : literal;
-    }
+    private readonly record struct ReturnHole(int Index, TypeSyntax Type, string? Format, int Alignment);
 
     private static ParenthesizedLambdaExpressionSyntax CompletedTitle(IReadOnlyList<ReturnHole> holes, int partCount)
     {

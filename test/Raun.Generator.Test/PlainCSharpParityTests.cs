@@ -91,6 +91,8 @@ public class PlainCSharpParityTests
             "var n = await Given.Text(\"n\"); await Given.Say(new { n, n.Length });"),
         new("an anonymous result nothing reads",
             "await Given.Give(new { A = 1 });"),
+        new("an anonymous argument a title shows",
+            "var n = await Given.Int(1); await Given.Titled(new { n }); await Given.Titled(new[] { new { n } }.Length);"),
         new("a query expression",
             "var n = await Given.Int(1); await Given.Say((from q in new[] { 1, 2, 3 } where q > n select q * 2).Sum());"),
         new("interpolation with alignment and format",

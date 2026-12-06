@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -7,39 +8,33 @@ namespace Raun.Generator.Lowering;
 /// <summary>Chooses a title whose placeholder roots were explicitly supplied at this call.</summary>
 internal static class StepTemplateSelector
 {
-    public static string? Select(IMethodSymbol method, SeparatedSyntaxList<ArgumentSyntax> arguments)
+    /// <summary>The eligible title that shows the most parameters, or null when none is. A return value
+    /// is available on completion; its discovery fallback, if any, still requires an explicit argument,
+    /// just like a normal parameter path.</summary>
+    public static IReadOnlyList<TitlePart>? Select(StepFacts step, SeparatedSyntaxList<ArgumentSyntax> arguments)
     {
-        string? best = null;
+        IReadOnlyList<TitlePart>? best = null;
         var bestCount = -1;
-        foreach (var template in AttributeReader.StepTemplates(method))
+        foreach (var title in step.Titles)
         {
             var parameters = new HashSet<string>();
-            var eligible = true;
-            foreach (var token in TemplateTokenizer.Tokenize(template))
+            var eligible = title.All(part =>
             {
-                if (!token.IsPlaceholder) continue;
-                if (!PlaceholderPath.TryBind(method, token.Text, out var path, out _))
+                if (part.Parameter is not { } parameter)
                 {
-                    eligible = false;
-                    break;
+                    return true;
                 }
-                // A return value is available on completion. Its discovery fallback, if any,
-                // still requires an explicit argument, just like a normal parameter path.
-                var parameter = path!.Parameter ?? path.Fallback?.Parameter;
-                if (parameter is null) continue;
-                if (CallArguments.IndexOf(arguments, parameter.Name, parameter.Ordinal) < 0)
-                {
-                    eligible = false;
-                    break;
-                }
+
                 parameters.Add(parameter.Name);
-            }
+                return CallArguments.IndexOf(arguments, parameter.Name, parameter.Ordinal) >= 0;
+            });
             if (eligible && parameters.Count > bestCount)
             {
-                best = template;
+                best = title;
                 bestCount = parameters.Count;
             }
         }
+
         return best;
     }
 }

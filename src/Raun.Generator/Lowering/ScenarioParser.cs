@@ -1808,8 +1808,8 @@ internal sealed class ScenarioParser
             ok = false;
         }
 
-        if (AttributeReader.StepTemplates(method).Any()
-            && StepTemplateSelector.Select(method, invocation.ArgumentList.Arguments) is null)
+        var facts = StepFacts.Of(method, _model.Compilation);
+        if (facts.HasTitles && StepTemplateSelector.Select(facts, invocation.ArgumentList.Arguments) is null)
         {
             Report(Descriptors.NoMatchingStepTitle, invocation, method.Name);
             ok = false;
@@ -2033,7 +2033,7 @@ internal sealed class ScenarioParser
             return false;
         }
 
-        if (!ReturnsStepsOfItsType(property, out var why))
+        if (StepProperties.WhyNotSteps(property, _model.Compilation) is { } why)
         {
             Report(Descriptors.UnfollowableStepReceiver, link, text, why);
             return false;
@@ -2043,64 +2043,23 @@ internal sealed class ScenarioParser
         return true;
     }
 
-    /// <summary>
-    /// True when every declaration of <paramref name="property"/> in source is
-    /// <c>=&gt; Steps&lt;T&gt;()</c> (or a getter returning it) with <c>T</c> the property's type. A
-    /// property from a referenced assembly has no source to read and is taken at its type.
-    /// </summary>
-    private bool ReturnsStepsOfItsType(IPropertySymbol property, out string why)
-    {
-        why = "";
-        foreach (var reference in property.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is not PropertyDeclarationSyntax declaration)
-            {
-                continue;
-            }
-
-            var returned = declaration.ExpressionBody?.Expression
-                ?? declaration.AccessorList?.Accessors
-                    .Where(a => a.IsKind(SyntaxKind.GetAccessorDeclaration))
-                    .Select(a => a.ExpressionBody?.Expression
-                        ?? (a.Body is { Statements.Count: 1 } body && body.Statements[0] is ReturnStatementSyntax { Expression: { } value }
-                            ? value
-                            : null))
-                    .FirstOrDefault();
-
-            var model = _model.Compilation.GetSemanticModel(declaration.SyntaxTree);
-            if (returned is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call
-                && model.GetSymbolInfo(call).Symbol is IMethodSymbol accessor
-                && SymbolHelpers.IsStepsAccessor(accessor)
-                && SymbolEqualityComparer.Default.Equals(accessor.TypeArguments[0], property.Type))
-            {
-                continue;
-            }
-
-            why = "'" + property.Name + "' must be declared '=> Steps<" + property.Type.Name + ">()'. Raun binds a step class by its type and never runs the property, so a property that returns anything else would not be what runs";
-            return false;
-        }
-
-        return true;
-    }
-
     /// <summary>Adds a resolved call to the graph as a step, joined on <paramref name="sourceOrderDeps"/>
     /// plus every step whose output its arguments read.</summary>
     private ParsedStep BuildStep(StepCall call, string? groupId, List<int> sourceOrderDeps)
     {
         var (invocation, member, phase, method, resultType, lowering, loop, _, _) = call;
 
-        if (method.DeclaringSyntaxReferences.Length == 0)
+        var facts = StepFacts.Of(method, _model.Compilation);
+        foreach (var (id, subject, reason) in facts.ReferencedIssues)
         {
-            foreach (var issue in RelationshipReader.Read(method, _model.Compilation).Issues)
-            { Report(Descriptors.ById[issue.Id], invocation, issue.Subject.Name, issue.Reason); }
-            foreach (var problem in ResourceRoleMetadata.Validate(method, _model.Compilation))
-            { Report(Descriptors.ById[problem.Id], invocation, problem.Subject.Name, problem.Reason); }
+            Report(Descriptors.ById[id], invocation, subject, reason);
         }
 
-        foreach (var subject in RelationshipReader.Read(method, _model.Compilation).Relationships.SelectMany(r => new[] { r.Source, r.Target }).Distinct())
+        var written = invocation.ArgumentList.Arguments;
+        foreach (var subject in facts.Relationships.SelectMany(r => new[] { r.Source, r.Target }).Distinct())
         {
             var parameter = method.Parameters.FirstOrDefault(p => p.Name == subject);
-            if (parameter is not null && CallArguments.IndexOf(invocation.ArgumentList.Arguments, parameter.Name, parameter.Ordinal) < 0)
+            if (parameter is not null && CallArguments.IndexOf(written, parameter.Name, parameter.Ordinal) < 0)
             { Report(Descriptors.InvalidResourceRelationship, invocation, parameter.Name, "Supply this argument explicitly to bind its declared relationship."); }
         }
 
@@ -2121,124 +2080,21 @@ internal sealed class ScenarioParser
             deps.UnionWith(_vars[read.Local].Producers);
         }
 
-        var written = invocation.ArgumentList.Arguments;
-        var expressions = lowering.Arguments.Select(a => a.Node).ToList();
-        var declarations = new List<StatementSyntax>();
-        var captured = new List<ExpressionSyntax>();
-        var titleArguments = new List<ArgumentSyntax>();
-        var lowered = new List<ArgumentSyntax>();
-        for (var a = 0; a < expressions.Count; a++)
-        {
-            var type = _model.GetTypeInfo(written[a].Expression).ConvertedType!;
-            var inferred = ContainsAnonymousType(type);
-            var syntax = inferred ? IdentifierName("var") : TypeSyntaxFactory.FromAnnotated(type);
-            var name = IdentifierName("__arg" + a.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            declarations.Add(LocalDeclarationStatement(VariableDeclaration(syntax)
-                .WithVariables(SingletonSeparatedList(VariableDeclarator(name.Identifier)
-                    .WithInitializer(EqualsValueClause(expressions[a].Expression))))));
-            captured.Add(name);
-            SimpleNameSyntax getter = inferred ? IdentifierName("GetArgument") : GenericName(Identifier("GetArgument"))
-                .WithTypeArgumentList(TypeArgumentList(SingletonSeparatedList(syntax)));
-            var read = InvocationExpression(MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
-                IdentifierName("__inputs"), getter))
-                .WithArgumentList(ArgumentList(SingletonSeparatedList(Argument(Num(a)))));
-            if (inferred)
-            {
-                // The lambda is a type witness only; captured inputs never call it, and unstarted
-                // inputs throw. This preserves anonymous generic inference without a nameable type.
-                read = read.WithArgumentList(read.ArgumentList.AddArguments(
-                    Argument(ParenthesizedLambdaExpression().WithExpressionBody(expressions[a].Expression))));
-            }
-            lowered.Add(expressions[a].WithExpression(read));
-            // Skipped titles may reuse constants or an existing producer value. Never evaluate
-            // an argument factory, projection, or user conversion to manufacture a skipped value.
-            var safeFallback = !inferred && !_model.GetConversion(written[a].Expression).IsUserDefined
-                && (_model.GetConstantValue(written[a].Expression).HasValue
-                    || written[a].Expression is IdentifierNameSyntax && lowering.Arguments[a].Reads.Count > 0
-                    || expressions[a].Expression is LiteralExpressionSyntax
-                    || expressions[a].Expression.HasAnnotation(LoopValue));
-            var titleRead = safeFallback ? read.WithArgumentList(read.ArgumentList.AddArguments(
-                Argument(ParenthesizedLambdaExpression().WithExpressionBody(expressions[a].Expression)),
-                Argument(LiteralExpression(SyntaxKind.TrueLiteralExpression)))) : read;
-            titleArguments.Add(expressions[a].WithExpression(titleRead));
-        }
-        declarations.Add(ReturnStatement(ArrayCreationExpression(
-            ArrayType(NullableType(PredefinedType(Token(SyntaxKind.ObjectKeyword))))
-                .WithRankSpecifiers(SingletonList(ArrayRankSpecifier(
-                    SingletonSeparatedList<ExpressionSyntax>(OmittedArraySizeExpression())))))
-            .WithInitializer(InitializerExpression(SyntaxKind.ArrayInitializerExpression, SeparatedList(captured)))));
-        var prepareArguments = expressions.Count == 0 ? null : SimpleLambdaExpression(Parameter(Identifier("__inputs")))
-            .WithModifiers(TokenList(Token(SyntaxKind.StaticKeyword))).WithBlock(Block(declarations));
-        var callerInfo = CallerInfo.Arguments(_model, invocation);
+        var title = StepTemplateSelector.Select(facts, written);
+        var plan = ArgumentPlan.For(_model, written, lowering, ReadsArguments(facts, title, method, written), LoopValue);
+        var listsParams = CallArguments.ListsParams(_model, method, invocation);
         var invokeCall = BuildCall(
-            invocation,
-            member.WithExpression(call.Receiver),
-            lowering.TypeArguments?.Node,
-            lowered,
-            callerInfo);
-        var resourceClaims = BuildResourceClaims(written, method, resultType is not null, lowered);
+            invocation, member.WithExpression(call.Receiver), lowering.TypeArguments?.Node, plan.Call, CallerInfo.Arguments(_model, invocation));
+        var resourceClaims = BuildResourceClaims(facts, written, method, resultType is not null, plan.Call, listsParams);
         AddUses(method.GetAttributes());
 
-        var (template, titleExpr, completedTitleExpr) = DisplayNameBuilder.Build(_model, method, written, titleArguments, expressions);
+        var (template, titleExpr, completedTitleExpr) = DisplayNameBuilder.Build(_model, method, title, written, plan.Title, lowering, listsParams);
         if (completedTitleExpr is not null)
         {
             CanRead(resultType!, invocation);
         }
 
-        var needsCapture = ReadsCapturedArguments(titleExpr)
-            || resourceClaims.Any(claim => ReadsCapturedArguments(claim.Expression)
-                || claim.SubjectExpressions.Any(ReadsCapturedArguments));
-        if (!needsCapture)
-        {
-            // With no input metadata consumers the original call already evaluates once. Keep
-            // that path, including by-reference locations and values that cannot be boxed.
-            invokeCall = BuildCall(invocation, member.WithExpression(call.Receiver), lowering.TypeArguments?.Node, expressions, callerInfo);
-            prepareArguments = null;
-        }
-
-        var inlineArguments = new List<StatementSyntax>();
-        ExpressionSyntax? inlineTitle = null;
-        var passingKinds = written.Select((argument, position) => PassingKind(argument, expressions[position].Expression)).ToArray();
-        if (needsCapture && (passingKinds.Any(kind => kind != RefKind.None)
-                || written.Any(argument => _model.GetTypeInfo(argument.Expression).ConvertedType?.IsRefLikeType == true)))
-        {
-            var localArguments = new List<ArgumentSyntax>();
-            for (var a = 0; a < expressions.Count; a++)
-            {
-                var type = _model.GetTypeInfo(written[a].Expression).ConvertedType!;
-                TypeSyntax syntax = ContainsAnonymousType(type) ? IdentifierName("var") : TypeSyntaxFactory.FromAnnotated(type);
-                var value = expressions[a].Expression;
-                var byReference = passingKinds[a] != RefKind.None;
-                if (written[a].RefKindKeyword.IsKind(SyntaxKind.OutKeyword)
-                    && (written[a].Expression is DeclarationExpressionSyntax
-                        || _model.GetOperation(written[a].Expression) is Microsoft.CodeAnalysis.Operations.IDiscardOperation))
-                {
-                    value = PostfixUnaryExpression(SyntaxKind.SuppressNullableWarningExpression, DefaultExpression(syntax));
-                }
-                else if (byReference)
-                {
-                    // Keep the location itself, including factory/index evaluation, exactly once.
-                    var referenceType = RefType(syntax);
-                    if (passingKinds[a] is RefKind.In or RefKind.RefReadOnlyParameter)
-                    {
-                        referenceType = referenceType.WithReadOnlyKeyword(Token(SyntaxKind.ReadOnlyKeyword));
-                    }
-                    syntax = referenceType;
-                    value = RefExpression(value);
-                }
-                var name = IdentifierName("__arg" + a.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                inlineArguments.Add(LocalDeclarationStatement(VariableDeclaration(syntax)
-                    .WithVariables(SingletonSeparatedList(VariableDeclarator(name.Identifier)
-                        .WithInitializer(EqualsValueClause(value))))));
-                localArguments.Add(expressions[a].WithExpression(name));
-            }
-            invokeCall = BuildCall(invocation, member.WithExpression(call.Receiver), lowering.TypeArguments?.Node, localArguments, callerInfo);
-            resourceClaims = BuildResourceClaims(written, method, resultType is not null, localArguments);
-            (template, inlineTitle, completedTitleExpr) = DisplayNameBuilder.Build(_model, method, written, localArguments, expressions);
-            prepareArguments = null;
-            titleExpr = null;
-        }
-
+        var inline = plan.Strategy == ArgumentStrategy.Inline;
         var step = new ParsedStep
         {
             Index = index,
@@ -2250,11 +2106,11 @@ internal sealed class ScenarioParser
                 ? PredefinedType(Token(SyntaxKind.ObjectKeyword))
                 : TypeSyntaxFactory.From(resultType),
             InvokeCall = invokeCall,
-            PrepareArgumentsExpression = prepareArguments,
-            InlineArgumentStatements = inlineArguments,
-            InlineTitleExpression = inlineTitle,
+            PrepareArgumentsExpression = plan.Prepare,
+            InlineArgumentStatements = plan.Locals,
+            InlineTitleExpression = inline ? titleExpr : null,
             DisplayNameTemplate = template,
-            TitleExpression = titleExpr,
+            TitleExpression = inline ? null : titleExpr,
             CompletedTitleExpression = completedTitleExpr,
             NoteExpressions = call.Notes.Select(note => note.Node).ToArray(),
             GroupId = groupId,
@@ -2272,44 +2128,15 @@ internal sealed class ScenarioParser
         return step;
     }
 
-    private RefKind PassingKind(ArgumentSyntax argument, ExpressionSyntax lowered)
-    {
-        if (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)) { return RefKind.Ref; }
-        if (argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword)) { return RefKind.Out; }
-        if (argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword)) { return RefKind.In; }
-        if (_model.GetOperation(argument) is not Microsoft.CodeAnalysis.Operations.IArgumentOperation
-            { Parameter.RefKind: RefKind.In or RefKind.RefReadOnlyParameter })
-        {
-            return RefKind.None;
-        }
-        var info = _model.GetTypeInfo(argument.Expression);
-        if (!SymbolEqualityComparer.Default.Equals(info.Type, info.ConvertedType)) { return RefKind.None; }
-        // A re-hosted producer Get is a value temporary, even when its authored local was a location.
-        return IsAddressable(_model.GetOperation(argument.Expression)) && lowered is not CastExpressionSyntax
-            ? RefKind.In : RefKind.None;
-    }
-
-    private static bool IsAddressable(IOperation? operation) => operation switch
-    {
-        Microsoft.CodeAnalysis.Operations.IFieldReferenceOperation field => field.Field.IsStatic
-            || field.Instance?.Type?.IsValueType != true || IsAddressable(field.Instance),
-        Microsoft.CodeAnalysis.Operations.IArrayElementReferenceOperation => true,
-        Microsoft.CodeAnalysis.Operations.IPropertyReferenceOperation property => property.Property.ReturnsByRef || property.Property.ReturnsByRefReadonly,
-        Microsoft.CodeAnalysis.Operations.IInvocationOperation invocation => invocation.TargetMethod.ReturnsByRef || invocation.TargetMethod.ReturnsByRefReadonly,
-        // Producer locals are re-hosted as Get<T> return values, not assignable struct receivers.
-        _ => false,
-    };
-
-    private static bool ReadsCapturedArguments(SyntaxNode? expression)
-        => expression?.DescendantNodesAndSelf().OfType<MemberAccessExpressionSyntax>()
-            .Any(member => member.Name.Identifier.ValueText == "GetArgument") == true;
-
-    private static bool ContainsAnonymousType(ITypeSymbol type) => type switch
-    {
-        INamedTypeSymbol named => named.IsAnonymousType || named.TypeArguments.Any(ContainsAnonymousType),
-        IArrayTypeSymbol array => ContainsAnonymousType(array.ElementType),
-        _ => false,
-    };
+    /// <summary>Whether anything but the step itself reads an argument of this call: its title, or a
+    /// resource role or link on a parameter the call supplies.</summary>
+    private static bool ReadsArguments(
+        StepFacts facts, IReadOnlyList<TitlePart>? title, IMethodSymbol method, SeparatedSyntaxList<ArgumentSyntax> written)
+        => title?.Any(part => part.Parameter is not null) == true
+            || method.Parameters.Any(parameter =>
+                (facts.ParameterActions[parameter.Ordinal] is not null
+                    || facts.Relationships.Any(link => link.Source == parameter.Name || link.Target == parameter.Name))
+                && CallArguments.IndexOf(written, parameter.Name, parameter.Ordinal) >= 0);
 
     /// <summary>
     /// How a step-output local is read inside an emitted step: a node's result is
@@ -2386,7 +2213,7 @@ internal sealed class ScenarioParser
         InvocationExpressionSyntax invocation,
         MemberAccessExpressionSyntax member,
         TypeArgumentListSyntax? typeArguments,
-        List<ArgumentSyntax> arguments,
+        IReadOnlyList<ArgumentSyntax> arguments,
         List<ArgumentSyntax> callerInfo)
     {
         var emitted = arguments.Concat(callerInfo);
@@ -2408,18 +2235,20 @@ internal sealed class ScenarioParser
     /// claim names exactly the value the step receives. Empty when the method declares no roles ⇒ the
     /// emitter inserts nothing.
     /// </summary>
-    private List<ResourceRoleClaim> BuildResourceClaims(
+    private static List<ResourceRoleClaim> BuildResourceClaims(
+        StepFacts facts,
         SeparatedSyntaxList<ArgumentSyntax> written,
         IMethodSymbol method,
         bool hasResult,
-        List<ArgumentSyntax> lowered)
+        IReadOnlyList<ArgumentSyntax> lowered,
+        bool listsParams)
     {
         var claims = new List<ResourceRoleClaim>();
 
-        // The lowered argument bound to the parameter at `position`, or null when the call left it out.
-        ExpressionSyntax? ArgumentFor(string parameterName, int position)
-            => CallArguments.IndexOf(written, parameterName, position) is var i and >= 0
-                ? ResourceArgumentValue(method.Parameters[position], lowered[i].Expression.WithoutTrivia())
+        // What the parameter receives, or null when the call left it out.
+        ExpressionSyntax? ArgumentFor(IParameterSymbol parameter)
+            => CallArguments.ValueOf(parameter, written, lowered, listsParams) is { } value
+                ? ResourceArgumentValue(parameter, value)
                 : null;
 
         // A producer's lineage target: Subject.Return is the step's own value; a parameter name is
@@ -2431,20 +2260,12 @@ internal sealed class ScenarioParser
                 return ReturnValue;
             }
 
-            for (var i = 0; i < method.Parameters.Length; i++)
-            {
-                if (method.Parameters[i].Name == name)
-                {
-                    return ArgumentFor(name, i);
-                }
-            }
-
-            return null;
+            return method.Parameters.FirstOrDefault(parameter => parameter.Name == name) is { } named ? ArgumentFor(named) : null;
         }
 
         // Actions and links are independent operations. Links carry both endpoint expressions;
         // the emitter defers a return-owned link until the call has produced its source value.
-        var relationships = RelationshipReader.Read(method, _model.Compilation).Relationships;
+        var relationships = facts.Relationships;
         void EmitLinks(string source, ExpressionSyntax subjectExpression)
         {
             foreach (var relation in relationships.Where(r => r.Source == source))
@@ -2462,13 +2283,12 @@ internal sealed class ScenarioParser
         for (var p = 0; p < method.Parameters.Length; p++)
         {
             var parameter = method.Parameters[p];
-            var role = AttributeReader.ParameterRole(parameter);
-            if (role is null)
+            if (facts.ParameterActions[p] is not { } action)
             {
                 continue;
             }
 
-            if (ArgumentFor(parameter.Name, p) is not { } expression)
+            if (ArgumentFor(parameter) is not { } expression)
             {
                 // The call left the parameter out. Only a key with a string default still names a
                 // resource the step touches; a null default, like the trailing ScenarioContext, names
@@ -2482,12 +2302,12 @@ internal sealed class ScenarioParser
                     parameter, LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(defaultKey)));
             }
 
-            claims.Add(new ResourceRoleClaim(role, expression, IsReturn: false) { Action = AttributeReader.ParameterAction(parameter) is { AttributeIdentity: not null } action ? action : null });
+            claims.Add(new ResourceRoleClaim(action.Effect, expression, IsReturn: false) { Action = action.AttributeIdentity is null ? null : action });
         }
 
-        if (hasResult && AttributeReader.ReturnRole(method) is { } returnRole)
+        if (hasResult && facts.ReturnAction is { } returned)
         {
-            claims.Add(new ResourceRoleClaim(returnRole, ReturnValue, IsReturn: true) { Action = AttributeReader.ReturnAction(method) is { AttributeIdentity: not null } action ? action : null });
+            claims.Add(new ResourceRoleClaim(returned.Effect, ReturnValue, IsReturn: true) { Action = returned.AttributeIdentity is null ? null : returned });
         }
 
         foreach (var source in relationships.Select(r => r.Source).Distinct())

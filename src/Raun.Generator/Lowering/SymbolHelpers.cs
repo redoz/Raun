@@ -113,6 +113,13 @@ internal static class SymbolHelpers
         _ => null,
     };
 
+    public static bool ContainsAnonymousType(ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol named => named.IsAnonymousType || named.TypeArguments.Any(ContainsAnonymousType),
+        IArrayTypeSymbol array => ContainsAnonymousType(array.ElementType),
+        _ => false,
+    };
+
     /// <summary>Unwraps Task/ValueTask return types; out result type is null when there is none.</summary>
     public static bool TryUnwrapReturn(ITypeSymbol returnType, out ITypeSymbol? resultType)
     {

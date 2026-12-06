@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -32,15 +32,14 @@ internal readonly record struct ParallelAccess(
         {
             var parameter = method.Parameters[p];
             var verb = AttributeReader.ParameterRole(parameter);
-            var index = CallArguments.IndexOf(written, parameter.Name, p);
-            if (verb is null || index < 0)
+            if (verb is null)
             {
                 continue;
             }
 
             // Mirrors ResourceEffect.ToLockMode in the runtime assembly: Create/Update/Delete exclude, the rest share.
             var exclusive = verb is "Create" or "Update" or "Delete";
-            foreach (var read in lowering.Arguments[index].Reads)
+            foreach (var read in CallArguments.IndicesOf(written, parameter).SelectMany(index => lowering.Arguments[index].Reads))
             {
                 accesses.Add(new ParallelAccess(read.Local, verb, exclusive, operation, read.Node));
             }
