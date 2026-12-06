@@ -83,6 +83,36 @@ internal static class SymbolHelpers
         return null;
     }
 
+    /// <summary>Whether code elsewhere in the assembly — the generated file — can name the symbol:
+    /// neither it nor any type containing it is private, protected or file-local. Type arguments are
+    /// not checked here; <see cref="WhyUnnameable"/> does.</summary>
+    public static bool IsReachable(ISymbol symbol)
+    {
+        for (var current = symbol; current is not null and not INamespaceSymbol; current = current.ContainingSymbol)
+        {
+            if (current is INamedTypeSymbol { IsFileLocal: true }
+                || current.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected
+                    or Accessibility.ProtectedAndInternal)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Why generated code cannot spell <paramref name="type"/>, or null when it can. It reads
+    /// after the type's user: "returns …".</summary>
+    public static string? WhyUnnameable(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => WhyUnnameable(array.ElementType),
+        INamedTypeSymbol { IsAnonymousType: true } => "an anonymous type, which generated code cannot name; use a record or a tuple",
+        INamedTypeSymbol named when !IsReachable(named) => "'" + named.Name + "', which is not visible outside its type or file, and generated code has to name it; make it internal",
+        INamedTypeSymbol named => named.TypeArguments.Select(WhyUnnameable).FirstOrDefault(why => why is not null)
+            ?? (named.ContainingType is { } container ? WhyUnnameable(container) : null),
+        _ => null,
+    };
+
     /// <summary>Unwraps Task/ValueTask return types; out result type is null when there is none.</summary>
     public static bool TryUnwrapReturn(ITypeSymbol returnType, out ITypeSymbol? resultType)
     {

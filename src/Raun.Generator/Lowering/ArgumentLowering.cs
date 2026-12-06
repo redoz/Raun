@@ -81,7 +81,7 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
         "it is an instance member, and the step runs in static generated code; make it static";
 
     private const string Unreachable =
-        "it is not visible outside its type, and the step runs in generated code; make it internal";
+        "it is not visible outside its type or file, and the step runs in generated code; make it internal";
 
     private const string Await =
         "an argument is evaluated when its step starts and cannot await; do the asynchronous work inside a step";
@@ -161,7 +161,7 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
         // a private member reached through a qualifier is as unreachable as one named directly.
         if (IsBoundByContext(node))
         {
-            return IsTypeOrMember(symbol) && !IsReachable(symbol) ? Violate(node, Unreachable) : name;
+            return IsTypeOrMember(symbol) && !SymbolHelpers.IsReachable(symbol) && !IsInUnreachableType(node) ? Violate(node, Unreachable) : name;
         }
 
         if (_stepValue(symbol) is { } value)
@@ -193,7 +193,7 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
             IParameterSymbol => Violate(node, ScenarioParameter),
             IMethodSymbol { MethodKind: MethodKind.LocalFunction } => Violate(node, LocalFunction),
             INamespaceSymbol ns => TypeSyntaxFactory.GlobalNamespaceName(ns).WithTriviaFrom(node),
-            ITypeSymbol type => IsReachable(type)
+            ITypeSymbol type => SymbolHelpers.IsReachable(type)
                 ? (name is GenericNameSyntax && type is INamedTypeSymbol named
                     ? TypeSyntaxFactory.Qualify(named, name.WithoutTrivia())
                     : TypeSyntaxFactory.From(type)).WithTriviaFrom(node)
@@ -201,6 +201,21 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
             _ when IsTypeOrMember(symbol) => QualifyMember(node, symbol, name),
             _ => name,
         };
+    }
+
+    /// <summary>True for a member written after the name of a type that is itself out of reach, which
+    /// is reported where the type is named.</summary>
+    private bool IsInUnreachableType(SimpleNameSyntax member)
+    {
+        var qualifier = member.Parent switch
+        {
+            MemberAccessExpressionSyntax access => access.Expression,
+            QualifiedNameSyntax qualified => qualified.Left,
+            _ => null,
+        };
+        return qualifier is not null
+            && _model.GetSymbolInfo(qualifier).Symbol is ITypeSymbol type
+            && !SymbolHelpers.IsReachable(type);
     }
 
     private static bool IsTypeOrMember(ISymbol symbol)
@@ -395,7 +410,7 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
             return Violate(node, InstanceMember);
         }
 
-        if (!IsReachable(member))
+        if (!SymbolHelpers.IsReachable(member))
         {
             return Violate(node, Unreachable);
         }
@@ -405,23 +420,6 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
                 TypeSyntaxFactory.From(member.ContainingType),
                 name.WithoutTrivia())
             .WithTriviaFrom(node);
-    }
-
-    /// <summary>Whether code elsewhere in the assembly — the generated file — can name the symbol:
-    /// neither it nor any type containing it is private or protected. Type arguments are not checked
-    /// here: every one the scenario spelled is a name of its own, visited and checked on its own.</summary>
-    private static bool IsReachable(ISymbol symbol)
-    {
-        for (var current = symbol; current is not null and not INamespaceSymbol; current = current.ContainingSymbol)
-        {
-            if (current.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected
-                or Accessibility.ProtectedAndInternal)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private SyntaxNode Violate(SyntaxNode node, string reason) => Violate(node, node.ToString(), reason);

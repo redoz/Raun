@@ -197,6 +197,12 @@ internal sealed class ScenarioParser
             return null;
         }
 
+        if (WhyClassDoesNotFit(_world) is { } reason)
+        {
+            Report(Descriptors.ScenarioClassShape, _syntax.Identifier.GetLocation(), methodFullName, reason);
+            return null;
+        }
+
         if (_method.IsStatic)
         {
             Report(
@@ -299,6 +305,23 @@ internal sealed class ScenarioParser
                 .ToList(),
             Tags = tags,
         };
+    }
+
+    /// <summary>The generated code names the scenario's class and its world, and runs the scenario
+    /// without calling its method, so nothing could supply a type argument.</summary>
+    private string? WhyClassDoesNotFit(ITypeSymbol world)
+    {
+        for (ISymbol? symbol = _method; symbol is IMethodSymbol or INamedTypeSymbol; symbol = symbol.ContainingType)
+        {
+            if (symbol is IMethodSymbol { Arity: > 0 } or INamedTypeSymbol { Arity: > 0 })
+            {
+                return "uses the type parameters of '" + symbol.Name + "', and nothing supplies them; make it non-generic";
+            }
+        }
+
+        return SymbolHelpers.WhyUnnameable(_method.ContainingType) is { } unnameable
+            ? "is declared in " + unnameable
+            : SymbolHelpers.WhyUnnameable(world) is { } unnameableWorld ? "has the world " + unnameableWorld : null;
     }
 
     private void Report(DiagnosticDescriptor descriptor, Location location, params string[] arguments)
@@ -523,7 +546,7 @@ internal sealed class ScenarioParser
             Report(Descriptors.InvalidCondition, statement.Expression, WhyNotAStepCondition(statement.Expression));
         }
 
-        var ok = call is { ResultType: not null };
+        var ok = call is { ResultType: { } governing } && CanRead(governing, statement.Expression);
 
         // Lower every section's labels; collect the step outputs their when-clauses read.
         var sections = new List<SwitchSectionSyntax>();
@@ -670,7 +693,7 @@ internal sealed class ScenarioParser
                 return null;
             }
 
-            if (LowerPattern(tested, condition) is not { } pattern)
+            if (!CanRead(testedCall.ResultType, condition) || LowerPattern(tested, condition) is not { } pattern)
             {
                 return null;
             }
@@ -702,6 +725,11 @@ internal sealed class ScenarioParser
         if (call.ResultType is null)
         {
             Report(Descriptors.InvalidCondition, condition, NoResultReason(call));
+            return null;
+        }
+
+        if (!CanRead(call.ResultType, condition))
+        {
             return null;
         }
 
@@ -1374,6 +1402,11 @@ internal sealed class ScenarioParser
             return true;
         }
 
+        if (!CanRead(produced, step))
+        {
+            return false;
+        }
+
         var conversion = _model.Compilation.ClassifyConversion(produced, local.Type);
         if (conversion.IsIdentity)
         {
@@ -1392,6 +1425,19 @@ internal sealed class ScenarioParser
 
         _readAsDeclared.Add(local);
         return true;
+    }
+
+    /// <summary>Whether generated code can read a step's result back, which takes the name of its type.
+    /// Reports why when it cannot. A result nothing reads needs no name.</summary>
+    private bool CanRead(ITypeSymbol result, SyntaxNode step)
+    {
+        if (SymbolHelpers.WhyUnnameable(result) is not { } why)
+        {
+            return true;
+        }
+
+        Refuse(step, "The step's result is read here, and it is " + why);
+        return false;
     }
 
     /// <summary><see cref="CanHold"/> for the one local of an array group, whose value is an array of
@@ -1875,6 +1921,12 @@ internal sealed class ScenarioParser
             return null;
         }
 
+        if (SymbolHelpers.WhyUnnameable(receiverType) is { } unnameable)
+        {
+            Report(Descriptors.UnfollowableStepReceiver, member.Expression, receiverText, "it returns " + unnameable);
+            return null;
+        }
+
         // Scope.Steps<T>() on the Setup node's output.
         var receiver = InvocationExpression(
                 MemberAccessExpression(
@@ -2128,6 +2180,11 @@ internal sealed class ScenarioParser
         AddUses(method.GetAttributes());
 
         var (template, titleExpr, completedTitleExpr) = DisplayNameBuilder.Build(_model, method, written, titleArguments, expressions);
+        if (completedTitleExpr is not null)
+        {
+            CanRead(resultType!, invocation);
+        }
+
         var needsCapture = ReadsCapturedArguments(titleExpr)
             || resourceClaims.Any(claim => ReadsCapturedArguments(claim.Expression)
                 || claim.SubjectExpressions.Any(ReadsCapturedArguments));

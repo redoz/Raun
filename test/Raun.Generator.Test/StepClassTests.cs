@@ -602,6 +602,44 @@ public class StepClassTests
         Assert.DoesNotContain(diagnostics, d => d.Id == "RAUN019");
     }
 
+    public static TheoryData<string, string, string> UnnameableShapes => new()
+    {
+        { "file sealed class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.A(); } }", "RAUN020", "is declared in 'S', which is not visible outside its type or file" },
+        { "public class Outer { private sealed class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.A(); } } }", "RAUN020", "is declared in 'S'" },
+        { "public class S<T> : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.A(); } }", "RAUN020", "type parameters of 'S'" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M<T>() { await Given.A(); } }", "RAUN020", "type parameters of 'M'" },
+        { "public class S : Scenarios { private P Given => Steps<P>(); private sealed class P : Given { public Task A() => Task.CompletedTask; } [Scenario] public async Task M() { await Given.A(); } }", "RAUN019", "'P', which is not visible outside its type or file" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { var r = await Given.Map(i => new { X = i }); await Given.Map(i => r.X); } }", "RAUN017", "an anonymous type, which generated code cannot name" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { var r = await new[] { Given.Map(i => new { X = i }) }; } }", "RAUN017", "an anonymous type" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { if (await Given.Map(i => new { X = i }) is { X: 1 }) { await Given.A(); } } }", "RAUN017", "an anonymous type" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { switch (await Given.Map(i => new { X = i })) { case { X: 1 }: await Given.A(); break; } } }", "RAUN017", "an anonymous type" },
+        { "public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.Shown(i => new { X = i }); } }", "RAUN017", "an anonymous type" },
+        { "file static class Hidden { public static int Value => 1; } public class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.Map(i => Hidden.Value); } }", "RAUN007", "not visible outside its type or file" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnnameableShapes))]
+    public async Task What_generated_code_cannot_name_is_reported_once_instead_of_failing_to_compile(string declarations, string id, string reason)
+    {
+        const string Steps = """
+            using System; using System.Threading.Tasks; using Raun;
+            namespace Unnameable;
+            public sealed class G : Given
+            {
+                public Task A() => Task.CompletedTask;
+                public Task<T> Map<T>(Func<int, T> map) => Task.FromResult(map(1));
+                [StepName("shown {$return}")] public Task<T> Shown<T>(Func<int, T> map) => Task.FromResult(map(1));
+            }
+
+            """;
+
+        var diagnostic = Assert.Single(await GeneratorHarness.DiagnoseAsync(Steps + declarations, requireCompilable: true));
+
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Contains(reason, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(GeneratorHarness.Run(Steps + declarations).EmitDiagnostics);
+    }
+
     [Fact]
     public async Task RAUN020_for_a_static_scenario_in_a_scenarios_class()
     {

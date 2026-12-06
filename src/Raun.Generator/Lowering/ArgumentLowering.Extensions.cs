@@ -48,7 +48,7 @@ internal sealed partial class ArgumentLowering
         var (written, name) = node.Expression is MemberAccessExpressionSyntax member
             ? (member.Expression, member.Name)
             : (null, ((MemberBindingExpressionSyntax)node.Expression).Name);
-        if (!IsReachable(implementation))
+        if (!SymbolHelpers.IsReachable(implementation))
         {
             return (ExpressionSyntax)Violate(name, Unreachable);
         }
@@ -75,7 +75,7 @@ internal sealed partial class ArgumentLowering
     {
         if (_model.GetSymbolInfo(node).Symbol is not IPropertySymbol property
             || ExtensionImplementation(property) is not { } getter
-            || !IsReachable(getter)
+            || !SymbolHelpers.IsReachable(getter)
             || IsWriteTarget(node))
         {
             return null;

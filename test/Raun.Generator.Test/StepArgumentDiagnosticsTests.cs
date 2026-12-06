@@ -16,12 +16,12 @@ public class StepArgumentDiagnosticsTests
     [InlineData("await Then.Equal(setup.Existing[0] = \"x\", null);", "setup.Existing[0]", "must not change a step's result")]
     [InlineData("await Then.Equal(setup.Existing[0] += \"x\", null);", "setup.Existing[0]", "must not change a step's result")]
     [InlineData("await Then.Equal(System.Threading.Interlocked.Exchange(ref setup.Existing[0], \"x\"), null);", "setup.Existing[0]", "must not change a step's result")]
-    [InlineData("await Then.Equal(new System.Collections.Generic.List<HiddenType>(), null);", "HiddenType", "not visible outside its type")]
-    [InlineData("await Then.Satisfies<HiddenType>(null!, _ => true);", "HiddenType", "not visible outside its type")]
-    [InlineData("await Then.Equal(Hidden, null);", "Hidden", "not visible outside its type")]
-    [InlineData("await Then.Equal(HiddenConstant, null);", "HiddenConstant", "not visible outside its type")]
-    [InlineData("await Then.Equal(RefusedScenarios.HiddenConstant, null);", "HiddenConstant", "not visible outside its type")]
-    [InlineData("await Then.Equal(new HiddenType(), null);", "HiddenType", "not visible outside its type")]
+    [InlineData("await Then.Equal(new System.Collections.Generic.List<HiddenType>(), null);", "HiddenType", "not visible outside its type or file")]
+    [InlineData("await Then.Satisfies<HiddenType>(null!, _ => true);", "HiddenType", "not visible outside its type or file")]
+    [InlineData("await Then.Equal(Hidden, null);", "Hidden", "not visible outside its type or file")]
+    [InlineData("await Then.Equal(HiddenConstant, null);", "HiddenConstant", "not visible outside its type or file")]
+    [InlineData("await Then.Equal(RefusedScenarios.HiddenConstant, null);", "HiddenConstant", "not visible outside its type or file")]
+    [InlineData("await Then.Equal(new HiddenType(), null);", "HiddenType", "not visible outside its type or file")]
 
     public async Task A_refused_argument_is_reported_once_where_it_is_written_with_the_reason(
         string statement, string offending, string reason)
