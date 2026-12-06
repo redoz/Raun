@@ -113,7 +113,7 @@ test('the flow fills its pane at 1:1, keeping body text size, and follows the sp
   expectNear(after.svgWidth, after.figureWidth, { within: 1 }, 'the flow follows the splitter');
 });
 
-test('arrow keys walk down to a method, which shows its source instead of the flow', async ({ openReport, page }) => {
+test('arrow keys walk down to a method with its own flow and file review', async ({ openReport, page }) => {
   await openCoverage(openReport);
 
   await rows(page).first().focus();
@@ -126,7 +126,8 @@ test('arrow keys walk down to a method, which shows its source instead of the fl
   }
 
   await expect(selectedRow(page)).toHaveAttribute('aria-level', '5');
-  await expect(flowFigure(page)).toHaveCount(0);
+  await expect(flowFigure(page)).toBeVisible();
+  await expect(page.locator('.coverage-review-file summary').first()).toBeVisible();
   expect(await page.locator('.coverage-source-line').count(), 'method source is rendered').toBeGreaterThan(0);
   expect(await page.locator('[class^="coverage-execution-"]').count(), 'execution evidence is marked').toBeGreaterThan(
     0,

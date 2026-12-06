@@ -416,9 +416,6 @@
   .coverage-preview{min-width:0}
   .coverage-preview-content{max-height:500px;overflow:auto}
   .coverage-preview-name{font:12px var(--mono);overflow-wrap:anywhere;margin:18px 0 10px}
-  .coverage-snippet-choices{display:flex;gap:6px;flex-wrap:wrap;max-height:70px;overflow:auto}
-  .coverage-snippet-choice{font:11px var(--mono);padding:5px 8px;background:none;color:var(--muted);border:1px solid var(--border);cursor:pointer}
-  .coverage-snippet-choice[aria-pressed="true"]{color:var(--ink);border-color:var(--border-strong)}
   .coverage-preview .coverage-source{margin:10px 0}
   .coverage-preview .coverage-source-code{max-height:400px}
   .coverage-source{margin:18px 0}
@@ -514,7 +511,6 @@
   .coverage-preview .coverage-review-file .coverage-source-code{overflow-x:auto;content-visibility:auto;contain-intrinsic-size:auto 100px}
   .coverage-family{font-size:13px;font-weight:600;color:var(--ink);margin:0 0 6px}
   .coverage-preview-name{font:600 13px var(--mono);margin:0 0 10px}
-  .coverage-snippet-choices{flex:none;max-height:64px;margin-bottom:10px}
   .coverage-preview-content{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}
   .coverage-preview .coverage-source{margin:0}
   .coverage-preview .coverage-source-code{max-height:none;overflow:visible;border:0;margin:0}
@@ -1338,7 +1334,7 @@
       return !band || coverageFlow(node.categories).links.some(link=>link.from===band.from && link.key===band.key);
     }
     function buildCoverageScope(node,onSelectBand,band,overview){
-      overview.replaceChildren(coverageText("h3","coverage-preview-name",node.name),buildCoverageFlow(node.categories,onSelectBand,band));
+      overview.replaceChildren(coverageText("h3","coverage-preview-name",node.level==="method" ? coverageMethodName(node) : node.name),buildCoverageFlow(node.categories,onSelectBand,band));
     }
     function matchesCoverageBand(source,band){
       return !band || (source.branches || []).some(branch=>"kind:"+branch.category===band.from && branch.outcome===band.key);
@@ -1402,23 +1398,6 @@
         review.appendChild(section);
       }
       return review;
-    }
-    function buildCoverageMethod(method, pane, sizes, band, findStatements){
-      const sources=(method.sources || []).filter(source=>matchesCoverageBand(source,band));
-      pane.replaceChildren(coverageText("h3","coverage-preview-name",coverageMethodName(method)));
-      const choices=el("div","coverage-snippet-choices"), content=el("div","coverage-preview-content");
-      const choose=(source,choice)=>{
-        sizes.source=source;
-        for (const item of choices.children) item.setAttribute("aria-pressed",String(item===choice));
-        content.replaceChildren(buildCoverageSource(source ? [source] : [],band,findStatements));
-      };
-      pane.appendChild(choices);pane.appendChild(content);
-      for (const source of sources){
-        const choice=coverageText("button","coverage-snippet-choice",source.path.split(/[\\/]/).pop()+":"+coverageSourceLine(source,band));
-        choice.type="button";choice.addEventListener("click",()=>choose(source,choice));choices.appendChild(choice);
-      }
-      const chosen=Math.max(0,sources.indexOf(sizes.source));
-      choose(sources[chosen],choices.children[chosen]);
     }
     function coverageRowTitle(node){
       const lines=node.level==="method" ? [node.signature] : [];
@@ -1638,12 +1617,8 @@
       };
       const select=node=>{
         selected=node;
-        if(node.level==="method"){
-          overview.replaceChildren();buildCoverageMethod(node,pane,sizes,band,source=>statementLines(statementIndex,node.assembly,source));
-        }else{
-          buildCoverageScope(node,chooseBand,band,overview);
-          pane.replaceChildren(buildScopeReview(node,band,statementIndex));
-        }
+        buildCoverageScope(node,chooseBand,band,overview);
+        pane.replaceChildren(buildScopeReview(node,band,statementIndex));
         pane.scrollTop=0;
       };
       const chooseBand=next=>{

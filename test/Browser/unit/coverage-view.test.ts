@@ -558,8 +558,8 @@ function clearFilter(view: FakeElement): void {
   ).dispatch('click');
 }
 
-const snippetChoices = (view: FakeElement): string[] =>
-  withClass(descendantsOf(view), 'coverage-snippet-choice').map((node) => node.textContent);
+const reviewedLines = (view: FakeElement): string[] =>
+  descendantsOf(view).flatMap((node) => node.attributes['data-source-line'] ?? []);
 
 // ---- the run header ----
 
@@ -915,7 +915,7 @@ test('the tree width splitter writes the grid property and survives tree changes
 
 // ---- the branch flow and filtering by band ----
 
-test('a selected scope shows its branch flow and a selected method does not', () => {
+test('the flow follows the selected scope down to an individual method', () => {
   const view = treeView();
   const charts = (): FakeElement[] => descendantsOf(view).filter((node) => node.tag === 'svg');
   assert.equal(charts().length, 1);
@@ -925,7 +925,8 @@ test('a selected scope shows its branch flow and a selected method does not', ()
   assert.match(charts()[0].attributes['aria-label'] ?? '', /Argument checks: 3\. Logic: 7/);
   toggleRows(view, 'Alpha', 'A', 'Worker');
   select(view, 'Run(…)');
-  assert.equal(charts().length, 0);
+  assert.equal(charts().length, 1);
+  assert.match(charts()[0].attributes['aria-label'] ?? '', /Logic: 2/);
 });
 
 /** Is the "filtered by" notice above the tree showing `label`? */
@@ -990,7 +991,7 @@ test('under a band a method shows only the snippets with branches in that band',
   );
   toggleRows(view, 'Api', 'N', 'C');
   select(view, 'Large()');
-  assert.deepEqual(snippetChoices(view), ['C.cs:20']);
+  assert.deepEqual(reviewedLines(view), ['20']);
   assert.ok(descendantsOf(view).some((node) => node.className === 'coverage-branch-match'));
 });
 
@@ -1007,7 +1008,7 @@ test('a partly covered band filters methods and snippets by the branch outcome',
   band(view, 'Logic → Partly covered').dispatch('click');
   toggleRows(view, 'Api', 'N', 'C');
   select(view, 'Mixed()');
-  assert.deepEqual(snippetChoices(view), ['C.cs:20']);
+  assert.deepEqual(reviewedLines(view), ['20']);
 
   // In the source pane, only the line with a partly covered branch matches the band.
   const twoLines = source({
@@ -1149,7 +1150,7 @@ test('method source is rendered as safe text with line numbers and branch marks'
   );
 });
 
-test('snippet choices switch one source pane and the choice survives reselecting the method', () => {
+test('a method uses the same file review and shows all its excerpts together', () => {
   const categories = (count: number): ReportCoverageCategory[] => logic({ inventory: count, uncovered: count });
   const view = singleTypeView(categories(3), [
     method('N.C.Small()', categories(1), [snippet('if (small) Skip();', 10, 'uncovered')]),
@@ -1164,16 +1165,12 @@ test('snippet choices switch one source pane and the choice survives reselecting
 
   toggleRows(view, 'Api', 'N', 'C');
   select(view, 'Large()');
-  assert.equal(sourcePaneCount(), 1);
+  assert.equal(withClass(nodes(), 'coverage-review-file').length, 1);
+  assert.equal(sourcePaneCount(), 2);
+  assert.deepEqual(reviewedLines(view), ['20', '30']);
   assert.match(shownCode(), /large/);
-  assert.doesNotMatch(shownCode(), /other|small/);
-
-  required(
-    nodes().find((node) => node.className === 'coverage-snippet-choice' && node.textContent.includes(':30')),
-    'the snippet choice for line 30',
-  ).dispatch('click');
   assert.match(shownCode(), /other/);
-  assert.doesNotMatch(shownCode(), /large/);
+  assert.doesNotMatch(shownCode(), /small/);
 
   select(view, 'Small()');
   assert.match(shownCode(), /small/);
