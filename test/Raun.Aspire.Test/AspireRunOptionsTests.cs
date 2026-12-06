@@ -51,6 +51,17 @@ public class AspireRunOptionsTests
     }
 
     [Fact]
+    public void Every_setting_of_a_plain_suite_can_be_set_for_an_Aspire_one()
+    {
+        var options = new AspireRunOptions();
+
+        options.Run.CleanupTimeout = TimeSpan.FromMinutes(2);
+        options.Run.CancellationGracePeriod = TimeSpan.Zero;
+
+        Assert.Equal(new Raun.Mtp.RaunTestOptions { CleanupTimeout = TimeSpan.FromMinutes(2), CancellationGracePeriod = TimeSpan.Zero }, options.Run);
+    }
+
+    [Fact]
     public void No_session_preflight_means_no_callback()
     {
         Assert.Null(new AspireRunOptions().SessionPreflightCallback);

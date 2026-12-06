@@ -50,7 +50,7 @@ public sealed record ImportResult(int Count);
 // Inside a step, Context is the running step's ScenarioContext, never null.
 //
 // Each step authors how long it "took" via Context.SimulateElapsed — under the showcase's
-// simulated-time scheduler (Program.cs opts in with simulateTime: true) this advances the step's own
+// simulated-time scheduler (Program.cs opts in with SimulateTime = true) this advances the step's own
 // clock with no real waiting, so the HTML report's Gantt shows realistic, overlapping bars. On a real
 // run the same calls are inert no-ops. The durations are deliberately VARIED and easy to tweak;
 // parallel siblings (independent arrange steps, bulk imports) overlap, and the booking scenarios run

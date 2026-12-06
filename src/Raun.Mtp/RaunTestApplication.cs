@@ -12,7 +12,7 @@ namespace Raun.Mtp;
 /// <remarks>
 /// <para>
 /// This is the escape-hatch API. By default the Raun source generator emits a <c>Program.cs</c>
-/// whose <c>Main</c> calls <see cref="RunAsync(string[], Action{ITestApplicationBuilder}?, bool, IServiceProvider?, Func{ScenarioContext,Task}?, Func{ScenarioContext,Task}?, int, int, TestGranularity?)"/>, giving
+/// whose <c>Main</c> calls <see cref="RunAsync"/>, giving
 /// "just add the package" UX. Setting the MSBuild property <c>&lt;RaunGenerateProgram&gt;false&lt;/RaunGenerateProgram&gt;</c>
 /// suppresses that emission so a consumer can write their own <c>Program.cs</c> and call this method
 /// directly, taking full control of the host (custom MTP extensions, builder configuration, etc.)
@@ -26,16 +26,9 @@ public static class RaunTestApplication
     /// and runs it.
     /// </summary>
     /// <param name="args">The command-line arguments passed to the test executable.</param>
-    /// <param name="configure">
-    /// Optional callback to configure the <see cref="ITestApplicationBuilder"/> before the framework
-    /// is registered (e.g. to add custom extensions). May be <see langword="null"/>.
-    /// </param>
-    /// <param name="simulateTime">
-    /// Sample-local opt-in: when <see langword="true"/>, the registered <see cref="RaunTestFramework"/>
-    /// runs scenarios on a deterministic simulated timeline (durations driven from step bodies via
-    /// <c>ScenarioContext.SimulateElapsed</c>, no real waiting). Defaults to <see langword="false"/>, so
-    /// the source-generated <c>Program</c> (which calls the 2-arg form) leaves production runs on real
-    /// timing.
+    /// <param name="options">
+    /// The suite's settings: parallelism, deadlines, simulated time and what it reports as one test.
+    /// The command line overrides them per run. <see langword="null"/> means the defaults.
     /// </param>
     /// <param name="services">
     /// The consumer's own service provider, surfaced to step bodies as <c>ctx.Services</c> (scoped
@@ -56,34 +49,20 @@ public static class RaunTestApplication
     /// state. It runs inside the session's <c>Preflight</c> node, so a failure skips that session's
     /// scenarios only; the next session runs it again.
     /// </param>
-    /// <param name="maxParallelScenarios">
-    /// The suite's default degree of scenario parallelism: how many scenarios may run at once.
-    /// <c>0</c> (the default) means the processor count; <c>1</c> runs scenarios one after another.
-    /// <c>--max-parallel-scenarios &lt;n&gt;</c> overrides it per run. The separate step limit controls concurrency within each scenario. Scenarios that contend for the same thing declare it with <c>[Uses&lt;T&gt;]</c>.
-    /// </param>
-    /// <param name="maxParallelSteps">Maximum active steps per scenario; 0 means unbounded. --max-parallel-steps overrides this code default.</param>
-    /// <param name="testGranularity">
-    /// What the suite reports as one test: every step (<see cref="TestGranularity.Step"/>) or every
-    /// scenario (<see cref="TestGranularity.Scenario"/>). <see langword="null"/> (the default) decides
-    /// automatically: one test per step, except under Stryker.NET, which runs every test on its own —
-    /// there a scenario is one test, so its steps run once instead of once per later step. Setting
-    /// the environment variable <c>RAUN_TEST_GRANULARITY</c> to <c>step</c> or <c>scenario</c>
-    /// overrides this for a single run.
+    /// <param name="configure">
+    /// Optional callback to configure the <see cref="ITestApplicationBuilder"/> before the framework
+    /// is registered (e.g. to add custom extensions). May be <see langword="null"/>.
     /// </param>
     /// <returns>The process exit code to return from <c>Main</c>.</returns>
     public static async Task<int> RunAsync(
         string[] args,
-        Action<ITestApplicationBuilder>? configure = null,
-        bool simulateTime = false,
+        RaunTestOptions? options = null,
         IServiceProvider? services = null,
         Func<ScenarioContext, Task>? preflight = null,
         Func<ScenarioContext, Task>? sessionPreflight = null,
-        int maxParallelScenarios = 0,
-        int maxParallelSteps = 0,
-        TestGranularity? testGranularity = null)
+        Action<ITestApplicationBuilder>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(args);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxParallelSteps);
 
         var builder = await TestApplication.CreateBuilderAsync(args).ConfigureAwait(false);
 
@@ -116,7 +95,7 @@ public static class RaunTestApplication
                 new RaunBannerCapability(),
                 new RaunGracefulStopCapability(stopRelay)),
             (_, serviceProvider) => new RaunTestFramework(
-                serviceProvider, simulateTime, services, preflightNode, maxParallelScenarios, stopRelay, coverage, maxParallelSteps, testGranularity));
+                serviceProvider, options, services, preflightNode, stopRelay, coverage));
 
         using var app = await builder.BuildAsync().ConfigureAwait(false);
         var exitCode = await app.RunAsync().ConfigureAwait(false);

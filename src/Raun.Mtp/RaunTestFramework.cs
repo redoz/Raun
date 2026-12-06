@@ -47,9 +47,7 @@ internal sealed class RaunTestFramework :
     private readonly IServiceProvider _services;
     private readonly IServiceProvider? _userServices;
     private readonly Func<ScenarioContext, Task>? _preflight;
-    private readonly bool _simulateTime;
-    private readonly int _maxParallelScenarios;
-    private readonly int _maxParallelSteps;
+    private readonly RaunTestOptions _options;
     private readonly RunStopRelay? _stopRelay;
     private readonly IRaunCoverageIntegration? _coverage;
 
@@ -60,34 +58,28 @@ internal sealed class RaunTestFramework :
     /// configuration, logger factory); <paramref name="userServices"/> is what reaches step bodies as
     /// <c>ctx.Services</c>. Keeping them apart is deliberate: steps must not be able to resolve
     /// platform internals. <paramref name="preflight"/> runs once before any scenario and is reported
-    /// as its own node. The parallelism limits are the suite's defaults (<c>0</c> = processor count
-    /// for scenarios, unlimited for steps), which the command line overrides per run.
+    /// as its own node. <paramref name="options"/> are the suite's settings, which the command line
+    /// overrides per run.
     /// <paramref name="stopRelay"/> lets <c>--maximum-failed-tests</c> stop the run in progress from
     /// admitting further scenarios. <paramref name="environment"/> stands in for the process environment.
     /// </summary>
     internal RaunTestFramework(
         IServiceProvider services,
-        bool simulateTime = false,
+        RaunTestOptions? options = null,
         IServiceProvider? userServices = null,
         Func<ScenarioContext, Task>? preflight = null,
-        int maxParallelScenarios = 0,
         RunStopRelay? stopRelay = null,
         IRaunCoverageIntegration? coverage = null,
-        int maxParallelSteps = 0,
-        TestGranularity? testGranularity = null,
         Func<string, string?>? environment = null)
     {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxParallelSteps);
         _services = services;
-        _simulateTime = simulateTime;
+        _options = options ?? new RaunTestOptions();
         _userServices = userServices;
         _preflight = preflight;
-        _maxParallelScenarios = maxParallelScenarios;
         _stopRelay = stopRelay;
         _coverage = coverage;
-        _maxParallelSteps = maxParallelSteps;
-        _granularity = TestGranularityResolver.Resolve(testGranularity, environment ?? Environment.GetEnvironmentVariable);
+        _granularity = TestGranularityResolver.Resolve(_options.TestGranularity, environment ?? Environment.GetEnvironmentVariable);
     }
 
     /// <inheritdoc/>
@@ -313,14 +305,10 @@ internal sealed class RaunTestFramework :
         using var stop = _stopRelay?.Begin();
         var loop = new RunLoop(
             EnumerateRegisteredScenarios,
-            simulateTime: _simulateTime,
+            RunOptionsProvider.Override(_options, _services),
             services: _userServices,
             preflight: _preflight,
-            maxParallelScenarios: ScenarioParallelism.Resolve(_services, _maxParallelScenarios),
-            stopSignal: stop?.Signal,
-            cancellationGracePeriod: CancellationGrace.Resolve(_services),
-            cleanupTimeout: CleanupTimeout.Resolve(_services),
-            maxParallelSteps: StepParallelism.Resolve(_services, _maxParallelSteps));
+            stopSignal: stop?.Signal);
         var runFailures = new List<Exception>();
         var statementCapture = report is null ? null : _coverage?.BeginStatementCapture(report, _services.GetCommandLineOptions().IsOptionSet("trace-coverage"));
         try

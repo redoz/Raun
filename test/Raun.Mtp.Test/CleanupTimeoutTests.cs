@@ -49,14 +49,14 @@ public class CleanupTimeoutTests
     [Fact]
     public void Resolve_returns_the_code_default_without_the_option()
     {
-        Assert.Equal(TimeSpan.FromSeconds(60), CleanupTimeout.Resolve(new OptionsProvider(null)));
+        Assert.Equal(TimeSpan.FromSeconds(7), CleanupTimeout.Resolve(new OptionsProvider(null), codeDefault: TimeSpan.FromSeconds(7)));
     }
 
     [Fact]
     public void Resolve_lets_the_command_line_override_the_code_default()
     {
-        Assert.Equal(TimeSpan.FromMilliseconds(1), CleanupTimeout.Resolve(new OptionsProvider("1")));
-        Assert.Equal(TimeSpan.FromMilliseconds(5000), CleanupTimeout.Resolve(new OptionsProvider("5000")));
+        Assert.Equal(TimeSpan.FromMilliseconds(1), CleanupTimeout.Resolve(new OptionsProvider("1"), codeDefault: TimeSpan.FromSeconds(7)));
+        Assert.Equal(TimeSpan.FromMilliseconds(5000), CleanupTimeout.Resolve(new OptionsProvider("5000"), codeDefault: TimeSpan.FromSeconds(7)));
     }
 
     /// <summary>Stands in for MTP's provider: answers ICommandLineOptions with one optional value for the degree.</summary>

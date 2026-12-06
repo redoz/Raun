@@ -48,14 +48,14 @@ public class CancellationGraceTests
     [Fact]
     public void Resolve_returns_the_code_default_without_the_option()
     {
-        Assert.Equal(TimeSpan.FromSeconds(60), CancellationGrace.Resolve(new OptionsProvider(null)));
+        Assert.Equal(TimeSpan.FromSeconds(7), CancellationGrace.Resolve(new OptionsProvider(null), codeDefault: TimeSpan.FromSeconds(7)));
     }
 
     [Fact]
     public void Resolve_lets_the_command_line_override_the_code_default()
     {
-        Assert.Equal(TimeSpan.FromMilliseconds(1), CancellationGrace.Resolve(new OptionsProvider("1")));
-        Assert.Equal(TimeSpan.Zero, CancellationGrace.Resolve(new OptionsProvider("0")));
+        Assert.Equal(TimeSpan.FromMilliseconds(1), CancellationGrace.Resolve(new OptionsProvider("1"), codeDefault: TimeSpan.FromSeconds(7)));
+        Assert.Equal(TimeSpan.Zero, CancellationGrace.Resolve(new OptionsProvider("0"), codeDefault: TimeSpan.FromSeconds(7)));
     }
 
     /// <summary>Stands in for MTP's provider: answers ICommandLineOptions with one optional value for the degree.</summary>

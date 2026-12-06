@@ -1,5 +1,4 @@
 using Microsoft.Testing.Platform.Services;
-using Raun.Scheduling;
 
 namespace Raun.Mtp;
 
@@ -11,9 +10,9 @@ internal static class CleanupTimeout
     internal static bool TryParse(string[]? arguments, out int milliseconds)
         => CancellationGrace.TryParse(arguments, out milliseconds) && milliseconds > 0;
 
-    internal static TimeSpan Resolve(IServiceProvider services)
+    internal static TimeSpan Resolve(IServiceProvider services, TimeSpan codeDefault)
         => services.GetCommandLineOptions().TryGetOptionArgumentList(Option, out var arguments)
             && TryParse(arguments, out var milliseconds)
             ? TimeSpan.FromMilliseconds(milliseconds)
-            : ScenarioScheduler.DefaultCleanupTimeout;
+            : codeDefault;
 }

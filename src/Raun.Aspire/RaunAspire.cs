@@ -56,6 +56,7 @@ public static class RaunAspire
         return await host.RunAsync(
             () => RaunTestApplication.RunAsync(
                 args,
+                options.Run,
                 configure: builder =>
                 {
                     options.ApplyTestApplication(builder);
@@ -64,10 +65,7 @@ public static class RaunAspire
                 services: provider,
                 preflight: ctx => host.StartAsync(
                     hosted ?? throw new InvalidOperationException("Preflight ran before the test application was configured."), ctx),
-                sessionPreflight: options.SessionPreflightCallback,
-                maxParallelScenarios: options.MaxParallelScenarios,
-                maxParallelSteps: options.MaxParallelSteps,
-                testGranularity: options.TestGranularity),
+                sessionPreflight: options.SessionPreflightCallback),
             provider,
             Console.Error).ConfigureAwait(false);
     }

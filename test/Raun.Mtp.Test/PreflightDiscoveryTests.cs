@@ -25,7 +25,8 @@ public class PreflightDiscoveryTests
         // A --list-tests request must not start containers or migrate a database.
         var invoked = false;
         var framework = new RaunTestFramework(
-            new TestPlatformServices(), simulateTime: false, userServices: null,
+            new TestPlatformServices(),
+            new() { SimulateTime = false }, userServices: null,
             preflight: _ => { invoked = true; return Task.CompletedTask; });
 
         var uid = new Microsoft.Testing.Platform.TestHost.SessionUid("preflight-discover");

@@ -254,7 +254,7 @@ public class RunLoopFrameworkTests
         ScenarioRegistry.Register(method, () => Definition("sim-fw", "sim scenario",
             Node(0, "a", "a", invoke: Elapse(work))));
 
-        var framework = new RaunTestFramework(new TestPlatformServices(), simulateTime: true);
+        var framework = new RaunTestFramework(new TestPlatformServices(), new() { SimulateTime = true });
         var uid = new SessionUid("sim-fw-run");
         await framework.CreateTestSession(uid);
 
@@ -283,7 +283,7 @@ public class RunLoopFrameworkTests
 
         var mtpProvider = new TestPlatformServices();
         var userProvider = new TestPlatformServices();
-        var framework = new RaunTestFramework(mtpProvider, simulateTime: false, userProvider);
+        var framework = new RaunTestFramework(mtpProvider, new() { SimulateTime = false }, userProvider);
         var uid = new SessionUid("di-fw-run");
         await framework.CreateTestSession(uid);
 

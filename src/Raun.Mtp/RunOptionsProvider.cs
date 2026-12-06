@@ -1,18 +1,28 @@
 using Microsoft.Testing.Platform.CommandLine;
 using Microsoft.Testing.Platform.Extensions;
 using Microsoft.Testing.Platform.Extensions.CommandLine;
+using Raun.Running;
 
 namespace Raun.Mtp;
 
 /// <summary>
-/// Registers Raun's run-shaping command-line options with Microsoft.Testing.Platform:
-/// <c>--max-parallel-scenarios &lt;n&gt;</c> overrides the degree the suite set in code
-/// (<c>0</c> = processor count, <c>1</c> = sequential).
+/// Registers Raun's run-shaping command-line options with Microsoft.Testing.Platform. Each overrides
+/// one setting of the suite's <see cref="RunOptions"/> for a single run.
 /// </summary>
 internal sealed class RunOptionsProvider : ICommandLineOptionsProvider
 {
     internal const string MaxParallelStepsOption = "max-parallel-steps";
     internal const string MaxParallelScenariosOption = "max-parallel-scenarios";
+
+    /// <summary>The suite's settings with what the command line says in their place. A copy, so a
+    /// setting without a command-line option comes through as it is.</summary>
+    internal static RunOptions Override(RunOptions options, IServiceProvider services) => options with
+    {
+        MaxParallelScenarios = ScenarioParallelism.Resolve(services, options.MaxParallelScenarios),
+        MaxParallelSteps = StepParallelism.Resolve(services, options.MaxParallelSteps),
+        CancellationGracePeriod = CancellationGrace.Resolve(services, options.CancellationGracePeriod),
+        CleanupTimeout = CleanupTimeout.Resolve(services, options.CleanupTimeout),
+    };
 
     public string Uid => "raun.mtp.run";
     public string Version => "1.0.0";
@@ -30,10 +40,10 @@ internal sealed class RunOptionsProvider : ICommandLineOptionsProvider
             "Maximum steps running at once per scenario. 0 means unbounded; 1 runs steps one at a time within each scenario. Overrides the suite's code default.",
             ArgumentArity.ExactlyOne, isHidden: false),
         new CommandLineOption(CancellationGrace.Option,
-            "Milliseconds allowed for work to stop after cancellation before terminating the whole test host. Default: 60000. 0 means no grace.",
+            "Milliseconds allowed for work to stop after cancellation before terminating the whole test host. 0 means no grace. Overrides the suite's code default (60000).",
             ArgumentArity.ExactlyOne, isHidden: false),
         new CommandLineOption(CleanupTimeout.Option,
-            "Milliseconds allowed for each cleanup before requesting its own cancellation. Default: 60000. Must be positive; cancellation grace applies afterward.",
+            "Milliseconds allowed for each cleanup before requesting its own cancellation. Must be positive; cancellation grace applies afterward. Overrides the suite's code default (60000).",
             ArgumentArity.ExactlyOne, isHidden: false),
     ];
 

@@ -286,13 +286,13 @@ Each callback gets a fresh `ScenarioContext.CancellationToken`. When the deadlin
 requests cancellation and applies the same grace period. Cleanup that stops during grace records a
 timeout failure for that callback. Later callbacks still receive fresh tokens and run in the existing
 reverse dependency/registration order. Scope disposal and resource release wait until cleanup stops.
-Override the callback deadline with `--cleanup-timeout-ms 60000`, which takes a positive value, or pass
-`cleanupTimeout` to `ScenarioScheduler` or `RunLoop`. If a callback still runs after grace, Raun
+Override the callback deadline with `--cleanup-timeout-ms 60000`, which takes a positive value, or set
+`CleanupTimeout` in the [run settings](running-tests.md#run-settings-in-code). If a callback still runs after grace, Raun
 terminates the host before later cleanup can run. Each callback has its own limit, and the teardown
 as a whole has no shared budget. Disposing the scenario's service scope has the same deadline and grace.
 
-Override grace per run with `--cancellation-grace-ms 60000`, where `0` allows no grace. When you host
-the runtime yourself, pass `cancellationGracePeriod` to `ScenarioScheduler` or `RunLoop` instead.
+Override grace per run with `--cancellation-grace-ms 60000`, where `0` allows no grace. In
+a custom `Program.cs`, set `CancellationGracePeriod` in the same settings.
 If work or its cancellation callbacks still run after grace, Raun **terminates the entire test-host
 process**, including other scenarios. This bypasses managed shutdown handlers. Required cleanup may not
 run, external resources can remain, and HTML/TRX reports or buffered logs can be incomplete. Grace is

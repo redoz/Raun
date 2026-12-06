@@ -34,7 +34,7 @@ internal static class Program
         }
         return await RaunTestApplication.RunAsync(
             args,
-            simulateTime: true,
+            new RaunTestOptions { SimulateTime = true },
             services: services,
             configure: builder =>
             {

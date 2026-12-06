@@ -54,7 +54,8 @@ internal static class RunModes
         => await Loop(scenarios, services).RunAsync(selector: null, new HtmlReportSink(report, TimeProvider.System), CancellationToken.None);
 
     private static RunLoop Loop(ScenarioDefinition[] scenarios, IServiceProvider? services = null)
-        => new(() => scenarios, maxParallelScenarios: 1, services: services, cancellationGracePeriod: Deadlines.ShortGrace, cleanupTimeout: Deadlines.Timeout);
+        => new(() => scenarios,
+            new() { MaxParallelScenarios = 1, CancellationGracePeriod = Deadlines.ShortGrace, CleanupTimeout = Deadlines.Timeout }, services);
 
     private static ScenarioDefinition HungAfterRecording() => Scenario("hung scenario", Step(0, "hung step", context =>
     {

@@ -34,7 +34,7 @@ public class RunLoopSinkTests
         };
 
         var sink = new OneAtATime();
-        await new RunLoop(() => Enumerable.Range(0, Scenarios).Select(Definition), maxParallelScenarios: Scenarios)
+        await new RunLoop(() => Enumerable.Range(0, Scenarios).Select(Definition), new() { MaxParallelScenarios = Scenarios })
             .RunAsync(null, sink, TestContext.Current.CancellationToken);
 
         Assert.False(sink.Overlapped, "two events were inside the sink at once");

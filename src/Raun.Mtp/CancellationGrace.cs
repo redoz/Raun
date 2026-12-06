@@ -1,6 +1,5 @@
 using Microsoft.Testing.Platform.Services;
 using System.Globalization;
-using Raun.Scheduling;
 
 namespace Raun.Mtp;
 
@@ -16,11 +15,11 @@ internal static class CancellationGrace
             && int.TryParse(arguments[0], NumberStyles.None, CultureInfo.InvariantCulture, out milliseconds);
     }
 
-    internal static TimeSpan Resolve(IServiceProvider services)
+    internal static TimeSpan Resolve(IServiceProvider services, TimeSpan codeDefault)
     {
         return services.GetCommandLineOptions().TryGetOptionArgumentList(Option, out var arguments)
             && TryParse(arguments, out var milliseconds)
             ? TimeSpan.FromMilliseconds(milliseconds)
-            : ScenarioScheduler.DefaultCancellationGracePeriod;
+            : codeDefault;
     }
 }

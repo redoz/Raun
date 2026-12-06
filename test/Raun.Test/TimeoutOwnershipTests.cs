@@ -40,8 +40,7 @@ public class TimeoutOwnershipTests
             successor.TrySetResult();
             return Task.FromResult<object?>(null);
         });
-        var loop = new RunLoop(() => [first, second], services: provider, maxParallelScenarios: 2,
-            cancellationGracePeriod: TimeSpan.FromSeconds(5)) { DeadlineClock = clock.Seam };
+        var loop = new RunLoop(() => [first, second], new() { MaxParallelScenarios = 2, CancellationGracePeriod = TimeSpan.FromSeconds(5) }, services: provider) { DeadlineClock = clock.Seam };
         var run = loop.RunAsync(null, new Sink(), CancellationToken.None).AsTask();
         try
         {
@@ -379,7 +378,7 @@ public class TimeoutOwnershipTests
     public void Invalid_grace_is_rejected(double milliseconds)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new ScenarioScheduler(cancellationGracePeriod: TimeSpan.FromMilliseconds(milliseconds)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], cancellationGracePeriod: TimeSpan.FromMilliseconds(milliseconds)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], new() { CancellationGracePeriod = TimeSpan.FromMilliseconds(milliseconds) }));
     }
 
     private static ScenarioDefinition Definition(string id, Func<IStepInputs, ScenarioContext, Task<object?>> body,

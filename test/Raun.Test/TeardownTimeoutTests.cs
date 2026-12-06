@@ -105,7 +105,7 @@ public class TeardownTimeoutTests
     public void Cleanup_timeout_cannot_be_zero_negative_or_unbounded(double milliseconds)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new ScenarioScheduler(cleanupTimeout: TimeSpan.FromMilliseconds(milliseconds)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], cleanupTimeout: TimeSpan.FromMilliseconds(milliseconds)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], new() { CleanupTimeout = TimeSpan.FromMilliseconds(milliseconds) }));
     }
 
     [Fact]
@@ -198,8 +198,7 @@ public class TeardownTimeoutTests
                 successor.TrySetResult();
             }).Nodes,
         };
-        var run = new RunLoop(() => [first, second], services: provider, maxParallelScenarios: 2,
-            cleanupTimeout: CleanupTimeout) { DeadlineClock = clock.Seam }
+        var run = new RunLoop(() => [first, second], new() { MaxParallelScenarios = 2, CleanupTimeout = CleanupTimeout }, services: provider) { DeadlineClock = clock.Seam }
             .RunAsync(null, new Sink(), CancellationToken.None).AsTask();
         try
         {

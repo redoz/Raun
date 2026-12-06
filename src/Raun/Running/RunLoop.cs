@@ -43,31 +43,20 @@ public sealed class RunLoop
 
     private readonly Func<IEnumerable<ScenarioDefinition>> scenarioSource;
     private readonly RunScenario runScenario;
-    private readonly bool simulateTime;
     private readonly IServiceProvider? services;
     private readonly Func<ScenarioContext, Task>? preflight;
-    private readonly int maxParallelScenarios;
-    private readonly int maxParallelSteps;
     private readonly RunStopSignal? stopSignal;
-    private readonly TimeSpan cancellationGracePeriod;
-    private readonly TimeSpan cleanupTimeout;
+    private readonly RunOptions options;
 
     /// <summary>How many scenarios may run at once.</summary>
-    public int MaxParallelScenarios => maxParallelScenarios;
+    public int MaxParallelScenarios { get; }
 
     /// <summary>Maximum active steps per scenario; 0 means unbounded.</summary>
-    public int MaxParallelSteps => maxParallelSteps;
+    public int MaxParallelSteps => options.MaxParallelSteps;
 
     /// <param name="scenarioSource">Supplies the registered scenarios to consider for the run.</param>
-    /// <param name="runScenario">
-    /// How to run one scenario; defaults to a fresh <see cref="ScenarioScheduler"/> per run.
-    /// </param>
-    /// <param name="simulateTime">
-    /// When true, the default scenario runner builds a <see cref="ScenarioScheduler"/> in simulated-time
-    /// mode (deterministic DAG-correct timeline driven from step bodies via
-    /// <see cref="ScenarioContext.SimulateElapsed"/>). Defaults to <see langword="false"/> so production
-    /// runs use real timing. Ignored when an explicit <paramref name="runScenario"/> seam is supplied.
-    /// </param>
+    /// <param name="options">Limits and deadlines; the defaults when null. Read once, here. A custom
+    /// <paramref name="runScenario"/> decides its own step limit, deadlines and timeline.</param>
     /// <param name="services">
     /// The service provider handed to every <see cref="ScenarioContext"/> the default runner creates,
     /// surfacing as <c>ctx.Services</c> to step bodies. <see langword="null"/> (the default) is a real,
@@ -78,9 +67,8 @@ public sealed class RunLoop
     /// every scenario's steps report skipped naming preflight, and the run still completes so the
     /// report stays whole. <see langword="null"/> (the default) means no preflight node exists at all.
     /// </param>
-    /// <param name="maxParallelScenarios">
-    /// How many scenarios may run at once. <c>0</c> (the default) means <see cref="Environment.ProcessorCount"/>;
-    /// <c>1</c> runs scenarios one after another. The separate per-scenario step limit controls fan-out within each scenario.
+    /// <param name="runScenario">
+    /// How to run one scenario; defaults to a fresh <see cref="ScenarioScheduler"/> per run.
     /// </param>
     /// <param name="stopSignal">
     /// Set by the host when it wants the run to wind down (under Microsoft.Testing.Platform, the
@@ -88,36 +76,22 @@ public sealed class RunLoop
     /// launcher stops admitting scenarios; whatever is running drains and reports, exactly as it
     /// does when a scenario faults. <see langword="null"/> (the default) means no stop can be requested.
     /// </param>
-    /// <param name="cancellationGracePeriod">Real-time cancellation grace before terminating the test host; defaults to 60 seconds. Custom runners own their own cancellation policy.</param>
-    /// <param name="maxParallelSteps">Maximum active steps per scenario; 0 means unbounded. Custom runners own their step limits.</param>
-    /// <param name="cleanupTimeout">Finite positive deadline per cleanup callback; defaults to 60 seconds. Custom runners own their cleanup policy.</param>
     public RunLoop(
         Func<IEnumerable<ScenarioDefinition>> scenarioSource,
-        RunScenario? runScenario = null,
-        bool simulateTime = false,
+        RunOptions? options = null,
         IServiceProvider? services = null,
         Func<ScenarioContext, Task>? preflight = null,
-        int maxParallelScenarios = 0,
-        RunStopSignal? stopSignal = null,
-        TimeSpan? cancellationGracePeriod = null,
-        TimeSpan? cleanupTimeout = null,
-        int maxParallelSteps = 0)
+        RunScenario? runScenario = null,
+        RunStopSignal? stopSignal = null)
     {
         ArgumentNullException.ThrowIfNull(scenarioSource);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxParallelScenarios);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxParallelSteps);
         this.scenarioSource = scenarioSource;
-        this.simulateTime = simulateTime;
+        this.options = options is null ? new RunOptions() : options with { }; // the caller may go on changing its own
+        MaxParallelScenarios = this.options.MaxParallelScenarios == 0 ? Environment.ProcessorCount : this.options.MaxParallelScenarios;
         this.services = services;
         this.preflight = preflight;
-        this.maxParallelScenarios = maxParallelScenarios == 0 ? Environment.ProcessorCount : maxParallelScenarios;
-        this.maxParallelSteps = maxParallelSteps;
         this.runScenario = runScenario ?? DefaultRunScenario;
         this.stopSignal = stopSignal;
-        this.cancellationGracePeriod = cancellationGracePeriod ?? ScenarioScheduler.DefaultCancellationGracePeriod;
-        CancellationWatchdog.ValidateGrace(this.cancellationGracePeriod);
-        this.cleanupTimeout = cleanupTimeout ?? ScenarioScheduler.DefaultCleanupTimeout;
-        ScenarioScheduler.ValidateCleanupTimeout(this.cleanupTimeout);
     }
 
     /// <summary>
@@ -287,7 +261,7 @@ public sealed class RunLoop
         while (pending.Count > 0 || running.Count > 0)
         {
             var i = 0;
-            while (i < pending.Count && running.Count < maxParallelScenarios)
+            while (i < pending.Count && running.Count < MaxParallelScenarios)
             {
                 if ((started && cancellationToken.IsCancellationRequested) || stopSignal?.IsStopRequested == true)
                 {
@@ -499,9 +473,9 @@ public sealed class RunLoop
     {
         var identity = $"disposal of the service scope of scenario '{definition.DisplayName}'";
         using var watchdog = new CancellationWatchdog(
-            cancellationGracePeriod, CancellationToken.None, DeadlineClock?.Timestamp, reason => new BusObserver(definition, bus).OnHostTerminatingAsync(reason, []), DeadlineClock?.WatchdogLooked);
+            options.CancellationGracePeriod, CancellationToken.None, DeadlineClock?.Timestamp, reason => new BusObserver(definition, bus).OnHostTerminatingAsync(reason, []), DeadlineClock?.WatchdogLooked);
         using var deadline = new CancellationTokenSource();
-        using var watch = watchdog.Watch(deadline, cleanupTimeout, identity);
+        using var watch = watchdog.Watch(deadline, options.CleanupTimeout, identity);
         try
         {
             await scope.DisposeAsync().ConfigureAwait(false);
@@ -513,7 +487,7 @@ public sealed class RunLoop
 
         if (watch.TimedOut)
         {
-            throw new TimeoutException($"The {identity} exceeded its timeout of {cleanupTimeout}.");
+            throw new TimeoutException($"The {identity} exceeded its timeout of {options.CleanupTimeout}.");
         }
     }
 
@@ -599,7 +573,9 @@ public sealed class RunLoop
         IServiceProvider? scenarioServices,
         IReadOnlySet<int>? targets,
         CancellationToken cancellationToken)
-        => await new ScenarioScheduler(maxParallelism: maxParallelSteps, simulatedTime: simulateTime, cancellationGracePeriod: cancellationGracePeriod, cleanupTimeout: cleanupTimeout) { DeadlineClock = DeadlineClock }.RunAsync(
+        => await new ScenarioScheduler(
+            maxParallelism: options.MaxParallelSteps, simulatedTime: options.SimulateTime,
+            cancellationGracePeriod: options.CancellationGracePeriod, cleanupTimeout: options.CleanupTimeout) { DeadlineClock = DeadlineClock }.RunAsync(
             definition,
             services: scenarioServices,
             observer: observer,

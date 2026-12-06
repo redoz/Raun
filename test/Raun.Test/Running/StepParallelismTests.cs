@@ -39,7 +39,7 @@ public sealed class StepParallelismTests
                 DependsOn = [], Invoke = Invoke,
             }).ToArray(),
         };
-        var run = new RunLoop(() => [Definition("a"), Definition("b")], maxParallelScenarios: 2, maxParallelSteps: limit)
+        var run = new RunLoop(() => [Definition("a"), Definition("b")], new() { MaxParallelScenarios = 2, MaxParallelSteps = limit })
             .RunAsync(null, new Sink(), CancellationToken.None).AsTask();
         try
         {
@@ -54,7 +54,7 @@ public sealed class StepParallelismTests
 
     [Fact]
     public void Negative_step_limits_are_rejected()
-        => Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], maxParallelSteps: -1));
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], new() { MaxParallelSteps = -1 }));
 
     private sealed class Sink : IRunEventSink
     {

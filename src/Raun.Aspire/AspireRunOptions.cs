@@ -49,20 +49,10 @@ public sealed class AspireRunOptions
     } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// How many scenarios may run at once against the application. <c>0</c> (the default) means the
-    /// processor count; <c>1</c> runs them one after another. <c>--max-parallel-scenarios</c> overrides it.
+    /// The settings every Raun suite has: parallelism, the cancellation grace, the cleanup timeout and
+    /// what is reported as one test. For example <c>aspire.Run.MaxParallelScenarios = 4</c>.
     /// </summary>
-    public int MaxParallelScenarios { get; set; }
-
-    /// <summary>Maximum active steps per scenario; 0 means unbounded. --max-parallel-steps overrides this default.</summary>
-    public int MaxParallelSteps { get; set; }
-
-    /// <summary>
-    /// What the suite reports as one test: every step or every scenario. <see langword="null"/> (the
-    /// default) decides automatically — one test per step, except under Stryker.NET, where a scenario
-    /// is one test. The environment variable <c>RAUN_TEST_GRANULARITY</c> overrides it for a single run.
-    /// </summary>
-    public TestGranularity? TestGranularity { get; set; }
+    public RaunTestOptions Run { get; } = new();
 
     /// <summary>
     /// Names resources that must report healthy before any scenario runs. Additive: calling it twice

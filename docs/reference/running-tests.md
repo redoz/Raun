@@ -40,8 +40,7 @@ Limit concurrent independent steps with `--max-parallel-steps 8`. This limit app
 whole run; four active scenarios with eight steps each can run up to 32 steps concurrently.
 `0`, the default, leaves steps unbounded; `1` runs one step at a time within each scenario. Dependencies
 and resource-conflict rules still apply. Work started inside a step is outside this scheduler limit.
-Set the code default with `RaunTestApplication.RunAsync(args, maxParallelSteps: 8)`,
-`RunLoop(..., maxParallelSteps: 8)`, or `AspireRunOptions.MaxParallelSteps`. The CLI value overrides it.
+Set the code default with `MaxParallelSteps` in the [run settings](#run-settings-in-code).
 Declare shared infrastructure with resource tokens:
 
 ```csharp
@@ -59,6 +58,30 @@ The report shows time spent waiting.
 On RAUN015, a token with no kind or more than one, the IDE fix offers `[ExclusiveResource]`,
 `[SharedResource]` or `[PooledResource(2)]` with the capacity selected, keeps one of several kinds, or
 raises a pool capacity below 1 to 1.
+
+### Run settings in code
+
+A custom `Program.cs` sets the suite's defaults with `RaunTestOptions`. The command line overrides them for one run.
+
+```csharp
+return await RaunTestApplication.RunAsync(args, new RaunTestOptions
+{
+    MaxParallelScenarios = 4,
+    CleanupTimeout = TimeSpan.FromMinutes(2),
+});
+```
+
+| Setting | Default | Command line |
+|---|---|---|
+| `MaxParallelScenarios` | `0`, the processor count | `--max-parallel-scenarios` |
+| `MaxParallelSteps`, per scenario | `0`, unbounded | `--max-parallel-steps` |
+| `CancellationGracePeriod` | 60 seconds | `--cancellation-grace-ms` |
+| `CleanupTimeout` | 60 seconds | `--cleanup-timeout-ms` |
+| `SimulateTime` | `false` | |
+| `TestGranularity` | automatic | the variable `RAUN_TEST_GRANULARITY` |
+
+With Aspire, the same settings are on `aspire.Run`, as in `aspire.Run.MaxParallelScenarios = 4`.
+`RunLoop` takes their base type, `RunOptions`, which has all of them but `TestGranularity`.
 
 ## Reports and test selection
 
@@ -232,13 +255,13 @@ A branch that was not taken does not count against it. A scenario in which nothi
 The HTML report still shows steps.
 
 Raun detects Stryker by the `STRYKER_MUTANT_FILE` variable Stryker sets on the test host. No setup is needed.
-To choose yourself, pass `testGranularity` in a custom `Program.cs`:
+To choose yourself, set `TestGranularity` in a custom `Program.cs`:
 
 ```csharp
-return await RaunTestApplication.RunAsync(args, testGranularity: TestGranularity.Scenario);
+return await RaunTestApplication.RunAsync(args, new RaunTestOptions { TestGranularity = TestGranularity.Scenario });
 ```
 
-`TestGranularity.Step` keeps one test per step even under Stryker. With Aspire, set `options.TestGranularity`.
+`TestGranularity.Step` keeps one test per step even under Stryker. With Aspire, set `aspire.Run.TestGranularity`.
 For a single run, set the environment variable `RAUN_TEST_GRANULARITY` to `step` or `scenario`; it overrides both.
 The choice is fixed when the test host starts.
 
@@ -250,7 +273,7 @@ In this mode a scenario test's uid is the scenario id. A step uid selects nothin
 Subscribe to `RaunTelemetry.SourceName` with OpenTelemetry. Raun emits scenario and step spans, with logs and resource events.
 Instrumented HTTP calls link application spans to the active step. Your exporter sends the spans; Raun does not export them.
 
-For report samples, set `simulateTime: true` on `RunAsync` and call `Context.SimulateElapsed(TimeSpan.FromSeconds(1))` in steps.
+For report samples, set `SimulateTime = true` in the [run settings](#run-settings-in-code) and call `Context.SimulateElapsed(TimeSpan.FromSeconds(1))` in steps.
 This advances the simulated clock without a real delay. It has no effect in normal runs.
 
 `Raun.Aspire` starts your AppHost in preflight, waits for named resources, and registers the running application:

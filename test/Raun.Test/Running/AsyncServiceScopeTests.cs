@@ -67,7 +67,7 @@ public sealed class AsyncServiceScopeTests
                 DependsOn = [], Invoke = (_, _) => { successorRan = true; return Task.FromResult<object?>(null); },
             }],
         };
-        var run = new RunLoop(() => [first, second], services: provider, maxParallelScenarios: 2)
+        var run = new RunLoop(() => [first, second], new() { MaxParallelScenarios = 2 }, services: provider)
             .RunAsync(null, new Sink(), CancellationToken.None).AsTask();
         try
         {
@@ -102,7 +102,7 @@ public sealed class AsyncServiceScopeTests
             }],
         };
         var sink = new Sink();
-        var run = new RunLoop(() => [first, second], services: provider, maxParallelScenarios: 2)
+        var run = new RunLoop(() => [first, second], new() { MaxParallelScenarios = 2 }, services: provider)
             .RunAsync(null, sink, CancellationToken.None).AsTask();
         try
         {

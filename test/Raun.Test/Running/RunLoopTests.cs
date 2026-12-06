@@ -224,7 +224,7 @@ public class RunLoopTests
         var b = Definition("b", "B", Node(0, "y", "y", invoke: Body));
         var c = Definition("c", "C", Node(0, "z", "z", invoke: Body));
 
-        var loop = new RunLoop(() => [a, b, c], maxParallelScenarios: 1);
+        var loop = new RunLoop(() => [a, b, c], new() { MaxParallelScenarios = 1 });
         await loop.RunAsync(selector: null, new RecordingSink(), CancellationToken.None);
 
         Assert.Equal(1, max);
@@ -267,7 +267,7 @@ public class RunLoopTests
             .ToArray();
 
         var sink = new RecordingSink();
-        await new RunLoop(() => definitions, maxParallelScenarios: 3)
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 3 })
             .RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Equal(3, max);
@@ -299,7 +299,7 @@ public class RunLoopTests
         var c = Definition("c", "C", Node(0, "z", "z", invoke: (_, _) => { cStarted.TrySetResult(); return Task.FromResult<object?>(null); }));
 
         var sink = new RecordingSink();
-        await new RunLoop(() => [a, b, c], maxParallelScenarios: 3).RunAsync(selector: null, sink, CancellationToken.None);
+        await new RunLoop(() => [a, b, c], new() { MaxParallelScenarios = 3 }).RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Equal(1, dbMax);
         Assert.Equal(3, sink.PassedUids.Count());
@@ -332,7 +332,7 @@ public class RunLoopTests
             Node(0, "z", "z", invoke: (_, _) => { seenBySweeper = Volatile.Read(ref sharedFinished); return Task.FromResult<object?>(null); }));
 
         var sink = new RecordingSink();
-        await new RunLoop(() => [s1, s2, sweeper], maxParallelScenarios: 3).RunAsync(selector: null, sink, CancellationToken.None);
+        await new RunLoop(() => [s1, s2, sweeper], new() { MaxParallelScenarios = 3 }).RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Equal(2, seenBySweeper);
         var sweepStarted = Assert.Single(sink.Events.OfType<ScenarioStarted>(), e => e.Definition.ScenarioId == "sweep");
@@ -374,7 +374,7 @@ public class RunLoopTests
             .ToArray();
 
         var sink = new RecordingSink();
-        await new RunLoop(() => definitions, maxParallelScenarios: 4).RunAsync(selector: null, sink, CancellationToken.None);
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 4 }).RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Equal(2, max);
         Assert.Equal(4, sink.PassedUids.Count());
@@ -397,7 +397,7 @@ public class RunLoopTests
         var d = Definition("d", "D", Node(0, "w", "w", invoke: (_, _) => { dStarted.TrySetResult(); return Task.FromResult<object?>(null); }));
 
         var sink = new RecordingSink();
-        await new RunLoop(() => [a, b, c, d], maxParallelScenarios: 2).RunAsync(selector: null, sink, CancellationToken.None);
+        await new RunLoop(() => [a, b, c, d], new() { MaxParallelScenarios = 2 }).RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Equal(["a", "c", "d", "b"], sink.Events.OfType<ScenarioStarted>().Select(e => e.Definition.ScenarioId));
     }
@@ -415,7 +415,7 @@ public class RunLoopTests
         var opener = Definition("open", "opener", Node(0, "z", "z", invoke: (_, _) => { release.TrySetResult(); return Task.FromResult<object?>(null); }));
         using var capture = new SpanCapture();
 
-        await new RunLoop(() => [holder, waiter, opener], maxParallelScenarios: 3)
+        await new RunLoop(() => [holder, waiter, opener], new() { MaxParallelScenarios = 3 })
             .RunAsync(selector: null, new RecordingSink(), CancellationToken.None);
 
         var holderSpan = Assert.Single(capture.ForScenario(holderId), s => s.DisplayName == "holder");
@@ -439,7 +439,7 @@ public class RunLoopTests
         var bad = Definition("bad", "Bad", [new ContendedResourceUse(typeof(NoKind), LockMode.Shared)], Node(0, "y", "y"));
         var never = Definition("never", "Never", Node(0, "z", "z"));
         var sink = new RecordingSink();
-        var loop = new RunLoop(() => [a, bad, never], maxParallelScenarios: 3);
+        var loop = new RunLoop(() => [a, bad, never], new() { MaxParallelScenarios = 3 });
 
         var run = loop.RunAsync(selector: null, sink, CancellationToken.None).AsTask();
 
@@ -484,7 +484,7 @@ public class RunLoopTests
         var definitions = new[] { Def("one", stops: true), Def("two", false), Def("three", false), Def("four", false) };
         var sink = new RecordingSink();
 
-        await new RunLoop(() => definitions, maxParallelScenarios: 1, stopSignal: signal)
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 1 }, stopSignal: signal)
             .RunAsync(selector: null, sink, CancellationToken.None);
 
         lock (sync)
@@ -499,9 +499,9 @@ public class RunLoopTests
     [Fact]
     public void A_negative_degree_is_rejected_and_zero_means_the_processor_count()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], maxParallelScenarios: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLoop(() => [], new() { MaxParallelScenarios = -1 }));
         Assert.Equal(Environment.ProcessorCount, new RunLoop(() => []).MaxParallelScenarios);
-        Assert.Equal(2, new RunLoop(() => [], maxParallelScenarios: 2).MaxParallelScenarios);
+        Assert.Equal(2, new RunLoop(() => [], new() { MaxParallelScenarios = 2 }).MaxParallelScenarios);
     }
 
     [Fact]
@@ -511,7 +511,7 @@ public class RunLoopTests
         var b = Definition("b", "B", Node(0, "y", "y"));
         var sink = new RecordingSink();
 
-        await new RunLoop(() => [a, b], preflight: _ => Task.CompletedTask, maxParallelScenarios: 2)
+        await new RunLoop(() => [a, b], new() { MaxParallelScenarios = 2 }, preflight: _ => Task.CompletedTask)
             .RunAsync(selector: null, sink, CancellationToken.None);
 
         var started = Assert.Single(sink.Events.OfType<RunStarted>());
@@ -530,8 +530,8 @@ public class RunLoopTests
 
         await new RunLoop(
                 () => [a, b, c],
-                preflight: _ => throw new InvalidOperationException("no container runtime"),
-                maxParallelScenarios: 3)
+                new() { MaxParallelScenarios = 3 },
+                preflight: _ => throw new InvalidOperationException("no container runtime"))
             .RunAsync(selector: null, sink, CancellationToken.None);
 
         Assert.Empty(sink.PassedUids);
@@ -613,7 +613,7 @@ public class RunLoopTests
         var second = Definition("second", "second",
             Node(0, "b", "b", invoke: (_, _) => { secondRan = true; return Task.FromResult<object?>(null); }));
 
-        var loop = new RunLoop(() => [first, second], maxParallelScenarios: 1);
+        var loop = new RunLoop(() => [first, second], new() { MaxParallelScenarios = 1 });
 
         var sink = new RecordingSink();
         await loop.RunAsync(selector: null, sink, cts.Token);
@@ -653,7 +653,7 @@ public class RunLoopTests
         var definitions = new[] { Def("one", cancels: true), Def("two", false), Def("three", false), Def("four", false), Def("five", false) };
         var sink = new RecordingSink();
 
-        await new RunLoop(() => definitions, maxParallelScenarios: 3)
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 3 })
             .RunAsync(selector: null, sink, cts.Token);
 
         var startedIds = sink.Events.OfType<ScenarioStarted>().Select(e => e.Definition.ScenarioId).ToList();
@@ -700,7 +700,7 @@ public class RunLoopTests
         var boom = Definition("boom", "Boom", Node(0, "y", "y"));
         var c = Definition("c", "C", Node(0, "z", "z"));
         var sink = new RecordingSink();
-        var loop = new RunLoop(() => [a, boom, c], runScenario: Seam, maxParallelScenarios: 3);
+        var loop = new RunLoop(() => [a, boom, c], new() { MaxParallelScenarios = 3 }, runScenario: Seam);
 
         var ex = await Assert.ThrowsAsync<ScenarioRunException>(async () =>
             await loop.RunAsync(selector: null, sink, CancellationToken.None));
@@ -728,7 +728,8 @@ public class RunLoopTests
         var sink = new RecordingSink();
         var loop = new RunLoop(
             () => [Definition("boom", "Boom", Node(0, "y", "y")), Definition("b", "B", Node(0, "x", "x")), Definition("c", "C", Node(0, "z", "z"))],
-            runScenario: Seam, maxParallelScenarios: 1);
+            new() { MaxParallelScenarios = 1 },
+            runScenario: Seam);
 
         var ex = await Assert.ThrowsAsync<ScenarioRunException>(async () =>
             await loop.RunAsync(selector: null, sink, CancellationToken.None));
@@ -754,7 +755,8 @@ public class RunLoopTests
         var sink = new RecordingSink();
         var loop = new RunLoop(
             () => [Definition("boom", "Boom", Node(0, "y", "y")), Definition("b", "B", Node(0, "x", "x")), Definition("gone", "Gone", Node(0, "z", "z"))],
-            runScenario: Seam, maxParallelScenarios: 1);
+            new() { MaxParallelScenarios = 1 },
+            runScenario: Seam);
 
         var ex = await Assert.ThrowsAsync<AggregateException>(async () =>
             await loop.RunAsync(selector: null, sink, CancellationToken.None));
@@ -785,7 +787,7 @@ public class RunLoopTests
 
         await new RunLoop(
                 () => [first, Definition("two", "two", Node(0, "b", "b")), Definition("three", "three", Node(0, "c", "c"))],
-                maxParallelScenarios: 1, stopSignal: stop)
+                new() { MaxParallelScenarios = 1 }, stopSignal: stop)
             .RunAsync(selector: null, sink, host.Token);
 
         Assert.Equal(new ScenariosNotRun(2, 3, expected), Assert.Single(sink.Events.OfType<RunFinished>()).NotRun);
@@ -806,7 +808,7 @@ public class RunLoopTests
             Node(1, "slow", "slow", dependsOn: [0], invoke: Elapse(slow)),
             Node(2, "fast", "fast", dependsOn: [0], invoke: Elapse(fast)));
 
-        var loop = new RunLoop(() => [def], runScenario: null, simulateTime: true);
+        var loop = new RunLoop(() => [def], new() { SimulateTime = true }, runScenario: null);
         var sink = new RecordingSink();
         await loop.RunAsync(selector: null, sink, CancellationToken.None);
 
@@ -1147,7 +1149,7 @@ public class RunLoopTests
         var definitions = ids.Select(id => Definition(id, "traced " + id, Node(0, "x", "x", invoke: Body), Node(1, "y", "y", dependsOn: [0]))).ToArray();
         using var capture = new SpanCapture();
 
-        await new RunLoop(() => definitions, maxParallelScenarios: 3)
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 3 })
             .RunAsync(selector: null, new RecordingSink(), CancellationToken.None);
 
         foreach (var id in ids)
