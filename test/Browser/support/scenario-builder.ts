@@ -13,8 +13,11 @@ const templateScenario = (sample: ReportModel): ReportScenario => scenarioNamed(
 /** A guard: the step runs inside arm `arm` (0-based) of the condition evaluated by step `conditionIndex`. */
 export const inArm = (conditionIndex: number, arm: number): Guard => ({ conditionIndex, arm });
 
-/** Step fields for a step that was skipped because the branch arm `arm` (its source label) was not taken. */
-export const notTaken = (arm: string): Partial<ReportStep> => ({ status: 'skipped', skipReason: `not taken: ${arm}` });
+/** Step fields for a step that did not run because the branch arm `arm` (its source label) was not taken. */
+export const notTaken = (arm: string): Partial<ReportStep> => ({
+  status: 'not-taken',
+  skipReason: `not taken: ${arm}`,
+});
 
 export interface StepOptions extends Partial<ReportStep> {
   /** The step's position; also its id, `flow-<index>`. */

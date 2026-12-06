@@ -963,7 +963,6 @@
       return Boolean((step.isBranchBinding || step.isValueMerge || step.isGroupArray) && step.status!=="failed");
     }
     function stepStatusClass(step){
-      if(step.status==="skipped" && step.skipReason?.startsWith("not taken:"))return "not-taken";
       return ["passed","failed","not-taken"].includes(step.status)?step.status:"skipped";
     }
     function statementScenario({test,name,steps}){
@@ -2719,7 +2718,7 @@
       for(const branch of branches){
         branch.section.classList.toggle("flow-arm-continues",finalArms.get(branch.condition)!==branch);
         const members=Array.from(branch.content.querySelectorAll('.step-entry'),row=>byId.get(row.dataset.step));
-        const notTaken=members.length>0 && members.every(step=>step.status==='not-taken' || step.status==='skipped' && step.skipReason?.startsWith('not taken:'));
+        const notTaken=members.length>0 && members.every(step=>step.status==='not-taken');
         branch.content.hidden=notTaken;branch.button.setAttribute('aria-expanded',String(!notTaken));
         if(notTaken)(branch.integrated ? rows.get(byIndex.get(branch.condition).stepId).querySelector('.dn') : branch.button).appendChild(coverageText('span','flow-not-taken','not taken'));
       }
@@ -2743,7 +2742,7 @@
           }else if(predecessor.isValueMerge && predecessor.status!=='failed'){
             for(const source of predecessor.dependsOn || []){
               const candidate=byIndex.get(source);
-              if(candidate && candidate.status!=='not-taken' && !(candidate.status==='skipped' && candidate.skipReason?.startsWith('not taken:')))visit(source);
+              if(candidate && candidate.status!=='not-taken')visit(source);
             }
           }else result.push(predecessor);
         };
