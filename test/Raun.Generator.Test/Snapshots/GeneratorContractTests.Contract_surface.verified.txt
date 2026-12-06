@@ -1,5 +1,8 @@
 contract 2
 global::Raun.ContendedResourceUse
+global::Raun.Generated.RaunGenerated
+global::Raun.Generated.RaunResourceDefaults.Mappings
+global::Raun.IResourceMappingManifest
 global::Raun.LockMode.Exclusive
 global::Raun.LockMode.Shared
 global::Raun.Model.Guard
@@ -11,6 +14,9 @@ global::Raun.Model.NodeKind.Teardown
 global::Raun.Model.ScenarioDefinition
 global::Raun.Model.ScenarioNode
 global::Raun.NoWorld
+global::Raun.ResourceAction.FromGenerated
+global::Raun.ResourceMapping
+global::Raun.ResourceMapping.Alternate
 global::Raun.Run
 global::Raun.ScenarioRegistry.Register
 global::Raun.ScenarioScope

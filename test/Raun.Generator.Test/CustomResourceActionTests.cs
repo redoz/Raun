@@ -175,7 +175,7 @@ public sealed class CustomResourceActionTests
         Assert.Equal(library.Assembly, Assert.Single(results[2].Effects).Action!.AttributeType!.Assembly);
     }
 
-    private static string Source(string basis) => Declarations.Replace("BASE", basis, StringComparison.Ordinal) + """
+    internal static string Source(string basis) => Declarations.Replace("BASE", basis, StringComparison.Ordinal) + """
         public sealed class Steps : Given<NoWorld> {
         [return: Created] public Task<Patient> Seed() => Task.FromResult(new Patient("42"));
         public Task Touch([Custom] Patient patient) => Task.CompletedTask;

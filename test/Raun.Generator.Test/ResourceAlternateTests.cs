@@ -202,7 +202,7 @@ public sealed class ResourceAlternateTests
     private static string Format<T>(ResourceIdentityResolver resolver, T row)
         => new StepMessageBuilder(new MessageFormattingContext(resolver)).AppendFormatted(row).Build().Text;
 
-    private const string Declarations = """
+    internal const string Declarations = """
         using Raun;
         public record Row(string Id, string Name);
         internal class Patient : IResourceAlternate<Row>
@@ -212,7 +212,7 @@ public sealed class ResourceAlternateTests
         }
         """;
 
-    private const string Story = """
+    internal const string Story = """
         public sealed class Steps : Raun.Given<Raun.NoWorld>
         {
             public System.Threading.Tasks.Task Ready() => System.Threading.Tasks.Task.CompletedTask;

@@ -52,6 +52,8 @@ public partial class GeneratorContractTests
             SampleSources.ResourceDsl + SampleSources.ResourceScenario,
             StepClassTests.Clinic + StepClassTests.Cancellation,
             SampleSources.UsesDsl + SampleSources.UsesScenario,
+            CustomResourceActionTests.Source("Updated"),
+            ResourceAlternateTests.Declarations + ResourceAlternateTests.Story,
         ];
 
         var names = new SortedSet<string>(StringComparer.Ordinal);
