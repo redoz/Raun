@@ -154,6 +154,16 @@ A group returns values only when every step returns `Task<T>`.
 Arguments can construct objects or read earlier results, such as `Then.AppointmentExists(booked.Appointment)`.
 Raun records those dependencies and evaluates arguments when the consuming step starts.
 
+A lambda in an argument gets the value a step local has at that point, not the variable. This matters only
+when a step keeps the lambda and the scenario assigns the local again: the kept lambda still sees the old value.
+
+```csharp
+var x = await Given.Number(1);
+await When.Keep(() => x);
+x = await Given.Number(2);
+await Then.KeptReturns(1); // plain C# would return 2
+```
+
 Use `if` with an awaited condition step, or `switch` with an awaited result:
 
 ```csharp
