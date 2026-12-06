@@ -8,6 +8,7 @@
     <_RaunInstrumentationTool Condition="'$(_RaunInstrumentationTool)' == ''">$(MSBuildThisFileDirectory)tools/Raun.Coverage.Instrumentation.dll</_RaunInstrumentationTool>
     <!-- A file without branch probes is missing measurements, not broken. -->
     <WarningsNotAsErrors>$(WarningsNotAsErrors);RAUNCOV002</WarningsNotAsErrors>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);RaunCheckPackedOutput</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
   <!-- The SDK does not recompile when only Instrument changes. Without this, a build with
@@ -68,5 +69,25 @@
       <CustomAdditionalCompileInputs Include="$(_RaunBranchDir)originals;$(_RaunBranchDir)replacements" />
       <FileWrites Include="$(_RaunBranchDir)**" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    An instrumented assembly is slower, needs the probe runtime and names source paths. Look at the assemblies
+    themselves: with no-build, the properties of this build say nothing about how they were compiled.
+  -->
+  <Target Name="RaunCheckPublishedOutput" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="_RaunRejectInstrumentedOutput" />
+  <Target Name="RaunCheckPackedOutput" DependsOnTargets="_RaunRejectInstrumentedOutput" />
+
+  <Target Name="_RaunRejectInstrumentedOutput" Condition="'$(RaunAllowInstrumentedOutput)' != 'true'">
+    <ItemGroup>
+      <!-- A pack ships the project's own assembly. A publish also ships those of the projects it references. -->
+      <_RaunShippedAssembly Include="$(TargetPath)" />
+      <_RaunShippedAssembly Include="@(ResolvedFileToPublish->'%(FullPath)')" Condition="'%(ResolvedFileToPublish.Extension)' == '.dll' and '%(ResolvedFileToPublish.NuGetPackageId)' == ''" />
+      <!-- The compiler stores its statement map in a resource with this name. -->
+      <_RaunInstrumentedAssembly Include="@(_RaunShippedAssembly)"
+                                 Condition="Exists('%(FullPath)') and $([System.IO.File]::ReadAllText('%(FullPath)').Contains('&lt;DynamicAnalysisData&gt;'))" />
+    </ItemGroup>
+    <Error Condition="'@(_RaunInstrumentedAssembly)' != ''" Code="RAUNCOV003"
+           Text="$(MSBuildProjectName) would ship assemblies compiled with Instrument=TestCoverage: @(_RaunInstrumentedAssembly->'%(Filename)%(Extension)'->Distinct(), ', '). Build again without it. For a test image that should be instrumented, set RaunAllowInstrumentedOutput=true." />
   </Target>
 </Project>

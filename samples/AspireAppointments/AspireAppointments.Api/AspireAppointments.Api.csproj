@@ -10,6 +10,8 @@
   <PropertyGroup Condition="'$(Configuration)' == 'TraceCoverage' or '$(Configuration)' == 'TraceCoverageImage'">
     <Instrument>TestCoverage</Instrument>
     <RaunBranchProbes>true</RaunBranchProbes>
+    <!-- The published output goes into a test image and is instrumented on purpose. -->
+    <RaunAllowInstrumentedOutput Condition="'$(Configuration)' == 'TraceCoverageImage'">true</RaunAllowInstrumentedOutput>
     <PathMap Condition="'$(Configuration)' == 'TraceCoverageImage'">$(MSBuildProjectDirectory)=/app</PathMap>
   </PropertyGroup>
   <ItemGroup>
