@@ -41,14 +41,13 @@ const MESSAGE_VIEW_SLICES = [
 ];
 
 /**
- * A step as reports written before typed messages carried it: no titleMessage, noteMessages or
- * logMessages, only the plain `notes` and `logs` strings. The current model always has them; one
- * test keeps this shape on purpose to check the report still reads such steps.
+ * A step as reports written before typed messages carried it: no titleMessage or noteMessages, only
+ * the plain `notes` strings. The current model always has them; one test keeps this shape on purpose
+ * to check the report still reads such steps.
  */
-type LegacyStep = Omit<ReportStep, 'titleMessage' | 'noteMessages' | 'logMessages'> & {
+type LegacyStep = Omit<ReportStep, 'titleMessage' | 'noteMessages'> & {
   titleMessage?: undefined;
   noteMessages?: undefined;
-  logMessages?: undefined;
 };
 
 /** A scenario as fillScenarioDrill reads it; its steps may include a legacy step. */
@@ -135,7 +134,13 @@ function escapeHtml(value: string): string {
 // ---- test data ----
 
 /** One resource whose key holds every character that needs escaping. */
-const RESOURCE: ReportResource = { id: 'r0-0', type: 'Seed', qualifiedType: 'Ns.Seed', key: 'key:/"<&', events: [] };
+const RESOURCE: ReportResource & { id: string } = {
+  id: 'r0-0',
+  type: 'Seed',
+  qualifiedType: 'Ns.Seed',
+  key: 'key:/"<&',
+  events: [],
+};
 const RESOURCE_CONTROL = '[data-message-resource]';
 
 /** A scenario with RESOURCE and no steps; `drill` adds the steps. */
@@ -156,8 +161,8 @@ const SCENARIO: ReportScenario = {
 };
 
 /** One part of a typed message; it names a resource when `resourceId` is given. */
-function part(text: string, resourceId: string | null = null, data: string | null = null): ReportMessagePart {
-  return { text, resourceId, data, dataTruncated: false };
+function part(text: string, resourceId?: string, data?: string): ReportMessagePart {
+  return { text, resourceId, data };
 }
 
 /** A typed message made of `parts`; its text is theirs, joined. */
@@ -196,7 +201,6 @@ function stepWith(stepId: string, title: ReportMessage | null): ReportStep {
     noteMessages: messages,
     notes: texts,
     logMessages: messages,
-    logs: texts,
     offsetMs: 0,
     durationMs: 1,
     lane: 0,
@@ -347,7 +351,7 @@ test('identity-only references are clickable but unknown identities and resource
 test('all three message surfaces render structured parts in the real drill builder', () => {
   const typed = resourceMessage('<preview>');
   // The legacy string fields say 'old'; the typed messages must win on every surface.
-  const step = { ...stepWith('s', typed), displayName: 'old', notes: ['old'], logs: ['old'] };
+  const step = { ...stepWith('s', typed), displayName: 'old', notes: ['old'] };
   const view = drill([step]);
   assert.equal((view.innerHTML.match(/data-message-resource="r0-0"/g) ?? []).length, 3);
   assert.equal(view.innerHTML.includes('>old<'), false);
@@ -424,8 +428,7 @@ test('legacy strings and known lifecycle regex remain supported without inferrin
     ...stepWith('s', null),
     titleMessage: undefined,
     noteMessages: undefined,
-    logMessages: undefined,
-    logs: ['[resource] Read Seed: old'],
+    logMessages: [{ text: '[resource] Read Seed: old' }],
     notes: ['Why <script>'],
   };
   const view = drill([legacyStep], { resources: [] });
@@ -644,6 +647,26 @@ test('phase-like resource text remains one fully clickable part', () => {
     reference.dispatch('click');
     assert.equal(isHighlighted(queryOne(view, '.step-entry')), true);
   }
+});
+
+test('a phase name cannot add classes or markup to its step row', () => {
+  const phase = 'x open"><img src=x>';
+  const view = drill([stepWithoutEvidence('s', { phase, displayName: `${phase} runs` })]);
+  const entry = queryOne(view, '.step-entry');
+  assert.equal(isOpen(entry), false);
+  assert.equal(view.querySelector('img'), null);
+  assert.equal(entry.className, 'step-entry status-passed');
+});
+
+test('a truncated log says where lines are missing, between its beginning and end', () => {
+  const logMessages = [{ text: 'first' }, { text: 'Truncated: <9> lines', truncated: true }, { text: 'last' }];
+  const view = drill([stepWithoutEvidence('s', { logMessages })]);
+  const lines = queryOne(view, '.logs').children;
+  assert.deepEqual(lines.map(textOf), ['first', 'Truncated: <9> lines', 'last']);
+  assert.deepEqual(
+    lines.map((line) => line.classList.contains('log-truncated')),
+    [false, true, false],
+  );
 });
 
 test('attachments use native collapsed disclosure and escaped captured content', () => {
@@ -879,7 +902,7 @@ test('successful lifecycle rows without evidence have no disclosure control', ()
 
 test('lifecycle disclosure retains its body and failed lifecycle rows stay fully revealed', () => {
   const steps = [
-    lifecycleStep('teardown', { label: '2', displayName: 'Teardown', logs: ['Cleanup finished'], logMessages: [] }),
+    lifecycleStep('teardown', { label: '2', displayName: 'Teardown', logMessages: [{ text: 'Cleanup finished' }] }),
     lifecycleStep('failed', { label: '0', status: 'failed', displayName: 'Setup', exception: 'Startup failed' }),
   ];
   const [teardown, failedSetup] = drill(steps).querySelectorAll('.step-entry');

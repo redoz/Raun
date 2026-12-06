@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__RAUN_SCRIPT_SHA256__'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light dark" />
 <title>Raun run report</title>
@@ -2798,9 +2799,8 @@
         const hasBody=Boolean(b || attachments),initialKind=hasBody && s.status==='failed' ? (b ? 'logs' : 'attachments') : '';
         const skipped=s.status==='skipped' || s.status==='not-taken';
         const strike=text=>skipped ? '<s>'+text+'</s>' : text;
-        const phase=String(s.phase || '').toLowerCase();
         const status=stepStatusClass(s);
-        const cls='step-entry status-'+s.status+' ph-'+phase+(s.isLifecycle ? ' step-lifecycle' : '')+(hasBody ? ' has-body' : '')+(hasBody && s.status==='failed' ? ' open' : '');
+        const cls='step-entry status-'+s.status+(s.isLifecycle ? ' step-lifecycle' : '')+(hasBody ? ' has-body' : '')+(hasBody && s.status==='failed' ? ' open' : '');
         const bodyId=hasBody ? 'step-details-'+(++stepDetailSequence) : '';
         const controls=(b ? evidenceToggleHtml('logs',s.displayName,bodyId+'-logs',initialKind==='logs') : '')+
           (attachments ? evidenceToggleHtml('attachments',s.displayName,bodyId+'-attachments',initialKind==='attachments') : '');

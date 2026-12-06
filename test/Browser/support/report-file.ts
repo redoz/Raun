@@ -3,6 +3,7 @@
 // The browser tests never run Raun themselves. A report produced by the AppointmentTests sample
 // (RAUN_SAMPLE_REPORT) supplies real data; its model JSON is poured into the report template in
 // this checkout. So the tests always check the template as it is now, against real results.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,6 +19,9 @@ const templatePath = path.resolve(
 
 // The report template carries this marker where the model JSON goes.
 const MODEL_PLACEHOLDER = '/*__RAUN_REPORT_JSON__*/';
+// ... and this one, in its Content-Security-Policy, where the hash of its script goes.
+const SCRIPT_HASH_PLACEHOLDER = '__RAUN_SCRIPT_SHA256__';
+const REPORT_SCRIPT = /<script>([\s\S]*?)<\/script>/;
 // A produced report carries its model in this element.
 const MODEL_ELEMENT = /<script id="model" type="application\/json">([\s\S]*?)<\/script>/;
 
@@ -42,8 +46,16 @@ export function readModel(reportPath: string): ReportModel {
   return JSON.parse(json) as ReportModel;
 }
 
+/**
+ * The template, ready to take a model: its policy allows the script it has now, as HtmlReportTemplate.cs
+ * does it. So a broken copy in RAUN_REPORT_TEMPLATE still runs. Line endings become LF first, because
+ * a browser does that before it hashes a script.
+ */
 export function readTemplate(file: string = templatePath): string {
-  return fs.readFileSync(file, 'utf8');
+  const template = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+  const script = REPORT_SCRIPT.exec(template)?.[1];
+  if (script === undefined) throw new Error(`${file} has no <script> element; is it the report template?`);
+  return template.replace(SCRIPT_HASH_PLACEHOLDER, createHash('sha256').update(script).digest('base64'));
 }
 
 /**

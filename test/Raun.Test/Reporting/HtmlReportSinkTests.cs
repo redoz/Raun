@@ -84,6 +84,26 @@ public sealed class HtmlReportSinkTests : IDisposable
     }
 
     [Fact]
+    public async Task The_policy_allows_the_report_script_by_the_hash_a_browser_computes()
+    {
+        var path = Path.Combine(_dir, "policy.html");
+        var sink = new HtmlReportSink(path, new TestTimeProviderUtc(T0));
+        await sink.PublishAsync(new RunStarted(0));
+        await sink.PublishAsync(new RunFinished());
+        // A coverage collector rewrites the model of a finished report; the script and its hash must stay a pair.
+        await HtmlReportSink.EnrichFileAsync(path, new Raun.Reporting.Coverage.ReportCoverage { Status = "available" });
+
+        var html = await File.ReadAllTextAsync(path);
+        var start = html.IndexOf("<script>", StringComparison.Ordinal) + "<script>".Length;
+        // A browser reads CRLF as LF before it hashes the script.
+        var script = html[start..html.IndexOf("</script>", start, StringComparison.Ordinal)].Replace("\r\n", "\n", StringComparison.Ordinal);
+        var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(script)));
+        Assert.Contains($"script-src 'sha256-{hash}';", html, StringComparison.Ordinal);
+        Assert.Contains("default-src 'none'", html, StringComparison.Ordinal);
+        Assert.Contains("\"status\":\"available\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Empty_run_still_writes_a_valid_report()
     {
         var path = Path.Combine(_dir, "raun-report.html");
