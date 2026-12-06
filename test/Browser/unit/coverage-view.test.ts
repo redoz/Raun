@@ -2,13 +2,12 @@
 // branch flow, the coverage tree and its source pane, the run header, the view tabs and the tests
 // list.
 //
-// The code under test is the report template's own JavaScript. `loadTemplateSlices` (support/
-// report-template.ts) runs COVERAGE_VIEW_SLICES against the fake DOM in support/fake-dom.ts;
-// coverageViewGlobals stands in for the few report helpers those slices call but do not define.
+// The code under test is the report's own JavaScript, run against the fake DOM in support/fake-dom.ts
+// (see support/report-script.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FakeDocument, descendantsOf, el, svgEl, type FakeElement } from './support/fake-dom.ts';
-import { loadTemplateSlices, template } from './support/report-template.ts';
+import { FakeDocument, descendantsOf, el, type FakeElement } from './support/fake-dom.ts';
+import { loadReportScript, template } from './support/report-script.ts';
 import {
   BranchCategory,
   type ReportCoverage,
@@ -23,15 +22,7 @@ import {
   type ReportSummary,
 } from '../support/report-model.ts';
 
-// The template code these tests run, in this order.
-const COVERAGE_VIEW_SLICES = [
-  // `shortName` and grouping scenarios by class, used by the tests list.
-  { from: '    const shortName =', to: 'function stepNotesHtml' },
-  // The report views: notes, coverage, the run header, the view tabs, the tests list.
-  { from: 'function stepNotesHtml', to: 'function renderAll' },
-];
-
-// ---- what the tests feed the slices ----
+// ---- what the tests feed the script ----
 
 /**
  * Counters as reports wrote them before the four outcomes (covered, partial, uncovered, unknown).
@@ -71,6 +62,8 @@ type AnySource = Omit<ReportCoverageSource, 'branches'> & {
 
 /** A run as the run header reads it: its coverage may hold old-format counters. */
 type RunHeaderModel = Omit<ReportModel, 'coverage'> & { coverage?: AnyCoverage };
+
+// ---- what the script gives back ----
 
 interface CoverageSegment {
   key: string;
@@ -121,9 +114,8 @@ interface ReportView {
 }
 
 /**
- * What these tests use from the slices, as the template's untyped JavaScript defines it (see
- * support/report-template.ts). Nothing checks this against the template; a test that calls a
- * function the template no longer has fails at the call.
+ * What these tests use from the report's script, as its untyped JavaScript defines it. Nothing checks
+ * this against the script; a test that calls a function it no longer has fails at the call.
  */
 interface CoverageViewScript {
   statementScenario(owner: {
@@ -163,24 +155,10 @@ interface CoverageViewScript {
   };
 }
 
-/** The browser and report globals that the slices use but do not define. */
-function coverageViewGlobals(): object {
-  return {
-    document: new FakeDocument(),
-    el,
-    svgEl,
-    // A stand-in for the report's `esc`; unlike the real one it leaves apostrophes alone.
-    esc: (value: unknown) =>
-      String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'),
-    fmtDur: (ms: number) => `${(ms / 1000).toFixed(2)} s`,
-  };
-}
-
-// Trust boundary: the context holds what the untyped template code defined; CoverageViewScript
+// Trust boundary: the context holds what the report's untyped script defined; CoverageViewScript
 // says what these tests expect there.
-const reportScript = loadTemplateSlices({
-  globals: coverageViewGlobals(),
-  slices: COVERAGE_VIEW_SLICES,
+const reportScript = loadReportScript({
+  globals: { document: new FakeDocument() },
   expose: ['COVERAGE_OUTCOMES', 'COVERAGE_REASONS'],
 }) as CoverageViewScript;
 const { coverageSegments, coverageLabels } = reportScript;

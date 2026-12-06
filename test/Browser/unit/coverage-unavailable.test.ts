@@ -1,19 +1,16 @@
 // Unit tests for the Coverage tab of a run that has no branch coverage to show.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FakeDocument, el, svgEl, textOf, type FakeElement } from './support/fake-dom.ts';
-import { loadTemplateSlices } from './support/report-template.ts';
+import { FakeDocument, textOf, type FakeElement } from './support/fake-dom.ts';
+import { loadReportScript } from './support/report-script.ts';
 import type { ReportCoverage } from '../support/report-model.ts';
 
-/** What this test uses from the slice (see support/report-template.ts). */
+/** What this test uses from the report's script (see support/report-script.ts). */
 interface CoverageScript {
   buildCoverageReport(coverage: ReportCoverage): FakeElement;
 }
 
-const reportScript = loadTemplateSlices({
-  globals: { document: new FakeDocument(), el, svgEl },
-  slices: [{ from: 'function stepNotesHtml', to: 'function renderAll' }],
-}) as CoverageScript;
+const reportScript = loadReportScript({ globals: { document: new FakeDocument() } }) as CoverageScript;
 
 const unavailable: ReportCoverage = {
   status: 'unavailable',

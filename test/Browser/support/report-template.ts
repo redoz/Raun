@@ -28,6 +28,11 @@ export function readScriptFile(name: string, template: string = templatePath): s
   return readText(fs.existsSync(beside) ? beside : path.join(sourceFolder, 'script', name));
 }
 
+/** The names of the report's script files, in the order the template joins them. */
+export function scriptFiles(template: string = templatePath): string[] {
+  return [...readText(template).matchAll(SCRIPT_FILE_LINE)].map(([, name = '']) => name);
+}
+
 /** The template with its script files in place. */
 export function joinTemplate(template: string = templatePath): string {
   return readText(template).replace(SCRIPT_FILE_LINE, (_line, name: string) => readScriptFile(name, template));

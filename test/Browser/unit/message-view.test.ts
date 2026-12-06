@@ -2,16 +2,14 @@
 // and logs, the resource hover card with its captured snapshot, step evidence (logs and
 // attachments) and lifecycle rows.
 //
-// The code under test is the report template's own JavaScript. `loadTemplateSlices` (support/
-// report-template.ts) runs the slices listed in MESSAGE_VIEW_SLICES against the fake DOM in
-// support/fake-dom.ts; the globals listed in messageViewGlobals stand in for the parts of the report
-// those slices call but do not define. Two tests instead run the whole report script on a fake page.
+// The code under test is the report's own JavaScript, run against the fake DOM in support/fake-dom.ts
+// (see support/report-script.ts). Two tests run the whole script on a fake page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import type vm from 'node:vm';
-import { FakeDocument, el, queryOne, svgEl, textOf, type FakeElement } from './support/fake-dom.ts';
-import { evaluateIn, loadTemplateSlices, runWholeReportScript, template } from './support/report-template.ts';
+import { FakeDocument, el, queryOne, textOf, type FakeElement } from './support/fake-dom.ts';
+import { evaluateIn, loadReportScript, runWholeReportScript, template } from './support/report-script.ts';
 import type {
   ReportEffect,
   ReportMessage,
@@ -21,24 +19,6 @@ import type {
   ReportScenario,
   ReportStep,
 } from '../support/report-model.ts';
-
-// The template code these tests run, in this order.
-const MESSAGE_VIEW_SLICES = [
-  // The report's own `esc`, so the test can compare it with an independent escape below.
-  { from: '    const esc =', to: '    const el =' },
-  // Sequence counters for element ids, scenario expansion state, view preferences and `shortName`.
-  { from: '    let messageInspectorSequence = 0;', to: 'function stepNotesHtml' },
-  // Typed messages: messageHtml, the hover card, snapshot formatting.
-  { from: 'function messageHtml', to: 'function attSize' },
-  // The report views: notes, coverage, the run header, the tests list and the step titles.
-  { from: 'function stepNotesHtml', to: 'function renderAll' },
-  // Key colours for resource labels.
-  { from: 'function keyColor', to: 'function messageHtml' },
-  // Opening and closing a step's evidence.
-  { from: 'function transitionStep', to: 'function installScenarioMatrix' },
-  // Attachments and the step list itself (fillScenarioDrill) up to the end of the script.
-  { from: 'function attSize', to: '  </script>' },
-];
 
 /**
  * A step as reports written before typed messages carried it: no titleMessage or noteMessages, only
@@ -59,9 +39,8 @@ interface ClipboardHolder {
 }
 
 /**
- * What these tests use from the slices, as the template's untyped JavaScript defines it (see
- * support/report-template.ts). Nothing checks this against the template; a test that calls a
- * function the template no longer has fails at the call.
+ * What these tests use from the report's script, as its untyped JavaScript defines it. Nothing checks
+ * this against the script; a test that calls a function it no longer has fails at the call.
  */
 interface MessageViewScript {
   /** The HTML for a typed message; parts that name one of `scenario`'s resources become buttons. */
@@ -89,35 +68,23 @@ const BROWSER_LAYOUT = {
 
 const document = new FakeDocument();
 
-/** The browser and report globals that the slices use but do not define. */
+/** The browser these tests give the script. */
 function messageViewGlobals(): object {
   return {
     ...BROWSER_LAYOUT,
     document,
-    el,
-    svgEl,
     window: { addEventListener: () => undefined, matchMedia: () => ({ matches: true }) },
     setTimeout,
     clearTimeout,
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     Blob,
-    // Report functions and constants defined outside the slices, replaced by neutral values.
-    typeColor: () => '',
-    typeSlot: () => 0,
-    hashOf: () => 1,
-    catVar: () => '',
-    KEY_SLOTS: 7,
-    fmtMs: (ms: unknown) => `${Number(ms).toFixed(1)} ms`,
-    fmtDur: (ms: number) => `${ms} ms`,
-    RESOURCE_LINE: /^(\+[\d.]+s )?\[resource\] (\w+) ([^:\s]+):(.*)$/,
   };
 }
 
-// Trust boundary: the context holds what the untyped template code defined; MessageViewScript says
+// Trust boundary: the context holds what the report's untyped script defined; MessageViewScript says
 // what these tests expect there.
-const reportScript = loadTemplateSlices({
+const reportScript = loadReportScript({
   globals: messageViewGlobals(),
-  slices: MESSAGE_VIEW_SLICES,
   expose: ['esc'],
 }) as MessageViewScript;
 
