@@ -62,6 +62,10 @@ raises a pool capacity below 1 to 1.
 ## Reports and test selection
 
 `--report-html` writes a self-contained report into the results directory. The file is named after the test assembly and its target framework, for example `Clinic.Tests_net10.0.html`, so several projects or frameworks can share one results directory. `--report-html-filename` sets another name. The run lists the report among its artifacts. If the report could not be written, the console says so. Its Scenarios view shows step results, timing, a resource matrix, logs, attachments, and errors.
+Raun does not redact. The report contains logs, attachments, errors, and a JSON snapshot of every object used as a resource, so use synthetic
+test data or treat the file as confidential. `--report-html-no-snapshots` leaves the snapshots out.
+[Snapshot rules](resources.md#choosing-what-a-snapshot-captures) limit them per type. Neither changes logs, attachments, titles, or keys.
+A step's log keeps its first and last 256 K characters in the report; a marker shows where lines are missing.
 Select a resource reference to highlight its uses; click outside the matrix or press Esc to clear the selection.
 The IDE reports each step as a test. Selecting a step runs its dependencies, branch conditions, merge sources, and cleanup, but no later steps.
 
@@ -105,7 +109,7 @@ dotnet run -- --report-html --report-source-base-url "https://github.com/owner/r
 dotnet run -- --report-html --report-source-base-url "https://dev.azure.com/org/project/_git/repo?version=GCcommit"
 ```
 
-Raun makes paths relative to the source file's Git checkout root. Set `--report-source-root <build-checkout-root>` when the build checkout is unavailable at report time. Files outside that root and locations without a known line remain plain text. For a custom host, pass `HtmlReportSourceOptions` as the fourth argument to `HtmlReportSink`. Source links select the class declaration for groups and the scenario method for scenarios. Omitting the base URL keeps the names as plain text.
+Raun makes paths relative to the source file's Git checkout root. Set `--report-source-root <build-checkout-root>` when the build checkout is unavailable at report time. A user name or token in the base URL is left out of the links. Files outside that root and locations without a known line remain plain text. For a custom host, pass `HtmlReportSourceOptions` as the fourth argument to `HtmlReportSink`. Source links select the class declaration for groups and the scenario method for scenarios. Omitting the base URL keeps the names as plain text.
 
 
 ## Preflight, extensions, and coverage

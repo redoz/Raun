@@ -226,6 +226,10 @@ Use `Context.AddAttachment` for a response body or other text you want to inspec
 
 Resource lanes that do not fit open in an overlay aligned with the scenario. The report shows type and method names in italics on hover or focus. Add `--report-source-base-url` to link them to source. See [source navigation](docs/reference/running-tests.md#source-navigation).
 
+Use synthetic test data. Raun does not redact: a report written with `--report-html` contains logs, attachments, and the full data of every
+resource object. `--report-html-no-snapshots` leaves the resource data out, and you can
+[choose what is captured per type](docs/reference/resources.md#choosing-what-a-snapshot-captures).
+
 ## Bring up real infrastructure and share its capacity
 
 Use `Raun.Aspire` when your tests need an Aspire application running. It starts the AppHost once

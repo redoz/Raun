@@ -44,6 +44,20 @@ public sealed class ResourceIdentityResolver
         _labels[typeof(T)] = instance => selector((T)instance);
     }
 
+    internal ResourceSnapshots Snapshots { get; } = new();
+
+    /// <summary>
+    /// Limits what snapshots capture of <typeparamref name="T"/> to the named public properties and
+    /// fields; no names captures nothing, so <c>SnapshotMembers&lt;object&gt;()</c> turns snapshots off. The
+    /// rule also covers derived types and values inside other captured objects. The last registration for
+    /// a type wins. Keys and labels are not snapshots: a type without a key uses its <c>ToString()</c>.
+    /// </summary>
+    public void SnapshotMembers<T>(params string[] members)
+    {
+        ArgumentNullException.ThrowIfNull(members);
+        Snapshots.Restrict(typeof(T), members);
+    }
+
     internal string ResolveLabel(ResourceIdentity identity, object instance)
         => ResolveLabel(identity, instance.GetType(), instance);
 

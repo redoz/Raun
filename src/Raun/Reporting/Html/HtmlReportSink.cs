@@ -50,6 +50,10 @@ public sealed class HtmlReportSink : RunEventSink
         _timeProvider = timeProvider;
     }
 
+    /// <summary>Whether the report includes the data captured with each resource. On by default; Raun does
+    /// not redact it.</summary>
+    public bool IncludeSnapshots { get => _builder.IncludeSnapshots; init => _builder.IncludeSnapshots = value; }
+
     protected override ValueTask OnRunStartedAsync(RunStarted e)
     {
         _builder.OnRunStarted(e.Scenarios);

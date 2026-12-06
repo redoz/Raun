@@ -45,6 +45,26 @@ to inspect or copy its snapshot.
 Labels and snapshots are captured at the reference; later changes do not rewrite them.
 Use synthetic test data. Raun does not redact reports or artifacts.
 
+### Choosing what a snapshot captures
+
+A snapshot captures every public property and field of the object. To capture less of a type, including
+one you do not own, name the members to keep on the resolver you register in a
+[custom host](#alternate-resource-representations):
+
+```csharp
+var identities = new ResourceIdentityResolver();
+identities.SnapshotMembers<PatientRow>(nameof(PatientRow.Id), nameof(PatientRow.City));
+identities.SnapshotMembers<Credentials>(); // nothing
+```
+
+A rule also covers derived types and values inside other captured objects. `SnapshotMembers<object>()` turns
+snapshots off for the suite; `--report-html-no-snapshots` does so for one report. A restricted type with its own
+JSON converter, or one that is a collection, cannot be filtered, so a snapshot containing it is not captured.
+With any rule registered, `{value:data}` prints the filtered data instead of `ToString()`.
+
+Rules do not change keys and labels. A type without a key uses its `ToString()` as the key, which for a record
+lists every member. Give such a type a key too.
+
 ## Alternate resource representations
 
 A domain object, EF row, and API response can represent the same patient. Declare their keys on the

@@ -295,7 +295,10 @@ internal sealed class RaunTestFramework :
         {
             var coverageRequested = _coverage is not null
                 && (_services.GetCommandLineOptions().IsOptionSet("coverage") || _services.GetCommandLineOptions().IsOptionSet("coverlet"));
-            report = new HtmlReportSink(reportPath, TimeProvider.System, coverageRequested, HtmlReport.HtmlReportPath.ResolveSourceOptions(_services));
+            report = new HtmlReportSink(reportPath, TimeProvider.System, coverageRequested, HtmlReport.HtmlReportPath.ResolveSourceOptions(_services))
+            {
+                IncludeSnapshots = !_services.GetCommandLineOptions().IsOptionSet(HtmlReport.HtmlReportOptionsProvider.NoSnapshotsOption),
+            };
             sinks.Add(report);
             if (coverageRequested)
             {

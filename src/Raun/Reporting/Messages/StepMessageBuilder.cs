@@ -36,7 +36,7 @@ public sealed class StepMessageBuilder
         var part = Format(declaredType, value, format);
         if (part.Resource.HasValue)
         {
-            part = part with { Snapshot = ResourcePresentation.Capture(value) };
+            part = part with { Snapshot = _context.Resolver.Snapshots.Capture(value) };
         }
         return AppendPart(part, alignment);
     }
@@ -92,7 +92,8 @@ public sealed class StepMessageBuilder
                     {
                         return new(label, resource) { Label = label };
                     }
-                    var data = ResourcePresentation.Data(value);
+                    var snapshots = _context.Resolver.Snapshots;
+                    var data = snapshots.IsRestricted ? snapshots.Preview(value) ?? "data unavailable" : ResourcePresentation.Data(value);
                     var truncated = data.Length > 16_384;
                     data = Prefix(data, 16_384);
                     var inline = data.Replace("\r\n", " ", StringComparison.Ordinal)

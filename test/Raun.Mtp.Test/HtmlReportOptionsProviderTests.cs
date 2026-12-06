@@ -36,6 +36,7 @@ public class HtmlReportOptionsProviderTests
         var byName = provider.GetCommandLineOptions().ToDictionary(o => o.Name);
 
         Assert.Equal(ArgumentArity.Zero, byName["report-html"].Arity);
+        Assert.Equal(ArgumentArity.Zero, byName["report-html-no-snapshots"].Arity);
         Assert.Equal(ArgumentArity.ExactlyOne, byName["report-html-filename"].Arity);
     }
 

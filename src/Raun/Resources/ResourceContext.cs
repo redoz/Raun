@@ -149,7 +149,7 @@ public sealed class ResourceContext
             throw;
         }
 
-        var snapshot = ResourcePresentation.Capture(data);
+        var snapshot = _resolver.Snapshots.Capture(data);
         var label = _labels.Resolve(_resolver, identity, sourceType ?? data?.GetType(), data);
         _observer?.Invoke(verb, identity, null, snapshot, label, action);
 

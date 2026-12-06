@@ -17,6 +17,9 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
     private readonly List<ScenarioAccumulator> _scenarios = [];
     private readonly Dictionary<string, ScenarioAccumulator> _byId = new(StringComparer.Ordinal);
 
+    /// <summary>Whether the data captured with each resource goes into the report.</summary>
+    public bool IncludeSnapshots { get; set; } = true;
+
     /// <summary>Lays the scenarios out in the run's canonical order before any of them starts.</summary>
     public void OnRunStarted(IReadOnlyList<ScenarioDefinition>? scenarios)
     {
@@ -85,7 +88,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
         // A scenario the run never launched (cancellation mid-run, a faulted sibling, a mis-declared
         // token halting further admission) has nothing to report — it never had a Status, and
         // without this filter Build() below would default it to "passed" with zero steps.
-        var scenarios = _scenarios.Where(s => s.Started).Select((s, index) => s.Build(index, sourceOptions)).ToList();
+        var scenarios = _scenarios.Where(s => s.Started).Select((s, index) => s.Build(index, sourceOptions, IncludeSnapshots)).ToList();
 
         // Wall clock: earliest start to latest end over the scenarios that ran, not the sum — with
         // concurrent scenarios the sum would count overlapping time twice.
@@ -206,7 +209,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
             _running.Clear();
         }
 
-        public ReportScenario Build(int scenarioIndex, HtmlReportSourceOptions? sourceOptions)
+        public ReportScenario Build(int scenarioIndex, HtmlReportSourceOptions? sourceOptions, bool includeSnapshots)
         {
             var start = Start;
 
@@ -239,8 +242,8 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                 {
                     Text = part.Text,
                     ResourceId = part.Resource is { } identity ? ResourceId(identity) : null,
-                    Data = part.Snapshot ?? part.Data,
-                    DataTruncated = part.Snapshot is null && part.DataTruncated,
+                    Data = includeSnapshots ? part.Snapshot ?? part.Data : null,
+                    DataTruncated = includeSnapshots && part.Snapshot is null && part.DataTruncated,
                 }));
                 return new ReportMessage { Text = text, Parts = parts };
             }
@@ -309,7 +312,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                         Type = e.Identity.Kind.DisplayName,
                         Key = e.Identity.Key.ToString(),
                         OffsetMs = Ms(e.Timestamp - start),
-                        Data = e.DataSnapshotCaptured ? e.DataSnapshot : e.Data?.ToString(),
+                        Data = !includeSnapshots ? null : e.DataSnapshotCaptured ? e.DataSnapshot : e.Data?.ToString(),
                     }).ToList(),
                     Exception = r.Exception?.ToString(),
                     SkipReason = r.SkipReason,

@@ -16,6 +16,7 @@ internal sealed class HtmlReportOptionsProvider : ICommandLineOptionsProvider
 {
     internal const string EnableOption = "report-html";
     internal const string FilenameOption = "report-html-filename";
+    internal const string NoSnapshotsOption = "report-html-no-snapshots";
     internal const string SourceBaseUrlOption = "report-source-base-url";
     internal const string SourceRootOption = "report-source-root";
 
@@ -34,6 +35,9 @@ internal sealed class HtmlReportOptionsProvider : ICommandLineOptionsProvider
         new CommandLineOption(FilenameOption,
             "Filename for the HTML report (default '<assembly>_<framework>.html', e.g. 'Clinic.Tests_net10.0.html').",
             ArgumentArity.ExactlyOne, isHidden: false),
+        new CommandLineOption(NoSnapshotsOption,
+            "Leave the data captured with each resource out of the HTML report.",
+            ArgumentArity.Zero, isHidden: false),
         new CommandLineOption(SourceBaseUrlOption,
             "Repository file-view URL, including the branch or commit, for HTML report source links.",
             ArgumentArity.ExactlyOne, isHidden: false),
