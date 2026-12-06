@@ -7,7 +7,7 @@ internal sealed record HtmlReportModel
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Raun.Reporting.Coverage.ReportCoverage? Coverage { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public System.Text.Json.JsonElement? StatementCoverage { get; init; }
+    public IReadOnlyList<Raun.Reporting.Coverage.ReportStatementResource>? StatementCoverage { get; init; }
     public required string GeneratedAtUtc { get; init; }
 
     /// <summary>Why the run was cut short (the host was terminated), or null for a run that finished.</summary>

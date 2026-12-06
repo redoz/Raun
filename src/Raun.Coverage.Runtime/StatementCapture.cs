@@ -12,6 +12,12 @@ public sealed record RecordedActivity(string Trace, string Span, string Parent, 
 public sealed record StatementSnapshot(IReadOnlyList<StatementMethod> Methods, IReadOnlyList<StatementHits> Hits,
     IReadOnlyList<RecordedActivity> Activities, IReadOnlyList<StatementSource> Sources, IReadOnlyList<string> Diagnostics);
 
+/// <summary>How much one capture keeps. What comes after that is left out, and the snapshot says so.</summary>
+internal sealed record CaptureLimits(int Payloads = 100_000, int Activities = 100_000);
+
+/// <summary>What a capture has recorded so far, as counters that only grow. Two equal values mean nothing was added.</summary>
+internal readonly record struct CaptureProgress(int Payloads, long Hits, int Activities, bool Running, bool Limited, int Assemblies);
+
 public sealed class StatementCapture : IDisposable
 {
     private static StatementCapture? _current;
@@ -24,14 +30,25 @@ public sealed class StatementCapture : IDisposable
     private readonly HashSet<Assembly> _inspected = [];
     private readonly List<string> _mapDiagnostics = [];
     private readonly object _snapshotGate = new();
-    private const int MaximumPayloads = 100_000;
-    private const int MaximumActivities = 100_000;
+    private readonly CaptureLimits _limits;
+    private int _payloadCount;
     private int _activityCount;
     private int _limited;
     private readonly ActivityListener _listener;
 
-    public StatementCapture(IEnumerable<string>? activitySources = null)
+    /// <summary>Starts the process's one capture.</summary>
+    /// <param name="activitySources">Activity sources to record besides the built-in ones.</param>
+    public StatementCapture(IEnumerable<string>? activitySources = null) : this(activitySources, null) { }
+
+    /// <param name="activitySources">Activity sources to record besides the built-in ones.</param>
+    /// <param name="limits">How much to keep.</param>
+    /// <param name="attached">
+    /// Whether the process's probes write here. One capture at a time can have them; a test uses a detached
+    /// one to stand in for another process.
+    /// </param>
+    internal StatementCapture(IEnumerable<string>? activitySources, CaptureLimits? limits, bool attached = true)
     {
+        _limits = limits ?? new CaptureLimits();
         var sources = new HashSet<string>(activitySources ?? [], StringComparer.Ordinal) { "Raun", "System.Net.Http", "Microsoft.AspNetCore" };
         _listener = new ActivityListener
         {
@@ -41,7 +58,7 @@ public sealed class StatementCapture : IDisposable
             ActivityStarted = StartActivity,
             ActivityStopped = RecordActivity,
         };
-        if (Interlocked.CompareExchange(ref _current, this, null) is not null)
+        if (attached && Interlocked.CompareExchange(ref _current, this, null) is not null)
         {
             _listener.Dispose();
             throw new InvalidOperationException("A statement coverage capture is already active.");
@@ -51,7 +68,7 @@ public sealed class StatementCapture : IDisposable
 
     private void StartActivity(Activity activity)
     {
-        if (Interlocked.Increment(ref _activityCount) > MaximumActivities)
+        if (Interlocked.Increment(ref _activityCount) > _limits.Activities)
         {
             Volatile.Write(ref _limited, 1);
             return;
@@ -70,19 +87,30 @@ public sealed class StatementCapture : IDisposable
     {
         ServiceCapture.EnsureStarted();
         var capture = Volatile.Read(ref _current);
-        if (capture is null) { return Discard.GetOrAdd(length, static n => new bool[n]); }
-        var activity = Activity.Current;
-        var key = (module, method, activity?.TraceId ?? default, activity?.SpanId ?? default);
-        if (capture._hits.TryGetValue(key, out var existing)) { return existing; }
-        if (capture._hits.Count >= MaximumPayloads)
-        {
-            Volatile.Write(ref capture._limited, 1);
-            return Discard.GetOrAdd(length, static n => new bool[n]);
-        }
-        return capture._hits.GetOrAdd(key,
-            static (_, size) => new bool[size], length);
+        return capture is null ? Discarded(length) : capture.Payload(module, method, length);
     }
 
+    internal bool[] Payload(Guid module, int method, int length)
+    {
+        var activity = Activity.Current;
+        var key = (module, method, activity?.TraceId ?? default, activity?.SpanId ?? default);
+        if (_hits.TryGetValue(key, out var existing)) { return existing; }
+        // Counted here because ConcurrentDictionary.Count takes every lock, and this runs in the service's own calls.
+        if (Volatile.Read(ref _payloadCount) >= _limits.Payloads)
+        {
+            if (Volatile.Read(ref _limited) == 0) { Volatile.Write(ref _limited, 1); }
+            return Discarded(length);
+        }
+        var created = new bool[length];
+        if (!_hits.TryAdd(key, created)) { return _hits[key]; }
+        Interlocked.Increment(ref _payloadCount);
+        return created;
+    }
+
+    private static bool[] Discarded(int length) => Discard.GetOrAdd(length, static n => new bool[n]);
+
+    internal CaptureProgress Progress() => new(Volatile.Read(ref _payloadCount), _hits.Sum(pair => (long)pair.Value.AsSpan().Count(true)),
+        _activities.Count, !_inFlight.IsEmpty, Volatile.Read(ref _limited) != 0, AppDomain.CurrentDomain.GetAssemblies().Length);
     public StatementSnapshot Snapshot(bool requireInstrumentedModule = true)
     {
         lock (_snapshotGate) { return ReadSnapshot(requireInstrumentedModule); }

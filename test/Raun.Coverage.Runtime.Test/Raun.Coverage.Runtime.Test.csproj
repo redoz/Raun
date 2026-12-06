@@ -6,6 +6,10 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The test host's side of the service exchange, so the real reader and the real writer meet in one test. -->
+    <Compile Include="../../src/Raun.Coverage/Integration/ServiceCheckpointReader.cs" LinkBase="Linked" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3.mtp-v2" />
     <PackageReference Include="xunit.runner.visualstudio" />

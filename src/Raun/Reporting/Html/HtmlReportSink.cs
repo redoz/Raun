@@ -31,7 +31,7 @@ public sealed class HtmlReportSink : RunEventSink
     private readonly object _gate = new();
     private HtmlReportModel? _model;
     private ReportCoverage? _coverage;
-    private JsonElement? _statementCoverage;
+    private IReadOnlyList<ReportStatementResource>? _statementCoverage;
     private Task _lastWrite = Task.CompletedTask;
 
     public HtmlReportSink(string path, TimeProvider timeProvider) : this(path, timeProvider, false) { }
@@ -122,11 +122,12 @@ public sealed class HtmlReportSink : RunEventSink
     }
 
     /// <summary>Adds trace-correlated statement hits independently of whole-run branch coverage.</summary>
-    public Task SetStatementCoverageAsync(JsonElement snapshot)
+    public Task SetStatementCoverageAsync(IReadOnlyList<ReportStatementResource> resources)
     {
+        ArgumentNullException.ThrowIfNull(resources);
         lock (_gate)
         {
-            _statementCoverage = snapshot.Clone();
+            _statementCoverage = resources;
             return _model is null ? Task.CompletedTask : QueueWrite(CancellationToken.None);
         }
     }

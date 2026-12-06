@@ -4,6 +4,8 @@ using Xunit;
 
 namespace Raun.Coverage.Runtime.Test;
 
+// One capture at a time has the process's probes: tests that open one share this collection.
+[Collection(nameof(TracePayloadTests))]
 public sealed class TracePayloadTests
 {
     [Theory]

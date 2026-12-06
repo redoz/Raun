@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
 using Raun.Coverage.Runtime;
+using Raun.Reporting.Coverage;
 using Raun.Reporting.Html;
 
 namespace Raun.Mtp;
@@ -44,10 +44,14 @@ public sealed class TraceCoverageResources
         _directories.Clear();
     }
 
-    private static readonly JsonSerializerOptions ReportJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A report that cannot be written cannot change the test result.")]
+    private static async Task ReportAsync(HtmlReportSink report, IReadOnlyList<ReportStatementResource> resources)
+    {
+        try { await report.SetStatementCoverageAsync(resources).ConfigureAwait(false); }
+        catch (Exception error) { Raun.Diagnostics.DebugTrace.Write("statement-coverage-report-failure", error.ToString()); }
+    }
 
-    private static Task ReportUnavailableAsync(HtmlReportSink report, string message) =>
-        report.SetStatementCoverageAsync(JsonSerializer.SerializeToElement(new[] { new ResourceResult("Test host", null, message) }, ReportJson));
+    private static Task ReportUnavailableAsync(HtmlReportSink report, string message) => ReportAsync(report, [new("Test host", null, message)]);
 
     private sealed class Unavailable(HtmlReportSink report, string message) : IAsyncDisposable
     {
@@ -65,19 +69,17 @@ public sealed class TraceCoverageResources
             {
                 var remote = await Task.WhenAll(resources._directories.Select(pair =>
                     ServiceCheckpointReader.FlushAsync(pair.Key, pair.Value, TimeSpan.FromSeconds(5)))).ConfigureAwait(false);
-                var results = remote.SelectMany(r => r).ToList();
+                var results = remote.SelectMany(r => r).Select(r => new ReportStatementResource(r.Resource, r.Snapshot?.ToReport(), r.Diagnostic)).ToList();
                 // A host measuring only services still owns the scenario, step and client spans.
-                results.Add(new("Test host", _local.Snapshot(requireInstrumentedModule: results.Count == 0), null));
-                await report.SetStatementCoverageAsync(JsonSerializer.SerializeToElement(results, ReportJson)).ConfigureAwait(false);
+                results.Add(new("Test host", _local.Snapshot(requireInstrumentedModule: results.Count == 0).ToReport(), null));
+                await ReportAsync(report, results).ConfigureAwait(false);
             }
             catch (Exception error)
             {
                 Raun.Diagnostics.DebugTrace.Write("statement-coverage-failure", error.ToString());
-                try { await ReportUnavailableAsync(report, error.Message).ConfigureAwait(false); }
-                catch (Exception writeError) { Raun.Diagnostics.DebugTrace.Write("statement-coverage-report-failure", writeError.Message); }
+                await ReportUnavailableAsync(report, error.Message).ConfigureAwait(false);
             }
             finally { _local.Dispose(); }
         }
-
     }
 }
