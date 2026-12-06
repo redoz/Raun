@@ -13,6 +13,14 @@ internal sealed record HtmlReportModel
     /// <summary>Why the run was cut short (the host was terminated), or null for a run that finished.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Aborted { get; init; }
+
+    /// <summary>What failed outside every step, one message each; null when nothing did.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Faults { get; init; }
+
+    /// <summary>How many selected scenarios never started, and why; null when all of them did.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NotRun { get; init; }
     public required ReportSummary Summary { get; init; }
     public required IReadOnlyList<ReportScenario> Scenarios { get; init; }
 }

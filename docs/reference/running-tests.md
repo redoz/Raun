@@ -62,7 +62,7 @@ raises a pool capacity below 1 to 1.
 
 ## Reports and test selection
 
-`--report-html` writes a self-contained report into the results directory. The file is named after the test assembly and its target framework, for example `Clinic.Tests_net10.0.html`, so several projects or frameworks can share one results directory. `--report-html-filename` sets another name. The run lists the report among its artifacts. If the report could not be written, the console says so. Its Scenarios view shows step results, timing, a resource matrix, logs, attachments, and errors.
+`--report-html` writes a self-contained report into the results directory. The file is named after the test assembly and its target framework, for example `Clinic.Tests_net10.0.html`, so several projects or frameworks can share one results directory. `--report-html-filename` sets another name. The run lists the report among its artifacts. If the report could not be written, the console says so. A failure outside every step, such as a scope that could not be disposed, and scenarios the run never started get a banner at the top, and the run counts as failed. Its Scenarios view shows step results, timing, a resource matrix, logs, attachments, and errors.
 Raun does not redact. The report contains logs, attachments, errors, and a JSON snapshot of every object used as a resource, so use synthetic
 test data or treat the file as confidential. `--report-html-no-snapshots` leaves the snapshots out.
 [Snapshot rules](resources.md#choosing-what-a-snapshot-captures) limit them per type. Neither changes logs, attachments, titles, or keys.

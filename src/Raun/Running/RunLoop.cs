@@ -187,6 +187,7 @@ public sealed class RunLoop
 
         // What failed outside every step. Thrown once the run has ended and said so.
         var faults = new List<Exception>();
+        ScenariosNotRun? notRun = null;
         try
         {
             // Run-level setup, before any scenario: a filtered run of one step still needs whatever
@@ -228,7 +229,7 @@ public sealed class RunLoop
             }
             else
             {
-                await LaunchAsync(selected, bus, selector, runContext, runId, faults, cancellationToken).ConfigureAwait(false);
+                notRun = await LaunchAsync(selected, bus, selector, runContext, runId, faults, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -238,7 +239,7 @@ public sealed class RunLoop
 
         try
         {
-            await bus.PublishAsync(new RunFinished()).ConfigureAwait(false);
+            await bus.PublishAsync(new RunFinished { Faults = [.. faults], NotRun = notRun }).ConfigureAwait(false);
         }
         catch (Exception ex) when (faults.Count > 0)
         {
@@ -268,7 +269,8 @@ public sealed class RunLoop
     /// stop the others: every scenario still runs and reports, and its <see cref="ScenarioRunException"/>
     /// joins <paramref name="faults"/>, which the caller throws after <c>RunFinished</c>.
     /// </summary>
-    private async ValueTask LaunchAsync(
+    /// <returns>The scenarios left unlaunched by a cancellation or a requested stop, if any.</returns>
+    private async ValueTask<ScenariosNotRun?> LaunchAsync(
         IReadOnlyList<ScenarioDefinition> selected,
         IRunEventSink bus,
         NodeSelector? selector,
@@ -346,6 +348,11 @@ public sealed class RunLoop
 
             faults.AddRange((await finished.ConfigureAwait(false)).Faults);
         }
+
+        return pending.Count == 0
+            ? null
+            : new ScenariosNotRun(
+                pending.Count, selected.Count, cancellationToken.IsCancellationRequested ? RunStopCause.Canceled : RunStopCause.StopRequested);
     }
 
     /// <summary>One scenario, run to its end.</summary>

@@ -649,6 +649,15 @@
       document.querySelector(".appbar").after(notice);
     }
 
+    // what went wrong outside the scenarios, and scenarios the run never reached
+    const runProblems = [...(model.faults || []), ...(model.notRun ? [model.notRun] : [])];
+    for (const problem of runProblems.reverse()){
+      const notice = el("div", "run-aborted run-problem");
+      notice.setAttribute("role", "alert");
+      notice.textContent = problem;
+      document.querySelector(".appbar").after(notice);
+    }
+
     // ---- resource colours: the eight categorical slots (--cat-1..8, stepped per theme in CSS) ----
     // Type and key labels use separate categorical slots; matrix identities get their own palette.
     const CAT_SLOTS = 8;
@@ -763,7 +772,7 @@
     }
     function buildRunHeader(report){
       const row=el("div","run-summary-items"), sum=report.summary, tabs=el("nav");
-      row.setAttribute("data-run-status",sum.failed > 0 || report.aborted ? "fail" : "pass");
+      row.setAttribute("data-run-status",sum.failed > 0 || report.aborted || report.faults || report.notRun ? "fail" : "pass");
       tabs.id="report-tabs";tabs.setAttribute("aria-label","Report views");row.appendChild(tabs);
       const metric=(label,value,kind="",parent=row)=>{
         const item=el("span","summary-metric");

@@ -9,6 +9,8 @@
 
 export interface ReportModel {
   aborted?: string;
+  faults?: string[];
+  notRun?: string;
   statementCoverage?: StatementResource[];
   coverage?: ReportCoverage;
   generatedAtUtc: string;

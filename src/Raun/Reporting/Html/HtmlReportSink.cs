@@ -89,10 +89,21 @@ public sealed class HtmlReportSink : RunEventSink
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
-            _model = _builder.Build(now.UtcDateTime.ToString("O"), e.AbortReason is null ? null : now) with { Aborted = e.AbortReason };
+            _model = _builder.Build(now.UtcDateTime.ToString("O"), e.AbortReason is null ? null : now) with
+            {
+                Aborted = e.AbortReason,
+                Faults = e.Faults.Count == 0 ? null : e.Faults.Select(fault => fault.Message).ToList(),
+                NotRun = e.NotRun is null ? null : Describe(e.NotRun),
+            };
             return new ValueTask(QueueWrite(CancellationToken.None));
         }
     }
+
+    private static string Describe(ScenariosNotRun notRun)
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{notRun.Count} of {notRun.Selected} scenarios did not run: ")
+            + (notRun.Cause == RunStopCause.Canceled
+                ? "the run was cancelled."
+                : "the run was asked to stop, as --maximum-failed-tests does.");
 
     /// <summary>Enriches the retained run, or retains coverage until the run finishes.</summary>
     public Task SetCoverageAsync(ReportCoverage coverage, CancellationToken cancellationToken = default)

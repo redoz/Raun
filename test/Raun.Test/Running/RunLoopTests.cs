@@ -738,6 +738,59 @@ public class RunLoopTests
         Assert.Single(sink.Events.OfType<RunFinished>());
     }
 
+    [Fact]
+    public async Task RunFinished_carries_the_faults_the_run_then_throws()
+    {
+        // Two scenarios fault, the second with a runner that returns a cancelled task.
+        Task<IReadOnlyList<StepResult>> Seam(
+            ScenarioDefinition definition, IStepObserver observer, IServiceProvider? services,
+            IReadOnlySet<int>? targets, CancellationToken token) => definition.ScenarioId switch
+            {
+                "boom" => Task.FromException<IReadOnlyList<StepResult>>(new InvalidOperationException("outside any step")),
+                "gone" => Task.FromCanceled<IReadOnlyList<StepResult>>(new CancellationToken(canceled: true)),
+                _ => Task.FromResult<IReadOnlyList<StepResult>>([]),
+            };
+
+        var sink = new RecordingSink();
+        var loop = new RunLoop(
+            () => [Definition("boom", "Boom", Node(0, "y", "y")), Definition("b", "B", Node(0, "x", "x")), Definition("gone", "Gone", Node(0, "z", "z"))],
+            runScenario: Seam, maxParallelScenarios: 1);
+
+        var ex = await Assert.ThrowsAsync<AggregateException>(async () =>
+            await loop.RunAsync(selector: null, sink, CancellationToken.None));
+
+        Assert.Equal(["boom", "gone"], ex.InnerExceptions.Cast<ScenarioRunException>().Select(e => e.ScenarioId));
+        Assert.IsType<InvalidOperationException>(ex.InnerExceptions[0].InnerException);
+        Assert.IsType<TaskCanceledException>(ex.InnerExceptions[1].InnerException);
+        Assert.Equal(["b"], sink.Events.OfType<ScenarioFinished>().Select(e => e.Definition.ScenarioId));
+        var finished = Assert.Single(sink.Events.OfType<RunFinished>());
+        Assert.Same(finished, sink.Events[^1]);
+        Assert.Equal(ex.InnerExceptions, finished.Faults);
+        Assert.Null(finished.NotRun);
+    }
+
+    [Theory]
+    [InlineData(true, RunStopCause.Canceled)]
+    [InlineData(false, RunStopCause.StopRequested)]
+    public async Task RunFinished_counts_the_scenarios_the_run_never_started(bool cancel, RunStopCause expected)
+    {
+        using var host = new CancellationTokenSource();
+        var stop = new RunStopSignal();
+        var first = Definition("first", "first", Node(0, "a", "a", invoke: async (_, _) =>
+        {
+            if (cancel) { await host.CancelAsync(); } else { stop.Request(); }
+            return null;
+        }));
+        var sink = new RecordingSink();
+
+        await new RunLoop(
+                () => [first, Definition("two", "two", Node(0, "b", "b")), Definition("three", "three", Node(0, "c", "c"))],
+                maxParallelScenarios: 1, stopSignal: stop)
+            .RunAsync(selector: null, sink, host.Token);
+
+        Assert.Equal(new ScenariosNotRun(2, 3, expected), Assert.Single(sink.Events.OfType<RunFinished>()).NotRun);
+    }
+
     // -- Simulated-time opt-in threaded through the loop ------------------------------------------
 
     [Fact]

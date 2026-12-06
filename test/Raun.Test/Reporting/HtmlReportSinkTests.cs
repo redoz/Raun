@@ -178,6 +178,29 @@ public sealed class HtmlReportSinkTests : IDisposable
         Assert.Equal(1, model.RootElement.GetProperty("summary").GetProperty("passed").GetInt32());
     }
 
+    [Theory]
+    [InlineData(RunStopCause.Canceled, "2 of 5 scenarios did not run: the run was cancelled.")]
+    [InlineData(RunStopCause.StopRequested, "2 of 5 scenarios did not run: the run was asked to stop, as --maximum-failed-tests does.")]
+    public async Task A_report_says_what_failed_outside_the_steps_and_what_never_ran(RunStopCause cause, string notRun)
+    {
+        var path = Path.Combine(_dir, "problems.html");
+        var sink = new HtmlReportSink(path, new TestTimeProviderUtc(T0));
+        await sink.PublishAsync(new RunStarted(5));
+        await sink.PublishAsync(new RunFinished
+        {
+            Faults = [new InvalidOperationException("the scope could not be disposed")],
+            NotRun = new ScenariosNotRun(2, 5, cause),
+        });
+
+        var html = await File.ReadAllTextAsync(path);
+        const string marker = "<script id=\"model\" type=\"application/json\">";
+        var start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        using var model = JsonDocument.Parse(html[start..html.IndexOf("</script>", start, StringComparison.Ordinal)]);
+
+        Assert.Equal("the scope could not be disposed", Assert.Single(model.RootElement.GetProperty("faults").EnumerateArray()).GetString());
+        Assert.Equal(notRun, model.RootElement.GetProperty("notRun").GetString());
+    }
+
     [Fact]
     public async Task Report_omits_graph_fonts_and_links_no_external_assets()
     {

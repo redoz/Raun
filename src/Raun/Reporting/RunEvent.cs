@@ -39,9 +39,33 @@ public sealed record ScenarioFinished(
     public ScenarioOutcome Outcome { get; } = ScenarioOutcome.Of(Results);
 }
 
-/// <summary>Raised once at the end of a run, after the last scenario.</summary>
+/// <summary>Why a run ended with selected scenarios it never started.</summary>
+public enum RunStopCause
+{
+    /// <summary>The host cancelled the run.</summary>
+    Canceled,
+
+    /// <summary>The host asked the run to start nothing more, as <c>--maximum-failed-tests</c> does.</summary>
+    StopRequested,
+}
+
+/// <summary>The selected scenarios a run never started: <paramref name="Count"/> of
+/// <paramref name="Selected"/>. No other event mentions them.</summary>
+public sealed record ScenariosNotRun(int Count, int Selected, RunStopCause Cause);
+
+/// <summary>Raised once at the end of a run, after the last scenario, whether or not the run throws.</summary>
 public sealed record RunFinished : RunEvent
 {
+    /// <summary>
+    /// What failed outside every step, and is about to be thrown by the run: a service scope that
+    /// could not be disposed, a wrongly declared resource token, a scheduler fault. A run with any
+    /// did not pass, whatever its scenarios say. Empty for a run without.
+    /// </summary>
+    public IReadOnlyList<Exception> Faults { get; init; } = [];
+
+    /// <summary>The selected scenarios the run never started, or <see langword="null"/> when it started all of them.</summary>
+    public ScenariosNotRun? NotRun { get; init; }
+
     /// <summary>
     /// Why the run ended before its scenarios did, or <see langword="null"/> for a run that finished.
     /// Set when the test host is about to be terminated because a step or cleanup did not stop
