@@ -31,11 +31,9 @@ internal sealed class ContentionGate
     /// </summary>
     /// <exception cref="InvalidOperationException">A resource type does not carry exactly one kind
     /// attribute, or its pool capacity is below 1.</exception>
-    public Type? Acquire(IReadOnlyList<ContendedResourceUse> uses)
+    public Type? Acquire(ReducedUses uses)
     {
-        ArgumentNullException.ThrowIfNull(uses);
-        var reduced = Reduce(uses);
-
+        var reduced = uses.Uses;
         lock (_lock)
         {
             foreach (var use in reduced)
@@ -69,11 +67,9 @@ internal sealed class ContentionGate
     /// <exception cref="InvalidOperationException">A reduced use was not held that way — never
     /// acquired, already released, or held under a different mode. Nothing is released in that
     /// case, even uses earlier in <paramref name="uses"/> that were validly held.</exception>
-    public void Release(IReadOnlyList<ContendedResourceUse> uses)
+    public void Release(ReducedUses uses)
     {
-        ArgumentNullException.ThrowIfNull(uses);
-        var reduced = Reduce(uses);
-
+        var reduced = uses.Uses;
         lock (_lock)
         {
             foreach (var use in reduced)
@@ -101,9 +97,14 @@ internal sealed class ContentionGate
         }
     }
 
+    /// <summary>A scenario's uses, one per type. The run loop keeps them: it offers every waiting
+    /// scenario to the gate again each time one finishes.</summary>
+    internal readonly record struct ReducedUses(List<ContendedResourceUse> Uses);
+
     /// <summary>One use per type; <see cref="LockMode.Exclusive"/> wins over <see cref="LockMode.Shared"/>.</summary>
-    internal static List<ContendedResourceUse> Reduce(IReadOnlyList<ContendedResourceUse> uses)
+    internal static ReducedUses Reduce(IReadOnlyList<ContendedResourceUse> uses)
     {
+        ArgumentNullException.ThrowIfNull(uses);
         var byType = new Dictionary<Type, LockMode>();
         foreach (var use in uses)
         {
@@ -118,7 +119,7 @@ internal sealed class ContentionGate
             reduced.Add(new ContendedResourceUse(pair.Key, pair.Value));
         }
 
-        return reduced;
+        return new ReducedUses(reduced);
     }
 
     // capacity 0 = unbounded ([SharedResource]); 1 = [ExclusiveResource]; N = [PooledResource(N)].

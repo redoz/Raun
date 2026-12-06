@@ -279,9 +279,8 @@ public sealed class RunLoop
         List<Exception> faults,
         CancellationToken cancellationToken)
     {
-        var pending = new List<ScenarioDefinition>(selected);
-        var running = new Dictionary<Task<ScenarioRun>, ScenarioDefinition>();
-        var waits = new Dictionary<ScenarioDefinition, Wait>();
+        var pending = selected.Select(definition => new Candidate(definition, ContentionGate.Reduce(definition.Uses))).ToList();
+        var running = new Dictionary<Task<ScenarioRun>, Candidate>();
         var gate = new ContentionGate();
         var started = false;
 
@@ -295,44 +294,33 @@ public sealed class RunLoop
                     break;
                 }
 
-                var definition = pending[i];
+                var candidate = pending[i];
                 Type? refusedBy;
                 try
                 {
-                    refusedBy = gate.Acquire(definition.Uses);
+                    refusedBy = gate.Acquire(candidate.Uses);
                 }
                 catch (InvalidOperationException ex)
                 {
                     // A mis-declared resource token (no kind attribute, or a pool capacity below 1):
                     // this scenario cannot be admitted, the others can.
                     pending.RemoveAt(i);
-                    faults.Add(new ScenarioRunException(definition, ex));
+                    faults.Add(new ScenarioRunException(candidate.Definition, ex));
                     continue;
                 }
 
                 if (refusedBy is not null)
                 {
                     // A slot was free and the gate said no: that is contention, worth reporting.
-                    if (!waits.ContainsKey(definition))
-                    {
-                        waits[definition] = new Wait(Stopwatch.GetTimestamp(), refusedBy);
-                    }
-
+                    candidate.Wait ??= new Wait(Stopwatch.GetTimestamp(), refusedBy);
                     i++;
                     continue;
                 }
 
                 pending.RemoveAt(i);
-                var waited = TimeSpan.Zero;
-                Type? waitedFor = null;
-                if (waits.Remove(definition, out var wait))
-                {
-                    waited = Stopwatch.GetElapsedTime(wait.Since);
-                    waitedFor = wait.By;
-                }
-
-                var run = RunOneAsync(definition, bus, selector, runContext, runId, waited, waitedFor, cancellationToken);
-                running[run] = definition;
+                var waited = candidate.Wait is { } wait ? Stopwatch.GetElapsedTime(wait.Since) : TimeSpan.Zero;
+                var run = RunOneAsync(candidate.Definition, bus, selector, runContext, runId, waited, candidate.Wait?.By, cancellationToken);
+                running[run] = candidate;
                 started = true;
             }
 
@@ -360,6 +348,17 @@ public sealed class RunLoop
     /// <param name="Faults">What failed outside its steps: a scoped service whose Dispose throws, an
     /// invalid definition, a scheduler bug. A failed step is a result, never a fault.</param>
     private readonly record struct ScenarioRun(IReadOnlyList<StepResult>? Results, IReadOnlyList<ScenarioRunException> Faults);
+
+    /// <summary>A selected scenario on its way through admission, with the uses the gate is asked for.</summary>
+    private sealed class Candidate(ScenarioDefinition definition, ContentionGate.ReducedUses uses)
+    {
+        public ScenarioDefinition Definition { get; } = definition;
+
+        public ContentionGate.ReducedUses Uses { get; } = uses;
+
+        /// <summary>Set the first time the gate refuses it.</summary>
+        public Wait? Wait { get; set; }
+    }
 
     /// <summary>When a scenario was first refused by the gate, and by which resource.</summary>
     private readonly record struct Wait(long Since, Type By);

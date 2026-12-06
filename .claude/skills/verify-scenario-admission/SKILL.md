@@ -28,10 +28,10 @@ The model covers this code. If your diff changes any of it, run the check.
 | `LaunchAsync`: `refusedBy is not null` then `i++` | `Refused` |
 | `LaunchAsync`: `pending.RemoveAt(i)` and `RunOneAsync` | `Launched` |
 | `LaunchAsync`: `if (running.Count == 0) break;` | `LoopEnds` |
-| `LaunchAsync`: `Task.WhenAny(running.Keys)`, `running.Remove`, `gate.Release(done.Uses)`, and the outer loop starting again at `i = 0` | `Finishes`, `Released` |
+| `LaunchAsync`: `Task.WhenAny(running.Keys)`, `running.Remove`, `gate.Release(done.Uses)`, where `done` is the `Candidate`, and the outer loop starting again at `i = 0` | `Finishes`, `Released` |
 | `ContentionGate.Acquire`, all or nothing under `_lock` | `Launched`, `Take` |
 | `ContentionGate.Release` | `Released`, `Give` |
-| `ContentionGate.Reduce`: one use per type, Exclusive wins over Shared | `Reduced` |
+| `ContentionGate.Reduce`, once per scenario before the first scan: one use per type, Exclusive wins over Shared | `Reduced` |
 | `ContentionGate.Admits`: capacity 0 is unbounded, 1 is exclusive, N is pooled | `Admits` |
 | `ContentionGate.CapacityOf`, read once per token type | `capacity` |
 

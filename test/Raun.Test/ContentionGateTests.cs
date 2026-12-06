@@ -3,6 +3,14 @@ using Xunit;
 
 namespace Raun.Test;
 
+/// <summary>Asks the gate for uses as a scenario declares them.</summary>
+internal static class ContentionGateExtensions
+{
+    public static Type? Acquire(this ContentionGate gate, ContendedResourceUse[] uses) => gate.Acquire(ContentionGate.Reduce(uses));
+
+    public static void Release(this ContentionGate gate, ContendedResourceUse[] uses) => gate.Release(ContentionGate.Reduce(uses));
+}
+
 /// <summary>
 /// Admission across scenarios: a scenario's whole use set is granted at once or not at all, an
 /// exclusive resource has one slot, a shared resource has any number for shared uses, a pooled
@@ -103,7 +111,7 @@ public class ContentionGateTests
     [Fact]
     public void Duplicate_types_in_one_set_reduce_with_exclusive_winning()
     {
-        var reduced = ContentionGate.Reduce([Shared<SharedCatalog>(), Exclusive<SharedCatalog>(), Shared<SharedCatalog>()]);
+        var reduced = ContentionGate.Reduce([Shared<SharedCatalog>(), Exclusive<SharedCatalog>(), Shared<SharedCatalog>()]).Uses;
         var use = Assert.Single(reduced);
         Assert.Equal(LockMode.Exclusive, use.Mode);
 
