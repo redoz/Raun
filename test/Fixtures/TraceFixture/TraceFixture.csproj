@@ -3,6 +3,8 @@
     <TargetFrameworks>$(RaunTargetFrameworks)</TargetFrameworks>
     <IsPackable>false</IsPackable>
     <Instrument>TestCoverage</Instrument>
+    <!-- The capture tests open the fixture's source at the path recorded by the compiler. -->
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj" />
