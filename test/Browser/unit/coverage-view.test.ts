@@ -1,4 +1,4 @@
-// Unit tests for the report's views other than the step list: the coverage vocabulary, ranking and
+// Unit tests for the report's views other than the step list: the coverage vocabulary and
 // branch flow, the coverage tree and its source pane, the run header, the view tabs and the tests
 // list.
 //
@@ -26,7 +26,7 @@ import {
 // The template code these tests run, in this order.
 const COVERAGE_VIEW_SLICES = [
   // `shortName` and grouping scenarios by class, used by the tests list.
-  { from: '    const shortName =', to: '    const collapsedGroups =' },
+  { from: '    const shortName =', to: 'function stepNotesHtml' },
   // The report views: notes, coverage, the run header, the view tabs, the tests list.
   { from: 'function stepNotesHtml', to: 'function renderAll' },
 ];
@@ -71,21 +71,6 @@ type AnySource = Omit<ReportCoverageSource, 'branches'> & {
 
 /** A run as the run header reads it: its coverage may hold old-format counters. */
 type RunHeaderModel = Omit<ReportModel, 'coverage'> & { coverage?: AnyCoverage };
-
-/** Anything the report ranks: an assembly, namespace, type or method, by its categories. */
-interface Ranked {
-  categories: readonly AnyCategory[];
-}
-
-// ---- what the slices give back ----
-
-interface CoverageRank {
-  family: string;
-  priority: number;
-  fraction: number | null;
-  missing: number;
-  unknown: number;
-}
 
 interface CoverageSegment {
   key: string;
@@ -152,8 +137,6 @@ interface CoverageViewScript {
     hits: string[],
     part: null,
   ): string;
-  coverageRank: (item: Ranked, category: BranchCategory) => CoverageRank;
-  coverageCompare: (a: Ranked, b: Ranked, category: BranchCategory) => number;
   coverageSegments: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageSegment[];
   coverageLabels: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageLabel[];
   coverageHierarchy(types: readonly ReportCoverageType[]): HierarchyNode;
@@ -172,11 +155,6 @@ interface CoverageViewScript {
     initial: string,
   ): FakeElement;
   buildTestsReport(run: Pick<ReportModel, 'scenarios'>, render: (scenario: ReportScenario) => FakeElement): FakeElement;
-  buildScenarioOutcomes(
-    scenarios: readonly Pick<ReportScenario, 'status'>[],
-    selected: string,
-    onSelect: (key: string) => void,
-  ): FakeElement;
   /** Left out (undefined) when a step has no notes. */
   stepNotesHtml(notes: readonly string[] | undefined): string;
   exposed: {
@@ -195,7 +173,6 @@ function coverageViewGlobals(): object {
     esc: (value: unknown) =>
       String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'),
     fmtDur: (ms: number) => `${(ms / 1000).toFixed(2)} s`,
-    fmtGen: (iso: string) => iso.replace('T', ' ').replace('Z', ' UTC'),
   };
 }
 
@@ -206,7 +183,7 @@ const reportScript = loadTemplateSlices({
   slices: COVERAGE_VIEW_SLICES,
   expose: ['COVERAGE_OUTCOMES', 'COVERAGE_REASONS'],
 }) as CoverageViewScript;
-const { coverageRank, coverageCompare, coverageSegments, coverageLabels } = reportScript;
+const { coverageSegments, coverageLabels } = reportScript;
 const { COVERAGE_OUTCOMES, COVERAGE_REASONS } = reportScript.exposed;
 
 test('execution frequency distinguishes counters, hit flags and unmeasured paths', () => {
@@ -398,11 +375,6 @@ const counts = (given: Partial<ReportCoverageCounts>): ReportCoverageCounts => (
   ...given,
 });
 
-/** A ranked item (assembly, type or method) with one branch category. */
-const item = (name: string, given: Partial<ReportCoverageCounts>, category: BranchCategory = LOGIC) => ({
-  name,
-  categories: [{ category, counts: counts(given) }],
-});
 /** The categories list of something that has only logic branches. */
 const logic = (given: Partial<ReportCoverageCounts>): ReportCoverageCategory[] => [
   { category: LOGIC, counts: counts(given) },
@@ -566,7 +538,7 @@ const reviewedLines = (view: FakeElement): string[] =>
 const GENERATED_AT = '2026-10-11T11:36:52Z';
 const nodeTexts = (nodes: FakeElement[]): string => nodes.map((node) => node.textContent).join(' ');
 
-// ---- the outcome vocabulary and ranking ----
+// ---- the outcome vocabulary ----
 
 test('the four coverage outcomes are one shared, ordered vocabulary with an explanation per reason', () => {
   assert.deepEqual(local(COVERAGE_OUTCOMES.map((outcome) => outcome.key)), OUTCOME_KEYS);
@@ -600,51 +572,6 @@ test('the four coverage outcomes are one shared, ordered vocabulary with an expl
   assert.match(COVERAGE_REASONS.expression, /\?\?, \?\. and &&/);
   assert.match(COVERAGE_REASONS.library, /\.NET library/);
   assert.match(COVERAGE_REASONS.unresolved, /^Execution data can exist/);
-});
-
-test('ranking scores covered over measurable and leaves unknown out of the fraction', () => {
-  const rank = coverageRank(
-    item('Finance', { inventory: 100, covered: 1, partial: 4, uncovered: 5, unknown: 90 }),
-    LOGIC,
-  );
-  assert.equal(rank.fraction, 0.1);
-  assert.equal(rank.missing, 9);
-  assert.equal(rank.unknown, 90);
-});
-
-test('every branch kind ranks by the same outcomes', () => {
-  const row = item('Checks', { inventory: 4, covered: 3, uncovered: 1 }, ARGUMENT_CHECKS);
-  assert.equal(coverageRank(row, ARGUMENT_CHECKS).fraction, 0.75);
-});
-
-test('worst comes first and fully unknown rows are unverified, not scored as perfect or missed', () => {
-  const rows = [
-    item('Best', { inventory: 10, covered: 10 }),
-    item('Unknown', { inventory: 10, unknown: 10 }),
-    item('Worst', { inventory: 10, uncovered: 10 }),
-  ];
-  rows.sort((a, b) => coverageCompare(a, b, LOGIC));
-  assert.deepEqual(
-    rows.map((row) => row.name),
-    ['Worst', 'Best', 'Unknown'],
-  );
-  assert.equal(coverageRank(rows[2], LOGIC).family, 'unverified');
-  assert.equal(coverageRank(rows[2], LOGIC).fraction, null);
-});
-
-test('equal coverage puts more missing branches first, then sorts names deterministically', () => {
-  const small = item('Small', { inventory: 2, covered: 1, uncovered: 1 });
-  const large = item('Large', { inventory: 20, covered: 10, partial: 4, uncovered: 6 });
-  assert.ok(coverageCompare(large, small, LOGIC) < 0);
-  const rows = [
-    item('Beta', { inventory: 2, covered: 1, partial: 1 }),
-    item('Alpha', { inventory: 2, covered: 1, uncovered: 1 }),
-  ];
-  rows.sort((x, y) => coverageCompare(x, y, LOGIC));
-  assert.deepEqual(
-    rows.map((row) => row.name),
-    ['Alpha', 'Beta'],
-  );
 });
 
 test('segments are the four outcomes in order with zero counts omitted', () => {
@@ -1213,7 +1140,7 @@ test('drill-down groups semantic namespaces and preserves nested type identity',
   assert.equal(assembly.children.length, 1);
   assert.equal(assembly.children[0].name, 'Business');
   assert.equal(assembly.children[0].children[0].name, 'Outer.Inner');
-  assert.equal(coverageRank(assembly, LOGIC).fraction, 0.1);
+  assert.equal(assembly.categories[0].counts.covered, 1);
   assert.equal(assembly.categories[0].counts.inventory, 10);
   const calculate = assembly.children[0].children[0].children[0];
   assert.equal(calculate.level, 'method');
@@ -1528,24 +1455,6 @@ test('tests-only reports have an operable Tests tab and empty-run state', () => 
   );
   assert.equal(buttonsIn(tabs).length, 1);
   assert.ok(descendantsOf(app).some((node) => node.textContent === 'No scenarios in this run.'));
-});
-
-test('outcome chart exposes counts and filters by clicking a status', () => {
-  const selected: string[] = [];
-  const statuses = [{ status: 'passed' }, { status: 'passed' }, { status: 'failed' }, { status: 'skipped' }];
-  const chart = reportScript.buildScenarioOutcomes(statuses, 'all', (key) => selected.push(key));
-  const nodes = descendantsOf(chart);
-  const button = (label: string): FakeElement =>
-    required(
-      nodes.find((node) => node.tag === 'button' && node.attributes['aria-label'] === label),
-      `a button "${label}"`,
-    );
-  assert.ok(nodes.some((node) => node.tag === 'svg'));
-  button('Failed: 1 scenario').dispatch('click');
-  assert.deepEqual(selected, ['failed']);
-  assert.ok(nodes.some((node) => node.attributes['aria-label'] === 'Passed: 2 scenarios'));
-  button('All: 4 scenarios').dispatch('click');
-  assert.deepEqual(selected, ['failed', 'all']);
 });
 
 test('header summary buttons contain separate logic and collector totals and control the views', () => {

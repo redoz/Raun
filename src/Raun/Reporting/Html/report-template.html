@@ -160,14 +160,6 @@
 
   /* one group per scenario class: its [DisplayName], or the class name */
   .group{ margin:18px 0 4px; }
-  .group-head{ display:flex; align-items:baseline; gap:10px; padding:2px 2px 4px; cursor:pointer; }
-  .group-head .tw{ color:var(--faint); font-size:10px; transition:transform .15s; width:10px; flex:none; }
-  .group.collapsed .group-head .tw{ transform:rotate(-90deg); }
-  .group-head .gn{ font-size:13px; font-weight:700; color:var(--ink); }
-  .group-head .gc{ font:12px var(--mono); color:var(--faint); }
-  .group-head .gc .f{ color:var(--bar-fail); font-weight:700; }
-  .group-head .gc .k{ color:var(--bar-skip); }
-  .group.collapsed .group-body{ display:none; }
   .card.collapsed .card-body{ display:none; }
   .card-head .where{grid-column:3/-1;font-size:11px;line-height:1.2;color:var(--muted);overflow-wrap:anywhere}
   .card.collapsed .card-head .where{display:none}
@@ -644,27 +636,6 @@
       if (ms >= 1000) return (ms / 1000).toFixed(2) + " s";
       return fmtMs(ms);
     }
-    function fmtGen(iso){
-      // 2026-06-19T21:42:11Z -> 2026-06-19 21:42:11 UTC
-      return iso.replace("T", " ").replace("Z", " UTC").replace(/(\.\d+)/, "");
-    }
-
-    // ---- nice auto-scaled axis -------------------------------------------
-    function niceAxis(maxMs){
-      maxMs = Math.max(maxMs, 1);
-      const raw = maxMs / 6;
-      const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-      const n = raw / mag;
-      const step = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
-      const axisMax = Math.ceil(maxMs / step) * step;
-      return { step, axisMax };
-    }
-    function fmtTick(ms, axisMax){
-      if (ms === 0) return "0";
-      if (axisMax >= 1000){ const s = ms / 1000; return (s % 1 === 0 ? s.toFixed(0) : s.toFixed(1)) + "s"; }
-      return ms + "";
-    }
-
     // ---- compact run summary ---------------------------------------------
     document.getElementById("run-summary").replaceWith(buildRunHeader(model));
 
@@ -696,7 +667,6 @@
     const RESOURCE_LINE = /^(\+[\d.]+s )?\[resource\] (\w+) ([^:\s]+):(.*)$/;
     const report = document.getElementById("report");
     let reportApp = null;
-    const openers = [];
     let messageInspectorSequence = 0;
     let stepDetailSequence = 0;
     // Remember scenario expansion while the user switches views. Failed scenarios start open.
@@ -756,39 +726,6 @@
       }
       return groups;
     }
-
-    const collapsedGroups = new Set();
-    function buildGroup(group){
-      const sec = el("section", "group" + (collapsedGroups.has(group.type) ? " collapsed" : ""));
-      const failed = group.scenarios.filter((sc) => sc.status === "failed").length;
-      const skipped = group.scenarios.filter((sc) => sc.status === "skipped").length;
-      const head = el("div", "group-head");
-      head.tabIndex = 0;
-      head.setAttribute("role", "button");
-      head.title = group.type;
-      head.innerHTML =
-        '<span class="tw" aria-hidden="true">▼</span>' +
-        '<span class="gn">' + esc(group.label) + "</span>" +
-        '<span class="gc">' + group.scenarios.length + (group.scenarios.length === 1 ? " scenario" : " scenarios") +
-          (failed ? ' · <span class="f">' + failed + " failed</span>" : "") +
-          (skipped ? ' · <span class="k">' + skipped + " skipped</span>" : "") + "</span>";
-      const toggle = () => {
-        const on = !sec.classList.toggle("collapsed");
-        if (on) collapsedGroups.delete(group.type); else collapsedGroups.add(group.type);
-        head.setAttribute("aria-expanded", String(on));
-      };
-      head.setAttribute("aria-expanded", String(!sec.classList.contains("collapsed")));
-      head.addEventListener("click", event=>{if(!event.target.closest("a"))toggle();});
-      head.addEventListener("keydown", (ev) => {
-        if (ev.target.closest("a") || (ev.key !== "Enter" && ev.key !== " ")) return;
-        toggle(); ev.preventDefault();
-      });
-      const body = el("div", "group-body");
-      for (const sc of group.scenarios) body.appendChild(renderScenario(sc));
-      sec.append(head, body);
-      return sec;
-    }
-
 
     function stepNotesHtml(notes,messages,sc){
       const values=messages && messages.length ? messages : notes;
@@ -884,20 +821,6 @@
     function coverageCounts(item, key){
       const category = (item.categories || []).find(value => value.category === key);
       return category ? category.counts : {};
-    }
-    function coverageRank(item, key){
-      const c = coverageCounts(item, key), measurable = coverageMeasurable(c), unknown = c.unknown || 0;
-      if (measurable) return {family:"measured", priority:0, fraction:(c.covered || 0)/measurable,
-        missing:(c.partial || 0)+(c.uncovered || 0), unknown};
-      return {family:c.inventory ? "unverified" : "other", priority:c.inventory ? 1 : 2,
-        fraction:null, missing:0, unknown};
-    }
-    function coverageCompare(a,b,key){
-      const x=coverageRank(a,key), y=coverageRank(b,key);
-      const label = value => (value.assembly || "") + "\0" + (value.name || value.signature || "");
-      const an=label(a), bn=label(b);
-      return x.priority-y.priority || (x.fraction ?? 0)-(y.fraction ?? 0) || y.missing-x.missing
-        || y.unknown-x.unknown || (an<bn ? -1 : an>bn ? 1 : 0);
     }
     function coverageSegments(counts){
       const c=counts || {};
@@ -1724,30 +1647,6 @@
       });
       select(initial || views[0].key);return host;
     }
-    function buildScenarioOutcomes(scenarios,selected,onSelect){
-      const chart=el("div","tests-outcomes"), legend=el("div","tests-outcome-legend"), total=scenarios.length;
-      const svg=svgEl("svg",{viewBox:"0 0 64 64",role:"group","aria-label":"Scenario outcomes"});
-      svg.appendChild(svgEl("circle",{cx:32,cy:32,r:20,fill:"none",stroke:"var(--border)","stroke-width":11}));
-      const length=2*Math.PI*20;
-      let offset=0;
-      const options=[["all","All",total],...["passed","failed","skipped"].map(key=>[key,key[0].toUpperCase()+key.slice(1),scenarios.filter(sc=>sc.status===key).length])];
-      for(const [key,label,count] of options){
-        const name=label+": "+count+" scenario"+(count===1 ? "" : "s"), button=el("button","tests-outcome-button");
-        button.type="button";button.setAttribute("data-status",key);button.setAttribute("aria-label",name);button.setAttribute("aria-pressed",String(selected===key));
-        button.disabled=key!=="all" && !count;
-        button.appendChild(coverageText("span","",label));button.appendChild(coverageText("strong","tests-outcome-count",String(count)));
-        const activate=()=>onSelect(selected===key ? "all" : key,key);
-        button.addEventListener("click",activate);legend.appendChild(button);
-        if(key==="all" || !count)continue;
-        const size=count/total*length, arc=svgEl("circle",{cx:32,cy:32,r:20,transform:"rotate(-90 32 32)",class:"tests-outcome-arc","data-status":key,
-          "stroke-dasharray":(size===length ? size : Math.max(0,size-1.5))+" "+length,"stroke-dashoffset":-offset,role:"button",tabindex:0,"aria-label":name,"aria-pressed":String(selected===key)});
-        if(selected!=="all" && selected!==key)arc.style.opacity=".3";
-        arc.addEventListener("click",activate);arc.addEventListener("keydown",event=>{if(event.key==="Enter" || event.key===" "){event.preventDefault();activate();}});
-        svg.appendChild(arc);offset+=size;
-      }
-      const label=svgEl("text",{x:32,y:36,"text-anchor":"middle",fill:"var(--ink)","font-size":14});label.textContent=String(total);svg.appendChild(label);
-      chart.appendChild(svg);chart.appendChild(legend);return chart;
-    }
     function reportIdentifierHtml(value,fullName,className,sourceUrl){
       if(!value)return "";
       let address=null;
@@ -2311,9 +2210,8 @@
       card.appendChild(body);
 
       // one scenario-level drill panel: every step in run order. A collapsed card fills it on first
-      // open (or when an opener focuses a step), so a large report builds and lays out only headings.
+      // open, so a large report builds and lays out only headings.
       const drill = el("div", "drill scenario-drill open");
-      drill.dataset.focus = "";
       let built = false;
       const build = () => {
         if (built) return;
@@ -2323,32 +2221,9 @@
         drill.closest(".matrix-panel")?.attachRows?.();
       };
 
-      // open the panel and focus/scroll to a step; toggle closes when re-focusing the same step
-      function focusStep(stepId, { toggle = false, scroll = true } = {}){
-        build();
-        const open = drill.classList.contains("open");
-        const same = drill.dataset.focus === stepId;
-        if (toggle && open && same){
-          drill.classList.remove("open"); drill.dataset.focus = "";
-          return false;
-        }
-        drill.classList.add("open"); drill.dataset.focus = stepId;
-        for (const entry of drill.querySelectorAll(".step-entry"))
-          entry.classList.toggle("focus", entry.dataset.step === stepId);
-        const entry = drill.querySelector('.step-entry[data-step="' + stepId + '"]');
-        if(entry)entry.hidden=false;
-        if (entry?.classList.contains("has-body"))transitionStep(entry,true);
-        if(entry)for(const branch of drill.querySelectorAll('.flow-branch'))if(branch.querySelector('.flow-content').contains(entry)){branch.querySelector('.flow-content').hidden=false;branch.flowToggle.setAttribute('aria-expanded','true');}
-        if (entry && scroll) entry.scrollIntoView({ block: "nearest" });
-        return true;
-      }
-
       const drillHost = el("div", "drill-host");
       drillHost.appendChild(drill);
       body.appendChild(drillHost);
-
-      // opener for the pre-expand pass: open the drill focused on a step
-      openers.push({ scenarioId: sc.scenarioId, open: (stepId) => focusStep(stepId, { scroll: false }) });
 
       // Build before the matrix installs (it adopts the rows), or defer to the first open, ahead of
       // the matrix's own open hook.
@@ -2398,9 +2273,6 @@
         ? messageHtml(message,sc) : logHtml(message.text);
     }
 
-    // one delegated handler: per scenario, with document dismissal installed once.
-    // Opaque IDs are authoritative for modern payloads; label fallback is legacy-only.
-    function resourceToken(resource){ return resource.resourceId || resource.id || resource.type + ":" + String(resource.key); }
     function messageHtml(message,sc){
       if (!message || !message.parts) return esc(message && message.text);
       return message.parts.map(part=>{
@@ -2910,10 +2782,6 @@
       const label=kind==='logs' ? 'Logs and details' : 'Attachments';
       const glyph=kind==='logs' ? '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>' : '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l10-10a4 4 0 0 1 5.66 5.66l-10 10a2 2 0 0 1-2.83-2.83l9.19-9.19"/>';
       return '<button type="button" class="step-evidence-toggle step-'+kind+'-toggle" data-evidence="'+kind+'" title="'+label+'" aria-label="'+esc(label+' for '+name)+'" aria-controls="'+panelId+'" aria-expanded="'+String(open)+'"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyph+'</svg></button>';
-    }
-    function buildScenarioDrill(sc){
-      const p=el("div","drill scenario-drill");p.dataset.focus="";
-      return fillScenarioDrill(p,sc);
     }
     // Fills an empty drill in place, so a collapsed card can keep its drill and build the steps on first open.
     function fillScenarioDrill(p,sc){

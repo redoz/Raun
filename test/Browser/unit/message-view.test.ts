@@ -27,16 +27,16 @@ const MESSAGE_VIEW_SLICES = [
   // The report's own `esc`, so the test can compare it with an independent escape below.
   { from: '    const esc =', to: '    const el =' },
   // Sequence counters for element ids, scenario expansion state, view preferences and `shortName`.
-  { from: '    let messageInspectorSequence = 0;', to: '    const collapsedGroups =' },
-  // Typed messages: resourceToken, messageHtml, the hover card, snapshot formatting.
-  { from: 'function resourceToken', to: 'function attSize' },
+  { from: '    let messageInspectorSequence = 0;', to: 'function stepNotesHtml' },
+  // Typed messages: messageHtml, the hover card, snapshot formatting.
+  { from: 'function messageHtml', to: 'function attSize' },
   // The report views: notes, coverage, the run header, the tests list and the step titles.
   { from: 'function stepNotesHtml', to: 'function renderAll' },
   // Key colours for resource labels.
-  { from: 'function keyColor', to: '    // one delegated handler:' },
+  { from: 'function keyColor', to: 'function messageHtml' },
   // Opening and closing a step's evidence.
   { from: 'function transitionStep', to: 'function installScenarioMatrix' },
-  // Attachments and the step list itself (buildScenarioDrill) up to the end of the script.
+  // Attachments and the step list itself (fillScenarioDrill) up to the end of the script.
   { from: 'function attSize', to: '  </script>' },
 ];
 
@@ -51,7 +51,7 @@ type LegacyStep = Omit<ReportStep, 'titleMessage' | 'noteMessages' | 'logMessage
   logMessages?: undefined;
 };
 
-/** A scenario as buildScenarioDrill reads it; its steps may include a legacy step. */
+/** A scenario as fillScenarioDrill reads it; its steps may include a legacy step. */
 type DrillScenario = Omit<ReportScenario, 'steps'> & { steps: readonly (ReportStep | LegacyStep)[] };
 
 /** The clipboard the report writes to through `navigator.clipboard.writeText`. */
@@ -67,8 +67,8 @@ interface ClipboardHolder {
 interface MessageViewScript {
   /** The HTML for a typed message; parts that name one of `scenario`'s resources become buttons. */
   messageHtml(message: ReportMessage, scenario: Pick<ReportScenario, 'resources'>): string;
-  /** The step list of a scenario. */
-  buildScenarioDrill(scenario: DrillScenario): FakeElement;
+  /** Fills an empty drill with a scenario's step list, and returns the drill. */
+  fillScenarioDrill(drill: FakeElement, scenario: DrillScenario): FakeElement;
   /** A captured snapshot as the hover card shows it, or (keepTrackingIds) as it is copied. */
   formatResourceSnapshot(value: string, keepTrackingIds?: boolean): string;
   /** The browser's `navigator`; a test replaces it to record clipboard writes. */
@@ -227,7 +227,7 @@ function lifecycleStep(stepId: string, fields: Partial<ReportStep>): ReportStep 
  * clicks inside it bubble on to the report's document listeners, as they do in the browser.
  */
 function drill(steps: readonly (ReportStep | LegacyStep)[], scenario: Partial<ReportScenario> = {}): FakeElement {
-  const view = reportScript.buildScenarioDrill({ ...SCENARIO, ...scenario, steps });
+  const view = reportScript.fillScenarioDrill(el('div', 'drill scenario-drill'), { ...SCENARIO, ...scenario, steps });
   document.body.replaceChildren(view);
   return view;
 }
@@ -478,7 +478,7 @@ test('complete report script renders typed messages on first paint in declaratio
   assert.equal(evaluateIn(context, 'fmtMs(1.234567)'), '1.2 ms');
   const expander = queryOne(reportElement, '.step-logs-toggle');
   assert.equal(expander.getAttribute('aria-expanded'), 'false');
-  evaluateIn(context, "openers[0].open('s');");
+  expander.dispatch('click');
   assert.equal(expander.getAttribute('aria-expanded'), 'true');
   assert.equal(queryOne(reportElement, '.step-head').getAttribute('aria-expanded'), null);
 });

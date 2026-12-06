@@ -200,7 +200,7 @@ public sealed class HtmlReportSinkTests : IDisposable
         Assert.DoesNotContain("buildFlowOverlay", html, StringComparison.Ordinal); // old overlay gone
         Assert.DoesNotContain("flow-svg", html, StringComparison.Ordinal);
         // preserved shell (already asserted elsewhere, re-checked here for this render path)
-        Assert.Contains("function buildScenarioDrill", html, StringComparison.Ordinal);
+        Assert.Contains("function fillScenarioDrill", html, StringComparison.Ordinal);
         Assert.Contains("data-theme", html, StringComparison.Ordinal);
     }
 
@@ -220,7 +220,7 @@ public sealed class HtmlReportSinkTests : IDisposable
         Assert.DoesNotContain("SHOW_DIAGRAM", html, StringComparison.Ordinal);
         Assert.DoesNotContain("buildObjectFlow", html, StringComparison.Ordinal);
         Assert.Contains("buildResourceMatrix", html, StringComparison.Ordinal);
-        Assert.Contains("drill.classList.add(\"open\");", html, StringComparison.Ordinal);
+        Assert.Contains("drill scenario-drill open", html, StringComparison.Ordinal);
         // resource mentions in logs and effects render as clickable chips keyed by identity
         Assert.Contains("class=\"res-chip\"", html, StringComparison.Ordinal);
         Assert.Contains("data-res=", html, StringComparison.Ordinal);
