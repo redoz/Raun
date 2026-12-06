@@ -32,7 +32,8 @@ For `dotnet test`, select MTP in the solution's `global.json`:
 
 Scenarios run concurrently, up to the processor count by default. Each gets its own DI scope and trace.
 Scenario scopes are disposed asynchronously after teardown, including async-only scoped services.
-Resource admission waits for disposal to finish. Raun reports disposal failures as framework errors after
+Resource admission waits for disposal to finish. Disposal gets the same deadline and grace as
+[one cleanup](scenario-authoring.md#cleanup-and-timeouts). If it outlasts both, Raun terminates the test host. Raun reports disposal failures as framework errors after
 already-running scenarios drain; they do not change an already-reported teardown result.
 Use isolated test data. Start an existing suite with `--max-parallel-scenarios 1`.
 Limit concurrent independent steps with `--max-parallel-steps 8`. This limit applies per scenario, not to the

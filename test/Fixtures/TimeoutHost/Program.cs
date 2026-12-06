@@ -1,9 +1,30 @@
 #pragma warning disable CA1303 // Output is a fixed machine-readable regression-test protocol, not localized UI.
+using Microsoft.Extensions.DependencyInjection;
 using Raun;
 using Raun.Model;
 using Raun.Scheduling;
 
 var mode = args[0];
+if (mode == "disposal")
+{
+    var disposing = new ScenarioDefinition
+    {
+        ScenarioId = "disposing", DisplayName = "disposing scenario", MethodName = "Fixture.Disposing", Namespace = "", TypeName = "Fixture",
+        Nodes =
+        [
+            new ScenarioNode
+            {
+                Index = 0, StepId = "step", Phase = "Given", OperationName = "Body", DisplayNameTemplate = "a step that passed",
+                DependsOn = [], Invoke = (_, _) => Task.FromResult<object?>(null),
+            },
+        ],
+    };
+    await new Raun.Running.RunLoop(() => [disposing], services: new HungScope(), cleanupTimeout: TimeSpan.FromMilliseconds(200),
+            cancellationGracePeriod: TimeSpan.FromMilliseconds(200))
+        .RunAsync(selector: null, new Raun.Reporting.Html.HtmlReportSink(args[1], TimeProvider.System), CancellationToken.None);
+    Console.WriteLine("COMPLETED");
+    return;
+}
 if (mode == "report")
 {
     // A whole run with an HTML report: one scenario passes, the next one hangs past the grace.
@@ -127,3 +148,19 @@ Console.WriteLine($"TEARDOWN:{results[1].Status}");
 // Prove completed operations cannot leave a watchdog that kills a later healthy host.
 await Task.Delay(2500);
 Console.WriteLine("COMPLETED");
+
+/// <summary>A service provider whose scenario scope never finishes disposing.</summary>
+internal sealed class HungScope : IServiceProvider, IServiceScopeFactory, IServiceScope
+{
+    public IServiceProvider ServiceProvider => this;
+
+    public object? GetService(Type serviceType) => serviceType == typeof(IServiceScopeFactory) ? this : null;
+
+    public IServiceScope CreateScope() => this;
+
+    public void Dispose()
+    {
+        Console.WriteLine("DISPOSING");
+        Thread.Sleep(Timeout.Infinite);
+    }
+}

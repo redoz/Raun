@@ -145,6 +145,91 @@ public sealed class AsyncServiceScopeTests
             e => Assert.Equal(StepStatus.Skipped, e.Result.Status));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disposal_that_outlasts_its_deadline_is_waited_for_and_fails_the_run(bool skipped)
+    {
+        var clock = new ManualClock();
+        var disposed = false;
+        var service = new AsyncOnly(async () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(61));
+            await clock.SeenByTheWatchdog();
+            disposed = true;
+        });
+        await using var provider = new ServiceCollection()
+            .AddScoped(_ => service)
+            .AddScoped(sp =>
+            {
+                sp.GetRequiredService<AsyncOnly>();
+                return new ResourceIdentityResolver();
+            }).BuildServiceProvider();
+        var definition = TeardownTimeoutTests.Definition(_ => { });
+        var sink = new Sink();
+        var loop = new RunLoop(() => [definition], services: provider,
+            preflight: skipped ? _ => throw new InvalidOperationException("preflight failed") : null) { DeadlineClock = clock.Seam };
+
+        var error = await Record.ExceptionAsync(() => loop.RunAsync(null, sink, CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.True(disposed);
+        var faults = (error as AggregateException)?.InnerExceptions ?? [error!];
+        var fault = Assert.Single(faults.Cast<ScenarioRunException>(), f => f.ScenarioId == definition.ScenarioId);
+        Assert.IsType<TimeoutException>(fault.InnerException);
+        Assert.Contains("disposal of the service scope of scenario 'cleanup scenario'", fault.Message, StringComparison.Ordinal);
+        Assert.Contains(sink.Events.OfType<ScenarioFinished>(), e => e.Definition == definition);
+        Assert.Single(sink.Events.OfType<RunFinished>());
+    }
+
+    [Fact]
+    public async Task A_preflight_scope_that_cannot_be_disposed_fails_the_run_and_the_scenarios_still_run()
+    {
+        var instances = 0;
+        await using var provider = new ServiceCollection()
+            .AddScoped(_ => Interlocked.Increment(ref instances) == 1
+                ? new AsyncOnly(() => throw new InvalidOperationException("preflight scope is stuck"))
+                : new AsyncOnly(() => ValueTask.CompletedTask))
+            .BuildServiceProvider();
+        var definition = TeardownTimeoutTests.Definition(ctx => ctx.Services!.GetRequiredService<AsyncOnly>());
+        var sink = new Sink();
+
+        var fault = await Assert.ThrowsAsync<ScenarioRunException>(() => new RunLoop(() => [definition], services: provider,
+                preflight: ctx => { ctx.Services!.GetRequiredService<AsyncOnly>(); return Task.CompletedTask; })
+            .RunAsync(null, sink, CancellationToken.None).AsTask());
+
+        Assert.Equal(Preflight.ScenarioId, fault.ScenarioId);
+        Assert.Contains("preflight scope is stuck", fault.Message, StringComparison.Ordinal);
+        var finished = Assert.Single(sink.Events.OfType<ScenarioFinished>(), e => e.Definition == definition);
+        Assert.Equal(ScenarioStatus.Passed, finished.Outcome.Status);
+        Assert.Single(sink.Events.OfType<RunFinished>());
+    }
+
+    [Fact]
+    public async Task A_skipped_scenario_whose_scope_cannot_be_disposed_does_not_hide_the_ones_after_it()
+    {
+        await using var provider = new ServiceCollection()
+            .AddScoped(_ => new AsyncOnly(() => throw new InvalidOperationException("stuck")))
+            .AddScoped(sp =>
+            {
+                sp.GetRequiredService<AsyncOnly>();
+                return new ResourceIdentityResolver();
+            }).BuildServiceProvider();
+        var definitions = new[] { "one", "two" }.Select(id => new ScenarioDefinition
+        {
+            ScenarioId = id, DisplayName = id, MethodName = id, Namespace = "", TypeName = "", Nodes = TeardownTimeoutTests.Definition(_ => { }).Nodes,
+        }).ToList();
+        var sink = new Sink();
+
+        var error = await Assert.ThrowsAsync<AggregateException>(() => new RunLoop(() => definitions, services: provider,
+                preflight: _ => throw new InvalidOperationException("preflight failed"))
+            .RunAsync(null, sink, CancellationToken.None).AsTask());
+
+        Assert.Equal(
+            [Preflight.ScenarioId, "one", "two"], error.InnerExceptions.Cast<ScenarioRunException>().Select(e => e.ScenarioId));
+        Assert.Equal(
+            [Preflight.ScenarioId, "one", "two"], sink.Events.OfType<ScenarioFinished>().Select(e => e.Definition.ScenarioId));
+    }
+
     private sealed class AsyncOnly(Func<ValueTask> dispose) : IAsyncDisposable
     {
         public int Disposals { get; private set; }

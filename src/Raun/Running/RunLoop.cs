@@ -185,6 +185,8 @@ public sealed class RunLoop
         Activity.Current = null;
         var runContext = runActivity?.Context;
 
+        // What failed outside every step. Thrown once the run has ended and said so.
+        var faults = new List<Exception>();
         try
         {
             // Run-level setup, before any scenario: a filtered run of one step still needs whatever
@@ -192,12 +194,15 @@ public sealed class RunLoop
             (SkipCause Cause, string Reason)? skip = null;
             if (preflightDefinition is not null)
             {
-                var results = await RunOneAsync(preflightDefinition, bus, selector: null, runContext, runId, waited: TimeSpan.Zero, waitedFor: null, cancellationToken)
+                // Preflight that passed has set the environment up, even when its service scope then
+                // could not be released: the scenarios run, and the run reports the fault.
+                var (results, preflightFaults) = await RunOneAsync(preflightDefinition, bus, selector: null, runContext, runId, waited: TimeSpan.Zero, waitedFor: null, cancellationToken)
                     .ConfigureAwait(false);
+                faults.AddRange(preflightFaults);
 
                 // A preflight the host cancelled did not fail, and the scenarios behind it are
                 // cancelled too, not victims of a failure.
-                skip = ScenarioOutcome.Of(results).Status switch
+                skip = results is null ? (SkipCause.PreflightFailed, Preflight.FailedSkipReason) : ScenarioOutcome.Of(results).Status switch
                 {
                     ScenarioStatus.Passed => null,
                     ScenarioStatus.Canceled => (SkipCause.Canceled, ScenarioScheduler.CanceledSkipReason),
@@ -211,19 +216,43 @@ public sealed class RunLoop
                 // reports skipped naming preflight, and the run still completes so the report is whole.
                 foreach (var definition in selected)
                 {
-                    await SkipScenarioAsync(definition, bus, selector, skipped.Cause, skipped.Reason, runContext, runId).ConfigureAwait(false);
+                    try
+                    {
+                        await SkipScenarioAsync(definition, bus, selector, skipped.Cause, skipped.Reason, runContext, runId).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        faults.Add(new ScenarioRunException(definition, ex)); // the other scenarios still report
+                    }
                 }
             }
             else
             {
-                await LaunchAsync(selected, bus, selector, runContext, runId, cancellationToken).ConfigureAwait(false);
+                await LaunchAsync(selected, bus, selector, runContext, runId, faults, cancellationToken).ConfigureAwait(false);
             }
         }
-        finally
+        catch (Exception ex)
         {
-            // RunFinished always publishes, even when the body above throws (a launcher can orphan a
-            // scenario fault).
+            faults.Add(ex); // the loop itself failed; the run still ends with its RunFinished
+        }
+
+        try
+        {
             await bus.PublishAsync(new RunFinished()).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (faults.Count > 0)
+        {
+            faults.Add(ex);
+        }
+
+        if (faults.Count == 1)
+        {
+            ExceptionDispatchInfo.Throw(faults[0]);
+        }
+
+        if (faults.Count > 1)
+        {
+            throw new AggregateException(faults);
         }
     }
 
@@ -235,10 +264,9 @@ public sealed class RunLoop
     /// Cancellation keeps the sequential loop's contract: the first scenario always launches (an
     /// up-front cancellation still reports its steps as skipped through the scheduler); after any
     /// launch, an observed cancellation stops further launches; whatever is running drains through
-    /// its own linked token. A scenario task that faults (never a step failure — see the comment
-    /// below) does not stop the others: every scenario still runs and reports, and the faults are
-    /// thrown together at the end as <see cref="ScenarioRunException"/>, after which
-    /// <c>RunFinished</c> publishes from the caller's <c>finally</c>.
+    /// its own linked token. A scenario that faults outside its steps does not
+    /// stop the others: every scenario still runs and reports, and its <see cref="ScenarioRunException"/>
+    /// joins <paramref name="faults"/>, which the caller throws after <c>RunFinished</c>.
     /// </summary>
     private async ValueTask LaunchAsync(
         IReadOnlyList<ScenarioDefinition> selected,
@@ -246,14 +274,14 @@ public sealed class RunLoop
         NodeSelector? selector,
         ActivityContext? runContext,
         string runId,
+        List<Exception> faults,
         CancellationToken cancellationToken)
     {
         var pending = new List<ScenarioDefinition>(selected);
-        var running = new Dictionary<Task<IReadOnlyList<StepResult>>, ScenarioDefinition>();
+        var running = new Dictionary<Task<ScenarioRun>, ScenarioDefinition>();
         var waits = new Dictionary<ScenarioDefinition, Wait>();
         var gate = new ContentionGate();
         var started = false;
-        List<Exception>? faults = null;
 
         while (pending.Count > 0 || running.Count > 0)
         {
@@ -276,7 +304,7 @@ public sealed class RunLoop
                     // A mis-declared resource token (no kind attribute, or a pool capacity below 1):
                     // this scenario cannot be admitted, the others can.
                     pending.RemoveAt(i);
-                    (faults ??= []).Add(new ScenarioRunException(definition, ex));
+                    faults.Add(new ScenarioRunException(definition, ex));
                     continue;
                 }
 
@@ -301,7 +329,7 @@ public sealed class RunLoop
                     waitedFor = wait.By;
                 }
 
-                var run = RunOneAsync(definition, bus, selector, runContext, runId, waited, waitedFor, cancellationToken).AsTask();
+                var run = RunOneAsync(definition, bus, selector, runContext, runId, waited, waitedFor, cancellationToken);
                 running[run] = definition;
                 started = true;
             }
@@ -316,30 +344,15 @@ public sealed class RunLoop
             running.Remove(finished);
             gate.Release(done.Uses);
 
-            // Step failures never fault a scenario task: the scheduler turns them into
-            // StepResult.Failed and returns normally. What faults one is something outside its steps
-            // (a scoped service whose Dispose throws, an invalid definition, a scheduler bug). That
-            // is this scenario's problem: record it and keep going, so the other scenarios still run
-            // and report before the faults are rethrown together.
-            if (finished.IsFaulted)
-            {
-                (faults ??= []).AddRange(finished.Exception!.InnerExceptions.Select(ex => new ScenarioRunException(done, ex)));
-            }
-            else if (finished.IsCanceled)
-            {
-                (faults ??= []).Add(new ScenarioRunException(done, new TaskCanceledException(finished)));
-            }
-        }
-
-        if (faults is { Count: 1 })
-        {
-            ExceptionDispatchInfo.Capture(faults[0]).Throw();
-        }
-        else if (faults is { Count: > 1 })
-        {
-            throw new AggregateException(faults);
+            faults.AddRange((await finished.ConfigureAwait(false)).Faults);
         }
     }
+
+    /// <summary>One scenario, run to its end.</summary>
+    /// <param name="Results">Its step results, or null when it could not be run or reported.</param>
+    /// <param name="Faults">What failed outside its steps: a scoped service whose Dispose throws, an
+    /// invalid definition, a scheduler bug. A failed step is a result, never a fault.</param>
+    private readonly record struct ScenarioRun(IReadOnlyList<StepResult>? Results, IReadOnlyList<ScenarioRunException> Faults);
 
     /// <summary>When a scenario was first refused by the gate, and by which resource.</summary>
     private readonly record struct Wait(long Since, Type By);
@@ -394,12 +407,12 @@ public sealed class RunLoop
         {
             if (scope is { } ownedScope)
             {
-                await ownedScope.DisposeAsync().ConfigureAwait(false);
+                await DisposeScopeAsync(ownedScope, definition, bus).ConfigureAwait(false);
             }
         }
     }
 
-    private async ValueTask<IReadOnlyList<StepResult>> RunOneAsync(
+    private async Task<ScenarioRun> RunOneAsync(
         ScenarioDefinition definition,
         IRunEventSink bus,
         NodeSelector? selector,
@@ -409,33 +422,36 @@ public sealed class RunLoop
         Type? waitedFor,
         CancellationToken cancellationToken)
     {
-        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        await bus.PublishAsync(new ScenarioStarted(definition, waited, waitedFor)).ConfigureAwait(false);
+        IReadOnlyList<StepResult>? results = null;
+        AsyncServiceScope? scope = null;
+        var faults = new List<ScenarioRunException>();
 
         // The scenario's span is a ROOT (Activity.Current is null here) linked to the run span. It is
         // ambient while the scheduler runs, so every step span nests under it and every outgoing
         // HttpClient call inside a step carries this trace's id across the wire.
         using var scenarioActivity = StartScenarioActivity(definition, runContext, runId, waited, waitedFor);
-
-        var observer = new BusObserver(definition, bus);
-        var targets = SelectTargets(definition, selector);
-
-        // One DI scope per scenario, so AddScoped means "per scenario" and AddSingleton means "per
-        // run" through ordinary .NET semantics. Disposed only after the scenario returns — the
-        // scheduler runs teardown as the last thing inside it, and a cleanup may hold something
-        // resolved from this scope.
-        var scope = services?.GetService(typeof(IServiceScopeFactory)) is IServiceScopeFactory factory
-            ? factory.CreateAsyncScope()
-            : (AsyncServiceScope?)null;
-
         try
         {
+            using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            await bus.PublishAsync(new ScenarioStarted(definition, waited, waitedFor)).ConfigureAwait(false);
+
+            var observer = new BusObserver(definition, bus);
+            var targets = SelectTargets(definition, selector);
+
+            // One DI scope per scenario, so AddScoped means "per scenario" and AddSingleton means "per
+            // run" through ordinary .NET semantics. Disposed only after the scenario returns — the
+            // scheduler runs teardown as the last thing inside it, and a cleanup may hold something
+            // resolved from this scope.
+            scope = services?.GetService(typeof(IServiceScopeFactory)) is IServiceScopeFactory factory
+                ? factory.CreateAsyncScope()
+                : null;
+
             var scenarioServices = scope?.ServiceProvider ?? services;
-            var results = await runScenario(definition, observer, scenarioServices, targets, runCts.Token).ConfigureAwait(false);
+            var ran = await runScenario(definition, observer, scenarioServices, targets, runCts.Token).ConfigureAwait(false);
 
             if (scenarioActivity is not null)
             {
-                var status = SuiteRunStatus(ScenarioOutcome.Of(results));
+                var status = SuiteRunStatus(ScenarioOutcome.Of(ran));
                 scenarioActivity.SetTag(RaunTelemetry.Attributes.TestSuiteRunStatus, status);
                 if (status != "success")
                 {
@@ -443,15 +459,55 @@ public sealed class RunLoop
                 }
             }
 
-            await bus.PublishAsync(new ScenarioFinished(definition, results)).ConfigureAwait(false);
-            return results;
+            await bus.PublishAsync(new ScenarioFinished(definition, ran)).ConfigureAwait(false);
+            results = ran;
+        }
+        catch (Exception ex)
+        {
+            faults.Add(new ScenarioRunException(definition, ex));
+        }
+
+        if (scope is { } ownedScope)
+        {
+            try
+            {
+                await DisposeScopeAsync(ownedScope, definition, bus).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                faults.Add(new ScenarioRunException(definition, ex));
+            }
+        }
+
+        return new ScenarioRun(results, faults);
+    }
+
+    /// <summary>
+    /// Releases a scenario's service scope and waits for it, for as long as one cleanup may take and
+    /// then the cancellation grace. Disposal takes no token, so nothing can ask it to stop: past the
+    /// grace the host is terminated, like for a cleanup that does not stop, and the scope is never
+    /// left behind while a later scenario runs.
+    /// </summary>
+    /// <exception cref="TimeoutException">Disposal ended, but only during the grace.</exception>
+    private async Task DisposeScopeAsync(AsyncServiceScope scope, ScenarioDefinition definition, IRunEventSink bus)
+    {
+        var identity = $"disposal of the service scope of scenario '{definition.DisplayName}'";
+        using var watchdog = new CancellationWatchdog(
+            cancellationGracePeriod, CancellationToken.None, DeadlineClock?.Timestamp, new BusObserver(definition, bus).OnHostTerminatingAsync, DeadlineClock?.WatchdogLooked);
+        using var deadline = new CancellationTokenSource();
+        using var watch = watchdog.Watch(deadline, cleanupTimeout, identity);
+        try
+        {
+            await scope.DisposeAsync().ConfigureAwait(false);
         }
         finally
         {
-            if (scope is { } ownedScope)
-            {
-                await ownedScope.DisposeAsync().ConfigureAwait(false);
-            }
+            await watch.CompleteAsync().ConfigureAwait(false);
+        }
+
+        if (watch.TimedOut)
+        {
+            throw new TimeoutException($"The {identity} exceeded its timeout of {cleanupTimeout}.");
         }
     }
 

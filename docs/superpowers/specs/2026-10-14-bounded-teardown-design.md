@@ -20,6 +20,26 @@ use real time, including simulated scenario timing. For N selected registrations
 grace, total cleanup is bounded by N times (callback deadline + grace), excluding observer/reporting
 and disposal work outside callback execution. A fatal stop may leave cleanup and reports incomplete.
 
+## Amendment, 2026-12-06: scope disposal is bounded too
+
+Disposing the scenario's service scope had no deadline of its own. A scoped service whose disposal
+never returned held the run forever: cancelling the run and `--timeout` both wait for running scenarios.
+The owner reopened that decision. Disposal now runs under the same deadline as one cleanup and the same
+grace, for scenarios, preflight and the scopes of skipped scenarios. Disposal takes no token, so nothing
+asks it to stop. Raun still waits for it, and admission is released only after it ends. Disposal that ends
+during grace fails the run with a TimeoutException naming the scenario. Disposal that outlasts grace
+terminates the host, after reports got their bounded chance to be written.
+
+A disposal fault belongs to its scenario. A preflight scope that cannot be disposed fails the run, and the
+scenarios still run: the environment they need is up.
+
+Rejected:
+
+- Abandon the disposal and go on: a later scenario could be admitted to a resource the old scope still uses.
+- A separate option for the disposal deadline: one more number to tune for the same kind of work.
+- Cut disposal short when the run is cancelled: cancellation does not shorten cleanups either, and a
+  disposal interrupted by a kill leaks what it was releasing.
+
 ## Implementation boundary
 
 Reuse CancellationWatchdog with an independent teardown lifetime and no link to the cancelled scenario

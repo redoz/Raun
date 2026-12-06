@@ -53,6 +53,29 @@ public class TimeoutProcessTests
     }
 
     [Fact]
+    public async Task A_service_scope_that_never_finishes_disposing_terminates_the_host_with_a_report()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "raun-terminated-report", Guid.NewGuid().ToString("N"));
+        var report = Path.Combine(directory, "report.html");
+        try
+        {
+            var result = await RunAsync("disposal", report);
+
+            Assert.Contains("DISPOSING", result.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("COMPLETED", result.Output, StringComparison.Ordinal);
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("disposal of the service scope of scenario 'disposing scenario'", result.Error, StringComparison.Ordinal);
+            var html = await File.ReadAllTextAsync(report, TestContext.Current.CancellationToken);
+            Assert.Contains("a step that passed", html, StringComparison.Ordinal);
+            Assert.Contains("\"aborted\":", html, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Cooperative_work_drains_cleans_up_and_disarms_termination()
     {
         var result = await RunAsync("cooperative");

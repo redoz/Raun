@@ -288,7 +288,7 @@ reverse dependency/registration order. Scope disposal and resource release wait 
 Override the callback deadline with `--cleanup-timeout-ms 60000`, which takes a positive value, or pass
 `cleanupTimeout` to `ScenarioScheduler` or `RunLoop`. If a callback still runs after grace, Raun
 terminates the host before later cleanup can run. Each callback has its own limit, and the teardown
-as a whole has no shared budget.
+as a whole has no shared budget. Disposing the scenario's service scope has the same deadline and grace.
 
 Override grace per run with `--cancellation-grace-ms 60000`, where `0` allows no grace. When you host
 the runtime yourself, pass `cancellationGracePeriod` to `ScenarioScheduler` or `RunLoop` instead.
