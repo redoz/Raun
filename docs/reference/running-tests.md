@@ -238,4 +238,13 @@ The AppHost starts once per test host. To reset state at the start of each test 
 aspire.SessionPreflight(ctx => ResetDatabase(ctx.Aspire(), ctx.CancellationToken));
 ```
 
+If the application does not come up, the `Preflight` node fails and says why. It lists the state, exit code, health checks
+and last log lines of every resource that failed, is unhealthy, or was still being waited for.
+Those log lines also end up in the HTML report, so a secret that a resource logs at startup can appear there.
+`StartupTimeout` (default five minutes) limits the whole start.
+
+After the run, `ShutdownTimeout` (default one minute) limits how long stopping the application and your registered services may take.
+If stopping fails or takes longer, the error goes to standard error. A run that failed keeps its exit code,
+and a run that succeeded exits with code 70: the tests passed, but containers or processes may still be running.
+
 See [AspireAppointments](../../samples/AspireAppointments) for clients, service registration, and trace export.

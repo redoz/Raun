@@ -186,3 +186,31 @@ exclude the sample project — decided when CI is set up, and noted here so it i
   natural `Raun.Aspire` feature; if it does not, nothing here depends on it. Runs as a spike
   against this sample once it exists.
 - **A `dotnet new raun` template** scaffolding the explicit `Program.cs`.
+
+## Amendment 2026-12-06: failed starts and shutdown
+
+**The failure message.** A resource's last state is not a cause: a wrong health path read "last state Running",
+and a crashed API read "failed to start". A startup timeout and a failed start now both describe every resource
+that failed, is unhealthy, or is awaited and not healthy yet: state, health, exit code, each health check's result
+and the last log lines. Resources nobody awaited are included, because an awaited resource is often only waiting for
+the one that broke (a database, or the build of the project). The message is bounded: 8 resources, 50 lines and
+12,000 characters of log each, 5 seconds to read the logs.
+
+**Shutdown.** `AspireApplicationHost` owns the application. After the run it cancels a start that is still going on,
+gives it up to 10 seconds to end, then disposes the registered services and the application, all within `ShutdownTimeout`.
+An application that is built after that point is disposed when it arrives. A failure to stop is printed. It replaces
+exit code 0 with 70 and leaves any other exit code alone.
+
+**The seam.** `IAspireApplication` covers what preflight uses of a built AppHost, so the failure paths are tested with a fake.
+
+Rejected:
+
+- **Exit code 0 when only the shutdown failed.** The tests did pass, but leftover containers and ports break the next
+  run, and nobody reads the output of a green one.
+- **Reusing exit code 1 or 2.** Microsoft.Testing.Platform gives them, and the rest of 0 to 13, meanings of their own.
+  2 would claim that a test failed.
+- **A fixed shutdown limit.** A host can be configured to take longer than any default, and would then be cut off with no way out.
+- **Letting the service provider's `await using` stop the application.** The container disposes what its factories
+  return, so it disposed the application first, without a limit, and an exception there replaced the exit code too.
+- **Disposing at once, without waiting for a cancelled start.** Aspire may still be creating resources, which can then be left behind.
+- **Attaching the logs as a file.** The message is what every runner shows, and CI logs often have nothing else.

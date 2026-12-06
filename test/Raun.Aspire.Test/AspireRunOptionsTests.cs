@@ -38,6 +38,65 @@ public class AspireRunOptionsTests
     }
 
     [Fact]
+    public void ShutdownTimeout_defaults_to_one_minute_and_rejects_what_cannot_be_waited_for()
+    {
+        var options = new AspireRunOptions();
+        Assert.Equal(TimeSpan.FromMinutes(1), options.ShutdownTimeout);
+
+        options.ShutdownTimeout = Timeout.InfiniteTimeSpan;
+        Assert.Equal(Timeout.InfiniteTimeSpan, options.ShutdownTimeout);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ShutdownTimeout = TimeSpan.Zero);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.ShutdownTimeout = TimeSpan.MaxValue);
+    }
+
+    [Fact]
+    public void No_session_preflight_means_no_callback()
+    {
+        Assert.Null(new AspireRunOptions().SessionPreflightCallback);
+    }
+
+    [Fact]
+    public async Task Session_preflights_run_in_registration_order_one_at_a_time_with_the_sessions_context()
+    {
+        var calls = new List<string>();
+        var ctx = new ScenarioContext("s", "s", services: null, CancellationToken.None);
+        var options = new AspireRunOptions();
+        options.SessionPreflight(async c =>
+        {
+            Assert.Same(ctx, c);
+            await Task.Yield();
+            calls.Add("first");
+        });
+        options.SessionPreflight(_ =>
+        {
+            calls.Add("second");
+            return Task.CompletedTask;
+        });
+
+        await options.SessionPreflightCallback!(ctx);
+
+        Assert.Equal(["first", "second"], calls);
+    }
+
+    [Fact]
+    public async Task A_failing_session_preflight_stops_the_ones_after_it()
+    {
+        var ranSecond = false;
+        var options = new AspireRunOptions();
+        options.SessionPreflight(_ => Task.FromException(new InvalidOperationException("reset failed")));
+        options.SessionPreflight(_ =>
+        {
+            ranSecond = true;
+            return Task.CompletedTask;
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => options.SessionPreflightCallback!(new ScenarioContext("s", "s", services: null, CancellationToken.None)));
+
+        Assert.False(ranSecond);
+    }
+    [Fact]
     public void Service_registrations_accumulate_and_all_are_applied()
     {
         var options = new AspireRunOptions();

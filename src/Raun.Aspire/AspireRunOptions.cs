@@ -28,6 +28,27 @@ public sealed class AspireRunOptions
     public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// How long stopping may take after the run - disposing the registered services and the application
+    /// together. Default: one minute, longer than the 30 seconds a .NET host gives itself by default.
+    /// When it elapses, or stopping fails, the error is printed and a run that succeeded exits with
+    /// code 70. <see cref="Timeout.InfiniteTimeSpan"/> waits for as long as it takes.
+    /// </summary>
+    public TimeSpan ShutdownTimeout
+    {
+        get;
+        set
+        {
+            if (value != Timeout.InfiniteTimeSpan)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(value, TimeSpan.FromMilliseconds(int.MaxValue));
+            }
+
+            field = value;
+        }
+    } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
     /// How many scenarios may run at once against the application. <c>0</c> (the default) means the
     /// processor count; <c>1</c> runs them one after another. <c>--max-parallel-scenarios</c> overrides it.
     /// </summary>

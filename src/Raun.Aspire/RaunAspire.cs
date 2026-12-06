@@ -1,6 +1,4 @@
 using Aspire.Hosting;
-using Aspire.Hosting.ApplicationModel;
-using Aspire.Hosting.Testing;
 using Raun.Mtp;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,7 +26,8 @@ public static class RaunAspire
     /// <typeparam name="TAppHost">The AppHost project, via its generated <c>Projects.*</c> type.</typeparam>
     /// <param name="args">The command-line arguments passed to the test executable.</param>
     /// <param name="configure">Declares what to wait for and what to register.</param>
-    /// <returns>The process exit code to return from <c>Main</c>.</returns>
+    /// <returns>The process exit code to return from <c>Main</c>: the test platform's own, or 70 when the
+    /// run succeeded but the application or the registered services did not stop cleanly.</returns>
     public static async Task<int> RunAsync<TAppHost>(
         string[] args,
         Action<AspireRunOptions>? configure = null)
@@ -42,143 +41,37 @@ public static class RaunAspire
         // Nothing Aspire-related happens until preflight runs. A discovery request (--list-tests,
         // Test Explorer populating) must not build an AppHost, and must certainly not probe for a
         // container runtime — which is what disposing a built-but-unstarted application does.
-        var holder = new ApplicationHolder();
+        using var host = new AspireApplicationHost(options, token => AspireApplication.BuildAsync<TAppHost>(options, token));
 
-        Mtp.CoverageSourceProjects? hosted = null;
+        CoverageSourceProjects? hosted = null;
 
-        try
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(_ => holder.Application
-                ?? throw new InvalidOperationException(
-                    "The Aspire application is not available: preflight has not run."));
-            options.ApplyServices(services);
+        var services = new ServiceCollection();
+        services.AddSingleton(_ => host.Application
+            ?? throw new InvalidOperationException(
+                "The Aspire application is not available: preflight has not run."));
+        options.ApplyServices(services);
 
-            var provider = services.BuildServiceProvider();
-            await using (provider.ConfigureAwait(false))
-            {
-                return await RaunTestApplication.RunAsync(
-                    args,
-                    configure: builder =>
-                    {
-                        options.ApplyTestApplication(builder);
-                        hosted = builder.GetCoverageSourceProjects();
-                    },
-                    services: provider,
-                    preflight: ctx => StartAsync<TAppHost>(holder, options,
-                        hosted ?? throw new InvalidOperationException("Preflight ran before the test application was configured."), ctx),
-                    sessionPreflight: options.SessionPreflightCallback,
-                    maxParallelScenarios: options.MaxParallelScenarios,
-                    maxParallelSteps: options.MaxParallelSteps,
-                    testGranularity: options.TestGranularity).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            if (holder.Application is { } app)
-            {
-                await app.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-    }
-
-    /// <summary>Holds the application once preflight has built it, so the DI registration can be
-    /// made before it exists.</summary>
-    private sealed class ApplicationHolder
-    {
-        public DistributedApplication? Application { get; set; }
-    }
-
-    /// <summary>
-    /// The preflight body: build the app, start it, then wait for each declared resource to report
-    /// healthy, logging each transition onto the preflight node. The whole of it shares one
-    /// <see cref="AspireRunOptions.StartupTimeout"/> rather than one timeout per resource.
-    /// </summary>
-    private static async Task StartAsync<TAppHost>(
-        ApplicationHolder holder, AspireRunOptions options, Mtp.CoverageSourceProjects hosted, ScenarioContext ctx)
-        where TAppHost : class
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken);
-        timeout.CancelAfter(options.StartupTimeout);
-
-        var healthy = new List<string>();
-        DistributedApplication? app = null;
-        try
-        {
-            // A failed start in an earlier session of this host left its application behind; a
-            // retry must not run a second copy next to it.
-            if (holder.Application is { } previous)
-            {
-                holder.Application = null;
-                ctx.Log("disposing the application from the failed earlier start");
-                await previous.DisposeAsync().ConfigureAwait(false);
-            }
-
-            ctx.Log("building AppHost");
-            var builder = await DistributedApplicationTestingBuilder
-                .CreateAsync<TAppHost>(timeout.Token)
-                .ConfigureAwait(false);
-            options.ApplyBuilder(builder);
-
-            app = await builder.BuildAsync(timeout.Token).ConfigureAwait(false);
-            holder.Application = app;
-
-            foreach (var (resource, project) in HostedProjects.Of(app.Services.GetRequiredService<DistributedApplicationModel>()))
-            {
-                hosted.Add(project);
-                ctx.Log($"{resource} runs {project}");
-            }
-
-            ctx.Log("starting AppHost");
-            await app.StartAsync(timeout.Token).ConfigureAwait(false);
-
-            foreach (var resource in options.WaitForResources)
-            {
-                var started = ctx.TimeProvider.GetUtcNow();
-                await app.ResourceNotifications
-                    .WaitForResourceHealthyAsync(resource, timeout.Token)
-                    .ConfigureAwait(false);
-
-                healthy.Add(resource);
-                ctx.Log($"{resource} → Healthy ({(ctx.TimeProvider.GetUtcNow() - started).TotalSeconds:0.0}s)");
-            }
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested
-                                                 && !ctx.CancellationToken.IsCancellationRequested)
-        {
-            // This message is the primary diagnostic when an app will not come up, so it has to be
-            // self-sufficient: what was awaited, what made it, and what each straggler's last state was.
-            throw new TimeoutException(BuildTimeoutMessage(app, options, healthy));
-        }
-    }
-
-    private static string BuildTimeoutMessage(
-        DistributedApplication? app, AspireRunOptions options, List<string> healthy)
-    {
-        var pending = options.WaitForResources.Where(r => !healthy.Contains(r)).ToList();
-
-        var message = new System.Text.StringBuilder()
-            .Append("Aspire startup exceeded the ")
-            .Append(options.StartupTimeout)
-            .AppendLine(" StartupTimeout.")
-            .Append("  awaited: ")
-            .AppendLine(string.Join(", ", options.WaitForResources))
-            .Append("  healthy: ")
-            .AppendLine(healthy.Count == 0 ? "(none)" : string.Join(", ", healthy));
-
-        foreach (var resource in pending)
-        {
-            var state = app is not null
-                && app.ResourceNotifications.TryGetCurrentState(resource, out var current)
-                ? current.Snapshot.State?.Text ?? "(no state)"
-                : "(unknown resource)";
-            message.Append("  pending: ").Append(resource).Append(" — last state ").AppendLine(state);
-        }
-
-        return message.ToString();
+        // Disposed by the host, together with the application.
+        var provider = services.BuildServiceProvider();
+        return await host.RunAsync(
+            () => RaunTestApplication.RunAsync(
+                args,
+                configure: builder =>
+                {
+                    options.ApplyTestApplication(builder);
+                    hosted = builder.GetCoverageSourceProjects();
+                },
+                services: provider,
+                preflight: ctx => host.StartAsync(
+                    hosted ?? throw new InvalidOperationException("Preflight ran before the test application was configured."), ctx),
+                sessionPreflight: options.SessionPreflightCallback,
+                maxParallelScenarios: options.MaxParallelScenarios,
+                maxParallelSteps: options.MaxParallelSteps,
+                testGranularity: options.TestGranularity),
+            provider,
+            Console.Error).ConfigureAwait(false);
     }
 }
-
 /// <summary>Reaches the running Aspire application from a step.</summary>
 public static class ScenarioContextAspireExtensions
 {
