@@ -1498,7 +1498,7 @@ internal sealed class ScenarioParser
 
             var step = BuildStep(call, groupId, _prevFrontier);
             accesses.Add(call.Accesses());
-            elementType = step.ResultType;
+            elementType = ElementType(call);
             produced = call.ResultType;
             frontier.Add(step.Index);
         }
@@ -1508,6 +1508,11 @@ internal sealed class ScenarioParser
         CloseArrayGroup(ok ? binding : null, frontier, elementType);
         return ok;
     }
+
+    /// <summary>The element type of an array group's array. The array's annotation is the local's own
+    /// type in C#: <c>string?[]</c> for steps that return <c>string?</c>.</summary>
+    private static TypeSyntax ElementType(StepCall call)
+        => call.ResultType is { } type ? TypeSyntaxFactory.FromAnnotated(type) : PredefinedType(Token(SyntaxKind.ObjectKeyword));
 
     /// <summary>Closes an array group's statement. Bound to a local, the statement ends when its
     /// array exists, so the next statement follows the array node; unbound, it follows the group's
@@ -1607,7 +1612,7 @@ internal sealed class ScenarioParser
             // Each element is the lambda body with the loop variable bound to that element's value.
             var call = k == 0 ? first : ResolveCall(bodyCall, Descriptors.InvalidGroupElement, new LoopElement(loopVariable, start + k))!;
             var step = BuildStep(call, groupId, _prevFrontier);
-            elementType = step.ResultType;
+            elementType = ElementType(call);
             frontier.Add(step.Index);
         }
 

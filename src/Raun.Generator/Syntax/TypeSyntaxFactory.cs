@@ -14,12 +14,13 @@ namespace Raun.Generator.Syntax;
 /// special types as keywords, keyword identifiers escaped — without ever going through text.
 /// </summary>
 /// <remarks>
-/// Nullable ANNOTATIONS on reference types are dropped, exactly as that format drops them (it does
-/// not set <see cref="SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier"/>).
-/// The annotation carries no runtime meaning, and the generated file is <c>#nullable enable</c>:
-/// emitting <c>string?</c> would let maybe-null state flow into code the consumer compiles, which
-/// can warn — and warn as an error — in a build the consumer never changed. Nullable VALUE types
-/// (<c>System.Nullable&lt;T&gt;</c>) print as <c>T?</c> in both.
+/// <see cref="From"/> drops a reference type's own nullable annotation. The generated file is
+/// <c>#nullable enable</c>, and reading a step's result as <c>string?</c> would let maybe-null state
+/// flow into code the consumer compiles, which can warn — and warn as an error — in a build the
+/// consumer never changed. An annotation INSIDE the type is part of what type it is: a
+/// <c>List&lt;string?&gt;</c> is not a <c>List&lt;string&gt;</c> to the compiler, which warns when
+/// one is passed for the other. Nullable VALUE types (<c>System.Nullable&lt;T&gt;</c>) are always
+/// <c>T?</c>.
 /// </remarks>
 internal static class TypeSyntaxFactory
 {
@@ -47,26 +48,33 @@ internal static class TypeSyntaxFactory
     /// <summary>The fully-qualified syntax for <paramref name="type"/>.</summary>
     /// <exception cref="NotSupportedException">The type has no representable form here (pointers,
     /// function pointers); the generator reports it as RAUN000 rather than emitting nonsense.</exception>
-    public static TypeSyntax From(ITypeSymbol type) => Build(type, includeNullability: false);
-
-    /// <summary>Preserves nullable annotations recursively for bound argument captures.</summary>
-    public static TypeSyntax FromAnnotated(ITypeSymbol type) => Build(type, includeNullability: true);
-
-    private static TypeSyntax Build(ITypeSymbol type, bool includeNullability)
-    {
-        var syntax = type switch
+    public static TypeSyntax From(ITypeSymbol type)
+        => type switch
         {
-            IArrayTypeSymbol array => FromArray(array, includeNullability),
+            IArrayTypeSymbol array => FromArray(array),
             IDynamicTypeSymbol => IdentifierName("dynamic"),
             ITypeParameterSymbol parameter => IdentifierName(Name(parameter.Name)),
-            INamedTypeSymbol named => FromNamed(named, includeNullability),
+            INamedTypeSymbol named => FromNamed(named),
             _ => throw new NotSupportedException(
                 "cannot build syntax for " + type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
                     + " (" + type.Kind + ")"),
         };
-        return includeNullability && type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated }
-            ? NullableType(syntax) : syntax;
-    }
+
+    /// <summary><see cref="From"/> with the type's own nullable annotation, for a value that is declared
+    /// with it: a captured argument, or a type inside another.</summary>
+    public static TypeSyntax FromAnnotated(ITypeSymbol type)
+        => IsAnnotated(type) ? NullableType(From(type)) : From(type);
+
+    private static bool IsAnnotated(ITypeSymbol type)
+        => type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated };
+
+    /// <summary><paramref name="name"/>, a simple name written for <paramref name="type"/>, qualified
+    /// with what contains the type. The name keeps its type arguments as written, so <c>List&lt;&gt;</c>
+    /// stays open.</summary>
+    public static NameSyntax Qualify(INamedTypeSymbol type, SimpleNameSyntax name)
+        => type.ContainingType is { } container
+            ? QualifiedName(QualifiedFor(container), name)
+            : Rooted(type.ContainingNamespace, name);
 
     /// <summary>
     /// <c>a.b.c</c> for a namespace symbol — the unrooted form a using directive takes, built from the
@@ -110,7 +118,7 @@ internal static class TypeSyntaxFactory
         return name;
     }
 
-    private static TypeSyntax FromNamed(INamedTypeSymbol named, bool includeNullability)
+    private static TypeSyntax FromNamed(INamedTypeSymbol named)
     {
         if (Keywords.TryGetValue(named.SpecialType, out var keyword))
         {
@@ -121,23 +129,23 @@ internal static class TypeSyntaxFactory
         if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
             && named.TypeArguments.Length == 1)
         {
-            return NullableType(Build(named.TypeArguments[0], includeNullability));
+            return NullableType(From(named.TypeArguments[0]));
         }
 
         if (named.IsTupleType)
         {
-            return FromTuple(named, includeNullability);
+            return FromTuple(named);
         }
 
-        return QualifiedFor(named, includeNullability);
+        return QualifiedFor(named);
     }
 
     /// <summary>(A, B) / (A first, B second) — element names only when the source spelled them.</summary>
-    private static TupleTypeSyntax FromTuple(INamedTypeSymbol tuple, bool includeNullability)
+    private static TupleTypeSyntax FromTuple(INamedTypeSymbol tuple)
     {
         var elements = tuple.TupleElements.Select(element =>
         {
-            var declared = TupleElement(Build(element.Type, includeNullability));
+            var declared = TupleElement(FromAnnotated(element.Type));
             return element.IsExplicitlyNamedTupleElement
                 ? declared.WithIdentifier(Name(element.Name))
                 : declared;
@@ -146,22 +154,20 @@ internal static class TypeSyntaxFactory
         return TupleType(SeparatedList(elements));
     }
 
-    /// <summary>T[], T[][], T[,] — every rank of a nested array collapses onto one element type.</summary>
-    private static ArrayTypeSyntax FromArray(IArrayTypeSymbol array, bool includeNullability)
+    /// <summary>T[], T[][], T[,]. The ranks of nested arrays read outermost first on one element type,
+    /// so <c>T[][,]</c> is an array of <c>T[,]</c>. An annotated inner array is an element type of its
+    /// own: in <c>T[,]?[]</c> the outer rank comes last.</summary>
+    private static ArrayTypeSyntax FromArray(IArrayTypeSymbol array)
     {
-        if (includeNullability)
-        {
-            return ArrayType(Build(array.ElementType, true)).WithRankSpecifiers(SingletonList(RankOf(array)));
-        }
         var ranks = new List<ArrayRankSpecifierSyntax> { RankOf(array) };
         var element = array.ElementType;
-        while (element is IArrayTypeSymbol nested)
+        while (element is IArrayTypeSymbol nested && !IsAnnotated(nested))
         {
             ranks.Add(RankOf(nested));
             element = nested.ElementType;
         }
 
-        return ArrayType(From(element)).WithRankSpecifiers(List(ranks));
+        return ArrayType(FromAnnotated(element)).WithRankSpecifiers(List(ranks));
     }
 
     private static ArrayRankSpecifierSyntax RankOf(IArrayTypeSymbol array)
@@ -169,19 +175,14 @@ internal static class TypeSyntaxFactory
             Enumerable.Repeat((ExpressionSyntax)OmittedArraySizeExpression(), array.Rank)));
 
     /// <summary>global::Ns.Outer&lt;T&gt;.Inner — containing types, then the namespace chain.</summary>
-    private static NameSyntax QualifiedFor(INamedTypeSymbol named, bool includeNullability)
-    {
-        var simple = SimpleFor(named, includeNullability);
-        return named.ContainingType is { } container
-            ? QualifiedName(QualifiedFor(container, includeNullability), simple)
-            : Rooted(named.ContainingNamespace, simple);
-    }
+    private static NameSyntax QualifiedFor(INamedTypeSymbol named) => Qualify(named, SimpleFor(named));
 
-    private static SimpleNameSyntax SimpleFor(INamedTypeSymbol named, bool includeNullability)
+    private static SimpleNameSyntax SimpleFor(INamedTypeSymbol named)
         => named.TypeArguments.Length == 0
             ? IdentifierName(Name(named.Name))
             : GenericName(Name(named.Name))
-                .WithTypeArgumentList(TypeArgumentList(SeparatedList(named.TypeArguments.Select(argument => Build(argument, includeNullability)))));
+                .WithTypeArgumentList(TypeArgumentList(SeparatedList(named.TypeArguments.Select(
+                    argument => named.IsUnboundGenericType ? OmittedTypeArgument() : FromAnnotated(argument)))));
 
     /// <summary>Prefixes <paramref name="simple"/> with <c>global::</c> and the namespace chain.</summary>
     private static NameSyntax Rooted(INamespaceSymbol? containing, SimpleNameSyntax simple)

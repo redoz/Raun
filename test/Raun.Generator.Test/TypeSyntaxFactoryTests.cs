@@ -7,18 +7,18 @@ namespace Raun.Generator.Test;
 
 /// <summary>
 /// Pins <see cref="TypeSyntaxFactory"/> to Roslyn's own printer: every built type must render
-/// exactly as <see cref="SymbolDisplayFormat.FullyQualifiedFormat"/> prints the symbol, so replacing
+/// exactly as the fully-qualified display format prints the symbol, so replacing
 /// <c>ParseTypeName(symbol.ToDisplayString(...))</c> with a builder cannot change emitted text.
 /// </summary>
 public class TypeSyntaxFactoryTests
 {
     /// <summary>
-    /// The display format the builder is pinned to — the bare fully-qualified format, with no
-    /// customisation: what the builder renders must be exactly what Roslyn's printer renders,
-    /// nullable reference annotations dropped included
-    /// (<see cref="Nullable_reference_annotations_are_dropped_like_the_display_format"/>).
+    /// The display format the builder is pinned to: the fully-qualified format with nullable
+    /// reference annotations, which the builder keeps everywhere but on the type itself
+    /// (<see cref="Only_a_types_own_nullable_annotation_is_dropped"/>).
     /// </summary>
-    private static readonly SymbolDisplayFormat Expected = SymbolDisplayFormat.FullyQualifiedFormat;
+    private static readonly SymbolDisplayFormat Expected = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     private const string Snippet =
         """
@@ -52,6 +52,9 @@ public class TypeSyntaxFactoryTests
                 public int[][] Jagged;
                 public int[]?[] NullableJagged;
                 public int[,] Rectangular;
+                public int[][,] JaggedOfRectangular;
+                public int[,][] RectangularOfJagged;
+                public int[,]?[] NullableRectangularInArray;
                 public (Patient, Slot) Tuple;
                 public (Patient p, Slot s) NamedTuple;
                 public List<string?> GenericOfNullable;
@@ -72,7 +75,6 @@ public class TypeSyntaxFactoryTests
     [InlineData("String")]
     [InlineData("Object")]
     [InlineData("Bool")]
-    [InlineData("NullableString")]
     [InlineData("NullableInt")]
     [InlineData("Named")]
     [InlineData("Nested")]
@@ -81,6 +83,9 @@ public class TypeSyntaxFactoryTests
     [InlineData("Jagged")]
     [InlineData("NullableJagged")]
     [InlineData("Rectangular")]
+    [InlineData("JaggedOfRectangular")]
+    [InlineData("RectangularOfJagged")]
+    [InlineData("NullableRectangularInArray")]
     [InlineData("Dynamic")]
     [InlineData("Keyword")]
     public void A_built_type_prints_exactly_as_Roslyn_prints_the_symbol(string field)
@@ -121,30 +126,21 @@ public class TypeSyntaxFactoryTests
     }
 
     /// <summary>
-    /// A nullable annotation on a REFERENCE type is dropped, like the display format drops it: the
-    /// annotation has no runtime meaning, and the generated file is <c>#nullable enable</c>, so
-    /// emitting <c>string?</c> would carry maybe-null state into code the consumer compiles.
-    /// (Nullable VALUE types keep their <c>?</c> — that is what the format prints too, and the
-    /// <c>NullableInt</c> case above covers it.)
+    /// A reference type's own annotation is dropped: the generated file is <c>#nullable enable</c>, so
+    /// reading a step's result as <c>string?</c> would carry maybe-null state into code the consumer
+    /// compiles. One inside the type stays, because the compiler tells <c>List&lt;string?&gt;</c> and
+    /// <c>List&lt;string&gt;</c> apart and warns when one is used for the other.
     /// </summary>
     [Fact]
-    public void Nullable_reference_annotations_are_dropped_like_the_display_format()
+    public void Only_a_types_own_nullable_annotation_is_dropped()
     {
         var annotated = FieldType("NullableString");
-        var genericOfAnnotated = FieldType("GenericOfNullable");
 
         Assert.Equal("string", TypeSyntaxFactory.From(annotated).ToString());
+        Assert.Equal("string?", TypeSyntaxFactory.FromAnnotated(annotated).ToString());
         Assert.Equal(
-            "global::System.Collections.Generic.List<string>",
-            TypeSyntaxFactory.From(genericOfAnnotated).ToString());
-
-        // Which is exactly what the format the whole battery is pinned to prints.
-        Assert.Equal(
-            annotated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            TypeSyntaxFactory.From(annotated).ToString());
-        Assert.Equal(
-            genericOfAnnotated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            TypeSyntaxFactory.From(genericOfAnnotated).ToString());
+            "global::System.Collections.Generic.List<string?>",
+            TypeSyntaxFactory.From(FieldType("GenericOfNullable")).ToString());
     }
 
     [Fact]
