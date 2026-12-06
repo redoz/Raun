@@ -189,6 +189,7 @@ public sealed class StructuredMessageRuntimeTests
     [Fact]
     public async Task Scenario_timeout_reuses_title_and_keeps_recorded_parts_and_cleanup_output()
     {
+        var clock = new ManualClock();
         var resource = new Seed("one", "before");
         var completion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
@@ -205,6 +206,7 @@ public sealed class StructuredMessageRuntimeTests
                 using var registration = context.CancellationToken.Register(() => completion.TrySetCanceled(context.CancellationToken));
                 var task = completion.Task.Note($"{resource:data}");
                 resource.Data = "changed";
+                clock.Advance(TimeSpan.FromMinutes(1));
                 return await task;
             },
         };
@@ -215,9 +217,9 @@ public sealed class StructuredMessageRuntimeTests
         };
         var definition = new ScenarioDefinition
         {
-            ScenarioId = "timeout", DisplayName = "timeout", MethodName = "Messages.Timeout", Namespace = "", TypeName = "Messages", Nodes = [node, teardown], Timeout = TimeSpan.FromMilliseconds(100),
+            ScenarioId = "timeout", DisplayName = "timeout", MethodName = "Messages.Timeout", Namespace = "", TypeName = "Messages", Nodes = [node, teardown], Timeout = TimeSpan.FromMinutes(1),
         };
-        var results = await new ScenarioScheduler().RunAsync(definition);
+        var results = await new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(definition);
         completion.TrySetResult(null);
         Assert.Equal(1, calls);
         Assert.Equal(StepStatus.Failed, results[0].Status);

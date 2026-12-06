@@ -100,17 +100,20 @@ public sealed class TaskNoteTests
     [Fact]
     public async Task Scenario_timeout_keeps_runtime_notes_already_recorded()
     {
+        var clock = new ManualClock();
         var completion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var node = NoteNode(0, async (_, context) =>
         {
             using var registration = context.CancellationToken.Register(() => completion.TrySetCanceled(context.CancellationToken));
-            return await completion.Task.Note("Already recorded");
+            var noted = completion.Task.Note("Already recorded");
+            clock.Advance(TimeSpan.FromMinutes(1));
+            return await noted;
         });
         var definition = new ScenarioDefinition
         {
-            ScenarioId = "notes", DisplayName = "notes", MethodName = "Notes.Run", Namespace = "", TypeName = "Notes", Nodes = [node], Timeout = TimeSpan.FromMilliseconds(100),
+            ScenarioId = "notes", DisplayName = "notes", MethodName = "Notes.Run", Namespace = "", TypeName = "Notes", Nodes = [node], Timeout = TimeSpan.FromMinutes(1),
         };
-        var result = Assert.Single(await new ScenarioScheduler().RunAsync(definition));
+        var result = Assert.Single(await new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(definition));
         completion.TrySetResult(null);
         Assert.Equal(StepStatus.Failed, result.Status);
         Assert.Equal(["Already recorded"], result.Notes);

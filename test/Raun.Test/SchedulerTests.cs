@@ -454,11 +454,12 @@ public class SchedulerTests
     [Fact]
     public async Task Step_exceeding_its_timeout_fails_with_timeout_exception()
     {
+        var clock = new ManualClock();
         var def = Def(Node(0,
-            async (_, ctx) => { await Task.Delay(Generous, ctx.CancellationToken); return null; },
-            timeout: TimeSpan.FromMilliseconds(40)));
+            async (_, ctx) => { clock.Advance(Generous); await Task.Delay(Timeout.Infinite, ctx.CancellationToken); return null; },
+            timeout: Generous));
 
-        var results = await WithTimeout(new ScenarioScheduler().RunAsync(def));
+        var results = await WithTimeout(new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(def));
 
         Assert.Equal(StepStatus.Failed, results[0].Status);
         Assert.IsType<TimeoutException>(results[0].Exception);
@@ -1076,11 +1077,12 @@ public class SchedulerTests
             Index = 5, StepId = "teardown", Phase = "Then", OperationName = "Teardown",
             DisplayNameTemplate = "Teardown", DependsOn = [], Kind = NodeKind.Teardown,
         };
+        var clock = new ManualClock();
         var middle = shape switch
         {
             "failing" => Node(1, (_, _) => throw new InvalidOperationException("boom"), [0]),
             "cancelled" => Node(1, async (i, ctx) => { await host.CancelAsync(); return await hang(i, ctx); }, [0]),
-            "timed out" => Node(1, hang, [0], timeout: TimeSpan.FromMilliseconds(50)),
+            "timed out" => Node(1, (i, ctx) => { clock.Advance(Generous); return hang(i, ctx); }, [0], timeout: Generous),
             _ => Node(1, Pass(), [0]),
         };
         var def = new ScenarioDefinition
@@ -1097,7 +1099,7 @@ public class SchedulerTests
             ],
         };
 
-        var results = await WithTimeout(new ScenarioScheduler().RunAsync(
+        var results = await WithTimeout(new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(
             def, observer: observer, targets: shape == "filtered" ? new HashSet<int> { 1 } : null, cancellationToken: host.Token));
 
         var calls = observer.Calls;

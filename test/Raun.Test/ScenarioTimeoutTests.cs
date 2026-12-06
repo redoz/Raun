@@ -103,16 +103,18 @@ public class ScenarioTimeoutTests
     [Fact]
     public async Task A_cooperative_step_canceled_by_the_timeout_still_fails()
     {
+        var clock = new ManualClock();
         var def = Def(
-            TimeSpan.FromMilliseconds(200),
+            Deadline,
             Node(0, async (_, ctx) =>
             {
+                clock.Advance(Deadline);
                 await Task.Delay(TimeSpan.FromSeconds(10), ctx.CancellationToken);
                 return null;
             }),
             TeardownNode(1));
 
-        var results = await WithTimeout(new ScenarioScheduler().RunAsync(def));
+        var results = await WithTimeout(new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(def));
 
         Assert.Equal(StepStatus.Failed, results[0].Status);
         Assert.IsType<TimeoutException>(results[0].Exception);

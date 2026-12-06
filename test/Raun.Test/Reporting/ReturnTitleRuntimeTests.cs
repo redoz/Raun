@@ -157,15 +157,17 @@ public sealed class ReturnTitleRuntimeTests
     [InlineData(true)]
     public async Task Step_or_scenario_timeout_keeps_start_title(bool scenarioTimeout)
     {
+        var clock = new ManualClock();
         var pending = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = false;
         var node = new ScenarioNode
         {
             Index = 0, StepId = "timed", Phase = "Given", OperationName = "timed", DisplayNameTemplate = "fallback", DependsOn = [],
-            Timeout = scenarioTimeout ? null : TimeSpan.FromMilliseconds(100),
+            Timeout = scenarioTimeout ? null : TimeSpan.FromMinutes(1),
             Invoke = async (_, ctx) =>
             {
                 using var registration = ctx.CancellationToken.Register(() => pending.TrySetCanceled(ctx.CancellationToken));
+                clock.Advance(TimeSpan.FromMinutes(1));
                 return await pending.Task;
             },
             FormatCompletedTitleMessage = (_, _, _) => { completed = true; return StepMessage.FromText("completed"); },
@@ -173,9 +175,9 @@ public sealed class ReturnTitleRuntimeTests
         var definition = new ScenarioDefinition
         {
             ScenarioId = "timeout", DisplayName = "timeout", MethodName = "Returns.Timeout", Namespace = "", TypeName = "Returns", Nodes = [node],
-            Timeout = scenarioTimeout ? TimeSpan.FromMilliseconds(100) : null,
+            Timeout = scenarioTimeout ? TimeSpan.FromMinutes(1) : null,
         };
-        var result = Assert.Single(await new ScenarioScheduler().RunAsync(definition));
+        var result = Assert.Single(await new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(definition));
         pending.TrySetResult(null);
         Assert.Equal(StepStatus.Failed, result.Status);
         Assert.IsType<TimeoutException>(result.Exception);
