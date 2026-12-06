@@ -28,7 +28,7 @@ VARIABLES
     nextResult,    \* step 1's result
     phase,         \* RunAsync: "scheduling" | "completing" | "disposed" | "teardown" | "returned"
     registered,    \* the step 0 body called ctx.OnTeardown(Cleanup.Required, ...)
-    snapshot,      \* the cleanups RunTeardownAsync read from the teardown log
+    snapshot,      \* the cleanups TeardownRunner took from the teardown log
     cleanedUp      \* the cleanup ran
 
 tvars == <<dependent, loop, cancelledRead, timedOutRead, next, nextCanceled, nextResult, phase, registered, snapshot, cleanedUp>>
@@ -182,7 +182,7 @@ WatchdogDisposed ==
     /\ LoopUnchanged
     /\ UNCHANGED <<dependent, loop, cancelledRead, timedOutRead, next, nextCanceled, nextResult, registered, snapshot, cleanedUp>>
 
-\* RunTeardownAsync: the cleanups are read from the teardown log here.
+\* TeardownRunner.RunAsync: the cleanups are taken from the teardown log here (TakeNew).
 TeardownStarts ==
     /\ phase = "disposed"
     /\ phase' = "teardown"

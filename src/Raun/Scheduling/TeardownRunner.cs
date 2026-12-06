@@ -19,7 +19,7 @@ internal sealed class TeardownRunner(
     /// <param name="Definition">The scenario.</param>
     /// <param name="Node">Its teardown node.</param>
     /// <param name="Title">The node's formatted title.</param>
-    /// <param name="Cleanups">The registered cleanups, in the order to run them.</param>
+    /// <param name="Log">The registered cleanups. A cleanup may add more.</param>
     /// <param name="ScenarioSucceeded">Whether nothing failed, timed out or was cancelled; decides
     /// optional cleanups under <see cref="Run.OnSuccess"/>.</param>
     /// <param name="StartedAt">When teardown starts, on the scenario's timeline.</param>
@@ -34,7 +34,7 @@ internal sealed class TeardownRunner(
         ScenarioDefinition Definition,
         ScenarioNode Node,
         StepMessage Title,
-        IReadOnlyList<TeardownRegistration> Cleanups,
+        TeardownLog Log,
         bool ScenarioSucceeded,
         DateTimeOffset StartedAt,
         bool SimulatedTime,
@@ -47,7 +47,7 @@ internal sealed class TeardownRunner(
 
     public async Task<StepResult> RunAsync(Request request)
     {
-        var (definition, node, titleMessage, ordered, succeeded, startedAt, simulatedTime, services, messageFormatting, inputs, scenarioStart, beforeTermination, started) = request;
+        var (definition, node, titleMessage, log, succeeded, startedAt, simulatedTime, services, messageFormatting, inputs, scenarioStart, beforeTermination, started) = request;
         var nodes = definition.Nodes;
         var name = titleMessage.Text;
 
@@ -89,8 +89,23 @@ internal sealed class TeardownRunner(
         ScenarioContext.SetCurrent(teardownContext);
         try
         {
-            foreach (var entry in ordered)
+            // Reverse topological order of the owning step, then reverse registration order within a
+            // step. Registration order alone is nondeterministic: steps run concurrently.
+            var next = new Stack<TeardownRegistration>(
+                log.TakeNew(closeIfNone: false).OrderBy(e => e.OwningStepIndex).ThenBy(e => e.Sequence));
+            while (true)
             {
+                // What a cleanup registered undoes what that cleanup did, so it goes before the rest.
+                foreach (var added in log.TakeNew(closeIfNone: next.Count == 0))
+                {
+                    next.Push(added);
+                }
+
+                if (!next.TryPop(out var entry))
+                {
+                    break;
+                }
+
                 var owner = nodes[entry.OwningStepIndex].OperationName;
                 if (entry.Kind == Cleanup.Optional && !optionalAllowed)
                 {
@@ -105,6 +120,7 @@ internal sealed class TeardownRunner(
                     var identity = $"cleanup registration #{entry.Sequence} from step '{owner}' in scenario '{definition.DisplayName}'";
                     using var cleanupWatch = cleanupWatchdog.Watch(cleanupCts, cleanupTimeout, identity);
                     var callbackContext = teardownContext.WithCancellationToken(cleanupCts.Token);
+                    callbackContext.AttachTeardown(log, entry.OwningStepIndex, entry.Depth + 1);
                     ScenarioContext.SetCurrent(callbackContext);
                     try
                     {
@@ -146,7 +162,7 @@ internal sealed class TeardownRunner(
 
         stopwatch.Stop();
 
-        if (ordered.Count == 0)
+        if (log.Entries.Count == 0)
         {
             teardownContext.Log("no cleanup registered");
         }

@@ -350,6 +350,71 @@ public class TeardownTests
     }
 
     [Fact]
+    public async Task A_cleanup_registered_by_a_cleanup_runs_next_under_the_same_policy()
+    {
+        var order = new List<string>();
+        Task Ran(string name) { order.Add(name); return Task.CompletedTask; }
+        var def = Def(Run.Never,
+            Step(0, (_, ctx) =>
+            {
+                ctx.OnTeardown(Cleanup.Required, () => Ran("registered first"));
+                ctx.OnTeardown(Cleanup.Required, cleanup =>
+                {
+                    cleanup.OnTeardown(Cleanup.Required, () => Ran("nested 1"));
+                    cleanup.OnTeardown(Cleanup.Optional, () => Ran("nested optional"));
+                    ScenarioContext.Current!.OnTeardown(Cleanup.Required, inner =>
+                    {
+                        inner.OnTeardown(Cleanup.Required, () => Ran("nested deeper"));
+                        return Ran("nested 2");
+                    });
+                    ctx.OnTeardown(Cleanup.Required, () => Ran("through the step's context"));
+                    order.Add("registered last");
+                    throw new InvalidOperationException("it failed after registering");
+                });
+                return Task.FromResult<object?>(null);
+            }),
+            TeardownNode(1));
+
+        var results = await new ScenarioScheduler().RunAsync(def);
+
+        Assert.Equal(
+            ["registered last", "through the step's context", "nested 2", "nested deeper", "nested 1", "registered first"], order);
+        Assert.Single(Assert.IsType<AggregateException>(results[1].Exception).InnerExceptions);
+    }
+
+    [Fact]
+    public async Task A_cleanup_that_keeps_registering_itself_fails_instead_of_running_forever()
+    {
+        var runs = 0;
+        Task Again(ScenarioContext cleanup)
+        {
+            runs++;
+            cleanup.OnTeardown(Cleanup.Required, Again);
+            return Task.CompletedTask;
+        }
+
+        var def = Def(Run.Always,
+            Step(0, (_, ctx) => { ctx.OnTeardown(Cleanup.Required, Again); return Task.FromResult<object?>(null); }),
+            TeardownNode(1));
+
+        var results = await new ScenarioScheduler().RunAsync(def).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(TeardownLog.MaxDepth + 1, runs);
+        Assert.Equal(StepStatus.Failed, results[1].Status);
+        Assert.Contains("register itself again", results[1].Exception!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Registering_a_cleanup_after_teardown_ended_throws()
+    {
+        ScenarioContext? kept = null;
+        var def = Def(Run.Always, Step(0, (_, ctx) => { kept = ctx; return Task.FromResult<object?>(null); }), TeardownNode(1));
+        await new ScenarioScheduler().RunAsync(def);
+
+        Assert.Throws<InvalidOperationException>(() => kept!.OnTeardown(Cleanup.Required, () => Task.CompletedTask));
+    }
+
+    [Fact]
     public async Task A_throwing_cleanup_does_not_stop_the_rest()
     {
         var later = false;

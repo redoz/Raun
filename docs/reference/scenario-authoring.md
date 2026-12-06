@@ -270,6 +270,7 @@ Context.OnTeardown(Cleanup.Required, () => container.StopAsync());
 ```
 
 Every scenario has a `Teardown` node. Cleanup runs in reverse dependency order; one error does not stop later callbacks.
+A cleanup may register another one, which runs right after it.
 `[Teardown(Run.OnSuccess)]` keeps data after failure. `Run.Never` disables optional cleanup.
 Required cleanup still runs after failure, cancellation, or timeout.
 

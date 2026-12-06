@@ -608,13 +608,6 @@ public sealed class ScenarioScheduler
             // filter left out did not fail — they were never asked to run — so they do not count.
             var succeeded = ScenarioOutcome.Of(results.Where((r, n) => r is not null && n != i)!).Succeeded;
 
-            // Reverse topological order of the owning step, then reverse registration order within a
-            // step. Registration order alone is nondeterministic: steps run concurrently.
-            var ordered = teardownLog.Entries
-                .OrderByDescending(e => e.OwningStepIndex)
-                .ThenByDescending(e => e.Sequence)
-                .ToList();
-
             var startedAt = _timeProvider.GetUtcNow();
             if (_simulatedTime)
             {
@@ -641,7 +634,7 @@ public sealed class ScenarioScheduler
 
             var result = await new TeardownRunner(_timeProvider, _cancellationGracePeriod, _cleanupTimeout, DeadlineClock)
                 .RunAsync(new TeardownRunner.Request(
-                    definition, node, titleMessage, ordered, succeeded, startedAt, _simulatedTime, services,
+                    definition, node, titleMessage, teardownLog, succeeded, startedAt, _simulatedTime, services,
                     messageFormatting, inputs, scenarioStartRef, beforeTermination, context => runningSteps[i] = new RunningStep(context, startedAt)))
                 .ConfigureAwait(false);
             status[i] = result.Status;

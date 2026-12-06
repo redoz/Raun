@@ -20,6 +20,7 @@ public sealed class ScenarioContext
 
     private TeardownLog? _teardownLog;
     private int _teardownStepIndex;
+    private int _teardownDepth;
 
     // The instant log offsets are measured from. The scheduler attaches the scenario's start; a
     // context built outside it measures from its own creation so offsets are still meaningful.
@@ -288,10 +289,11 @@ public sealed class ScenarioContext
     /// <summary>Wires this context to the scenario's teardown log. Called by the scheduler; a context
     /// built outside it (a DSL method under unit test) simply has nowhere to register, and
     /// <see cref="OnTeardown(Func{Task})"/> becomes a no-op rather than throwing.</summary>
-    internal void AttachTeardown(TeardownLog log, int stepIndex)
+    internal void AttachTeardown(TeardownLog log, int stepIndex, int depth = 0)
     {
         _teardownLog = log;
         _teardownStepIndex = stepIndex;
+        _teardownDepth = depth;
     }
 
     /// <summary>
@@ -320,14 +322,15 @@ public sealed class ScenarioContext
     /// so anything it logs or attaches must go through the context it is handed — not through the
     /// captured <c>ctx</c> of the step that registered it. That context is also
     /// <see cref="Current"/> while cleanups run, its <see cref="Services"/> is still the scenario's
-    /// DI scope, and its <see cref="CancellationToken"/> is never cancelled: cleanups run after
-    /// cancellation precisely so nothing leaks.
+    /// DI scope, and its <see cref="CancellationToken"/> is cancelled only by the cleanup's own
+    /// deadline: cleanups run after cancellation precisely so nothing leaks. A cleanup may register
+    /// another through that context; it runs as soon as the one that registered it has ended.
     /// </summary>
     public void OnTeardown(Func<ScenarioContext, Task> cleanup) => OnTeardown(Cleanup.Optional, cleanup);
 
     /// <summary>Registers cleanup of the given kind that receives the teardown node's context.</summary>
     public void OnTeardown(Cleanup kind, Func<ScenarioContext, Task> cleanup)
-        => _teardownLog?.Add(_teardownStepIndex, kind, cleanup);
+        => _teardownLog?.Add(_teardownStepIndex, kind, cleanup, _teardownDepth);
 
     /// <summary>Records a named text attachment associated with the current step.</summary>
     public void AddAttachment(string name, string value) => _attachments[name] = value;

@@ -40,6 +40,17 @@ Rejected:
 - Cut disposal short when the run is cancelled: cancellation does not shorten cleanups either, and a
   disposal interrupted by a kill leaks what it was releasing.
 
+## Amendment, 2026-12-06: cleanups registered by cleanups
+
+A cleanup registered from inside a cleanup was dropped without a word, also a required one. It now runs
+as soon as the cleanup that registered it has ended, under the same policy, with a deadline of its own.
+A chain of cleanups registering cleanups stops at 16: the next registration throws and fails its cleanup,
+so the number of callbacks, and with it the time teardown can take, stays finite. A registration after
+teardown ended throws.
+
+Rejected: throwing on every nested registration. By the time a helper registers the cleanup, the thing it
+created exists, so refusing the registration is what would leak it.
+
 ## Implementation boundary
 
 Reuse CancellationWatchdog with an independent teardown lifetime and no link to the cancelled scenario

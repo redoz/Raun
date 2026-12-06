@@ -44,7 +44,7 @@ The model covers this code. If your diff changes any of it, run the check.
 | `ScheduleAsync` step 3: with nothing running, go round again or leave the loop; otherwise `Task.WhenAny(running.Keys)` | `NothingToWaitFor`, `ReadsCancelled`, `Applied0`, `NextApplied` |
 | `ScenarioContext.OnTeardown` called from a running body | `Registers` |
 | `ScenarioScheduler.RunAsync` after `ScheduleAsync`: `scenarioWatch.CompleteAsync()`, `watchdog.Dispose()`, `RunTeardownAsync` | `ScenarioCompletes`, `WatchdogDisposed`, `TeardownStarts` |
-| `RunTeardownAsync` reads `teardownLog.Entries` once into `ordered`; `TeardownRunner.RunAsync` runs each entry | `TeardownStarts`, `TeardownEnds` |
+| `TeardownRunner.RunAsync` takes the registered cleanups from the teardown log with `TakeNew` and runs each one, and what a cleanup registers | `TeardownStarts`, `TeardownEnds` |
 
 **Sync commit: `c1b65889`.** At that commit the models were confirmed to describe the code above. To see what changed since then, run `jj diff --from c1b65889 --to @ -- src/Raun/Scheduling/CancellationWatchdog.cs src/Raun/Scheduling/ScenarioScheduler.cs src/Raun/Scheduling/TeardownRunner.cs src/Raun/ScenarioContext.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
 
@@ -114,7 +114,7 @@ After a change to a model, repeat one of these breaks in a scratch copy, so that
 - One scenario and two steps. Only step 0 has its own timeout and goes through the watchdog's pass in detail. Step 1's run is one action: it is cancelled at once if the scenario was cancelling when it launched, and it passes otherwise.
 - Plumbing nodes (`IsSynthetic`), which cannot answer for a scenario deadline. `ScenarioTimeoutTests` covers them.
 - A fault of the scheduler itself, which goes to `AbandonAsync`, and the stall guard in `ScheduleAsync`.
-- Inside `TeardownRunner`: cleanup order, each cleanup's own watchdog and deadline, and the `Run.OnSuccess` and `Run.Never` policies. The model has one required cleanup. `SchedulerGraphPropertyTests` checks cleanup order on generated graphs.
+- Inside `TeardownRunner`: cleanups registered by cleanups, cleanup order, each cleanup's own watchdog and deadline, and the `Run.OnSuccess` and `Run.Never` policies. The model has one required cleanup. `SchedulerGraphPropertyTests` checks cleanup order on generated graphs.
 - The cancellation grace, and the host termination when a body does not stop within it.
 - A step registered with `WatchBeforeItsTimeoutStarts` whose `StartTimeout` has not run yet. The model starts the step with its timeout running.
 - Thread-pool starvation. Starvation changes which interleaving happens and how late it happens, but it adds no interleaving. So the rules hold under load when they hold here. A test that waits too short a time for a deadline has a test bug, and this model cannot see it.
