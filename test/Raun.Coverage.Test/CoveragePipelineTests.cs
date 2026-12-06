@@ -37,13 +37,13 @@ public sealed class CoveragePipelineTests : IDisposable
         var calls = 0;
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var coordinator = new CoverageSessionCoordinator(async (_, _) =>
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis(async (_, _) =>
         {
             calls++;
             started.TrySetResult();
             await gate.Task;
             return new ReportCoverage { Status = "available", Diagnostics = ["project rule applied"] };
-        });
+        }));
         var path = Path.Combine(_directory, "report.html");
         var sink = new HtmlReportSink(path, TimeProvider.System, true);
         await sink.PublishAsync(new RunStarted(0));
@@ -65,7 +65,7 @@ public sealed class CoveragePipelineTests : IDisposable
     [Fact]
     public async Task Failed_analysis_preserves_report_and_exposes_unavailable_diagnostic()
     {
-        using var coordinator = new CoverageSessionCoordinator((_, _) => throw new InvalidDataException("invalid XML"));
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis((_, _) => throw new InvalidDataException("invalid XML")));
         var path = Path.Combine(_directory, "report.html");
         var sink = new HtmlReportSink(path, TimeProvider.System);
         await sink.PublishAsync(new RunStarted(0));
@@ -82,7 +82,7 @@ public sealed class CoveragePipelineTests : IDisposable
     public async Task Artifact_consumer_accepts_verified_uid_and_ignores_foreign_producers()
     {
         var calls = 0;
-        using var coordinator = new CoverageSessionCoordinator((_, _) => { calls++; return Task.FromResult(new ReportCoverage()); });
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis((_, _) => { calls++; return Task.FromResult(new ReportCoverage()); }));
         var consumer = new CoverageArtifactConsumer(coordinator, true);
         var file = Path.Combine(_directory, "coverage.xml");
         await File.WriteAllTextAsync(file, "<results><modules /></results>");
@@ -108,7 +108,7 @@ public sealed class CoveragePipelineTests : IDisposable
     [Fact]
     public async Task Cancellation_before_delivery_does_not_escape_to_collector()
     {
-        using var coordinator = new CoverageSessionCoordinator((_, _) => throw new InvalidOperationException("must not analyze"));
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis((_, _) => throw new InvalidOperationException("must not analyze")));
         await coordinator.AcceptArtifactAsync("session", new FileInfo(Path.Combine(_directory, "missing")), new CancellationToken(true));
         await coordinator.DrainAsync();
     }
@@ -128,9 +128,9 @@ public sealed class CoveragePipelineTests : IDisposable
         // The collector waits for this delivery before the host may exit. An analysis that hangs
         // (a child msbuild that never returns, say) must cost the report its coverage view, not the
         // run its exit.
-        using var coordinator = new CoverageSessionCoordinator(
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis(
             async (_, token) => { await Task.Delay(Timeout.Infinite, token); return new ReportCoverage(); },
-            analysisTimeout: TimeSpan.FromMilliseconds(100));
+            timeout: TimeSpan.FromMilliseconds(100)));
         var (sink, path) = await FinishedReportAsync();
         await coordinator.AttachReportAsync("session", sink);
         var file = Path.Combine(_directory, "coverage.xml");
@@ -149,7 +149,7 @@ public sealed class CoveragePipelineTests : IDisposable
     {
         // Cancelled before the delivery could start, or a collector that produced nothing: the
         // report must not go on saying it is waiting for coverage data.
-        using var coordinator = new CoverageSessionCoordinator((_, _) => throw new InvalidOperationException("must not analyze"));
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis((_, _) => throw new InvalidOperationException("must not analyze")));
         var (sink, path) = await FinishedReportAsync();
         await coordinator.AttachReportAsync("session", sink);
         await coordinator.AcceptArtifactAsync("session", new FileInfo(Path.Combine(_directory, "missing")), new CancellationToken(true));
@@ -164,8 +164,8 @@ public sealed class CoveragePipelineTests : IDisposable
     [Fact]
     public async Task Completing_the_run_leaves_received_coverage_alone()
     {
-        using var coordinator = new CoverageSessionCoordinator(
-            (_, _) => Task.FromResult(new ReportCoverage { Status = "available", Diagnostics = ["analysed"] }));
+        using var coordinator = new CoverageSessionCoordinator(new BoundedAnalysis(
+            (_, _) => Task.FromResult(new ReportCoverage { Status = "available", Diagnostics = ["analysed"] })));
         var (sink, path) = await FinishedReportAsync();
         await coordinator.AttachReportAsync("session", sink);
         var file = Path.Combine(_directory, "coverage.xml");

@@ -5,19 +5,16 @@ using Raun.Reporting.Html;
 
 namespace Raun.Mtp.Coverage;
 
-internal sealed class CoverageSessionCoordinator(
-    Func<FileInfo, CancellationToken, Task<ReportCoverage>> analyze, TimeSpan? analysisTimeout = null) : IDisposable
+internal sealed class CoverageSessionCoordinator(BoundedAnalysis analysis) : IDisposable
 {
-    /// <summary>
-    /// How long one analysis may take. The collector's delivery is awaited before the test host may
-    /// exit, so an analysis without a bound (it opens the solution and starts <c>dotnet msbuild</c>
-    /// per project) is a test run that hangs at its end with nothing on the screen.
-    /// </summary>
-    internal static readonly TimeSpan DefaultAnalysisTimeout = TimeSpan.FromMinutes(10);
-
-    private readonly TimeSpan _analysisTimeout = analysisTimeout ?? DefaultAnalysisTimeout;
     private readonly SemaphoreSlim _gate = new(1);
     private readonly Dictionary<string, SessionState> _sessions = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether another process adds the coverage after this one has ended, as with Coverlet. Receiving none
+    /// here is then normal, and nothing to warn about.
+    /// </summary>
+    public bool IsDeliveredElsewhere { get; set; }
 
     public async Task AttachReportAsync(string session, HtmlReportSink report)
     {
@@ -26,15 +23,12 @@ internal sealed class CoverageSessionCoordinator(
         {
             var state = State(session);
             state.Report = report;
-            if (state.Coverage is not null)
-            {
-                await report.SetCoverageAsync(state.Coverage).ConfigureAwait(false);
-            }
+            state.IsDelivered = false;
+            await DeliverAsync(state).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
     }
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Coverage enrichment is best effort and must preserve test results even when project analysis fails.")]
     public async Task AcceptArtifactAsync(string session, FileInfo file, CancellationToken cancellationToken)
     {
         try { await _gate.WaitAsync(cancellationToken).ConfigureAwait(false); }
@@ -42,48 +36,12 @@ internal sealed class CoverageSessionCoordinator(
         try
         {
             var state = State(session);
-            ReportCoverage coverage;
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            try
-            {
-                using var stream = file.OpenRead();
-                var checksum = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
-                if (state.Artifacts.Contains(checksum))
-                {
-                    return;
-                }
-                budget.CancelAfter(_analysisTimeout);
-
-                // WaitAsync as well: an analysis that ignores its token must not hold the run either.
-                coverage = await analyze(file, budget.Token).WaitAsync(budget.Token).ConfigureAwait(false);
-                state.Artifacts.Add(checksum);
-            }
-            catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                coverage = new ReportCoverage
-                {
-                    Status = "unavailable",
-                    Diagnostics = [$"Coverage analysis did not finish within {_analysisTimeout} and was stopped."],
-                };
-                Raun.Diagnostics.DebugTrace.Write("coverage-analysis-timeout", _analysisTimeout.ToString());
-            }
-            catch (Exception error)
-            {
-                coverage = new ReportCoverage { Status = "unavailable", Diagnostics = [error.Message] };
-                Raun.Diagnostics.DebugTrace.Write("coverage-analysis-failure", error.ToString());
-            }
-            state.Coverage = coverage;
-            if (state.Report is not null)
-            {
-                try
-                {
-                    await state.Report.SetCoverageAsync(coverage, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception error)
-                {
-                    Raun.Diagnostics.DebugTrace.Write("coverage-report-failure", error.ToString());
-                }
-            }
+            var checksum = await ChecksumAsync(file).ConfigureAwait(false);
+            if (checksum is not null && state.Artifacts.Contains(checksum)) { return; }
+            state.Coverage = await analysis.RunAsync(() => file, cancellationToken).ConfigureAwait(false);
+            state.IsDelivered = false;
+            if (checksum is not null && state.Coverage.Status != "unavailable") { state.Artifacts.Add(checksum); }
+            await DeliverAsync(state).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
     }
@@ -95,39 +53,58 @@ internal sealed class CoverageSessionCoordinator(
     }
 
     /// <summary>
-    /// Ends the run for coverage: waits for a delivery in progress, then tells every report that
-    /// asked for coverage and received none that none is coming. Without this such a report says
-    /// "waiting for coverage data" forever.
+    /// Ends the run for coverage: waits for a delivery in progress, tries again where the report could not be
+    /// written, and tells every report that asked for coverage and received none that none is coming. Without
+    /// this such a report says "waiting for coverage data" forever.
     /// </summary>
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Coverage enrichment is best effort and must preserve test results.")]
     public async Task CompleteAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            foreach (var state in _sessions.Values)
+            foreach (var state in _sessions.Values.Where(state => state.Report is not null))
             {
-                if (state.Report is null || state.Coverage is not null)
+                if (state.Coverage is null)
                 {
-                    continue;
+                    state.Coverage = BoundedAnalysis.Unavailable("No coverage data was received before the run ended.");
+                    if (!IsDeliveredElsewhere) { await analysis.WarnIfUnavailableAsync(state.Coverage).ConfigureAwait(false); }
                 }
-
-                state.Coverage = new ReportCoverage
+                if (await DeliverAsync(state).ConfigureAwait(false) is { } error)
                 {
-                    Status = "unavailable",
-                    Diagnostics = ["No coverage data was received before the run ended."],
-                };
-                try
-                {
-                    await state.Report.SetCoverageAsync(state.Coverage, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception error)
-                {
-                    Raun.Diagnostics.DebugTrace.Write("coverage-report-failure", error.ToString());
+                    await analysis.Console.WarnAsync("coverage could not be added to the HTML report, which still shows it as pending: " + error.Message).ConfigureAwait(false);
                 }
             }
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>Gives the report its coverage unless it has it. Returns what went wrong.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Coverage enrichment is best effort and must preserve test results.")]
+    private static async Task<Exception?> DeliverAsync(SessionState state)
+    {
+        if (state.IsDelivered || state.Report is null || state.Coverage is null) { return null; }
+        try
+        {
+            await state.Report.SetCoverageAsync(state.Coverage, CancellationToken.None).ConfigureAwait(false);
+            state.IsDelivered = true;
+            return null;
+        }
+        catch (Exception error)
+        {
+            Raun.Diagnostics.DebugTrace.Write("coverage-report-failure", error.ToString());
+            return error;
+        }
+    }
+
+    /// <summary>Null when the file cannot be read; the analysis then says why.</summary>
+    private static async Task<string?> ChecksumAsync(FileInfo file)
+    {
+        try
+        {
+            using var stream = file.OpenRead();
+            return Convert.ToHexString(await SHA256.HashDataAsync(stream).ConfigureAwait(false));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private SessionState State(string session)
@@ -146,6 +123,7 @@ internal sealed class CoverageSessionCoordinator(
     {
         public HtmlReportSink? Report { get; set; }
         public ReportCoverage? Coverage { get; set; }
+        public bool IsDelivered { get; set; }
         public HashSet<string> Artifacts { get; } = new(StringComparer.Ordinal);
     }
 }

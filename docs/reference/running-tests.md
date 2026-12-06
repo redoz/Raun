@@ -160,6 +160,11 @@ child processes or does not include that assembly.
 
 Register a compatible collector for the report's Coverage view.
 Use `--report-html --coverage --coverage-output-format xml`, or `--report-html --coverlet --coverlet-output-format json`.
+Without the format option the Microsoft collector writes a binary file, which Raun cannot read.
+When the run ends, Raun prints `analysing coverage...` and reads your solution. The host waits for that, for at most ten minutes.
+If the report ends up without branch coverage, the reason is printed as a warning and shown in the Coverage view.
+To see the full errors behind such a warning, set the environment variable `RAUN_NODE_DEBUG` to a file path, or to `stderr`.
+It also traces each test node Raun publishes, so a file is easier to read.
 On Linux and macOS, the Microsoft collector instruments assemblies in place by default. The test host controller
 has the test app and Raun loaded from those files, so it can crash with `BadImageFormatException` after the run.
 Set `EnableStaticManagedInstrumentation` to `false` and `EnableDynamicManagedInstrumentation` to `true` under

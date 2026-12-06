@@ -32,22 +32,27 @@ internal sealed class HostedProjectsHandoff : ITestHostEnvironmentVariableProvid
     public static string? FileNamedByController
         => Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } file ? file : null;
 
-    public static void Leave(string file, IReadOnlyList<string> projects)
+    /// <summary>Returns why the list could not be left, or null.</summary>
+    public static string? Leave(string file, IReadOnlyList<string> projects)
     {
         if (projects.Count == 0)
         {
-            return;
+            return null;
         }
 
-        try { File.WriteAllLines(file, projects); }
-        catch (IOException error) { NotHandedOver(error); }
-        catch (UnauthorizedAccessException error) { NotHandedOver(error); }
+        try
+        {
+            File.WriteAllLines(file, projects);
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return NotHandedOver(error); }
     }
 
-    public IReadOnlyList<string> Take() => Take(_file);
+    public IReadOnlyList<string> Take(out string? problem) => Take(_file, out problem);
 
-    internal static IReadOnlyList<string> Take(string file)
+    internal static IReadOnlyList<string> Take(string file, out string? problem)
     {
+        problem = null;
         try
         {
             if (!File.Exists(file))
@@ -56,16 +61,29 @@ internal sealed class HostedProjectsHandoff : ITestHostEnvironmentVariableProvid
             }
 
             var projects = File.ReadAllLines(file).Where(line => line.Length > 0).ToArray();
-            File.Delete(file);
+            Delete(file);
             return projects;
         }
-        catch (IOException error) { return NotHandedOver(error); }
-        catch (UnauthorizedAccessException error) { return NotHandedOver(error); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            problem = NotHandedOver(error);
+            return [];
+        }
     }
 
-    private static IReadOnlyList<string> NotHandedOver(Exception error)
+    // A temporary file left behind is no reason to lose the list that was read from it.
+    private static void Delete(string file)
+    {
+        try { File.Delete(file); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Raun.Diagnostics.DebugTrace.Write("coverage-handoff-cleanup", error.Message);
+        }
+    }
+
+    private static string NotHandedOver(Exception error)
     {
         Raun.Diagnostics.DebugTrace.Write("coverage-handoff-failure", error.ToString());
-        return [];
+        return "the projects this run hosted could not be passed on, so the report leaves them out: " + error.Message;
     }
 }

@@ -1,6 +1,4 @@
 using Microsoft.Testing.Platform.Builder;
-using Microsoft.Testing.Platform.Extensions.OutputDevice;
-using Microsoft.Testing.Platform.OutputDevice;
 using Microsoft.Testing.Platform.Services;
 using Raun.Reporting.Coverage;
 using Raun.Reporting.Html;
@@ -13,7 +11,7 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
     private readonly CoverageSessionCoordinator _coordinator;
     private readonly CoverageSourceProjects _hostedByThisProcess;
     private CoverletReportEnricher? _coverletReport;
-    private WarningScreen? _testHostScreen;
+    private readonly CoverageConsole _console = new();
     private readonly TraceCoverageResources _resources;
     private readonly bool _traceEnabled;
 
@@ -31,34 +29,30 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
         builder.TestHostControllers.AddEnvironmentVariableProvider(_ => hostedByTestHost);
 
         async Task<ReportCoverage> AnalyzeAsync(
-            FileInfo file, IReadOnlyCollection<string> hostedProjectFiles, WarningScreen? screen, CancellationToken token)
+            FileInfo file, IReadOnlyCollection<string> hostedProjectFiles, CoverageConsole console, CancellationToken token)
         {
-            if (sourceConfiguration.Error is { } error)
-            {
-                return new ReportCoverage { Status = "unavailable", Diagnostics = [error] };
-            }
+            if (sourceConfiguration.Error is { } error) { return BoundedAnalysis.Unavailable(error); }
 
             var analysis = await ClassifiedCoverageAnalyzer.AnalyzeWithWarningsAsync(
                 file.FullName, invocationDirectory, sourceConfiguration.Scope, factories, hostedProjectFiles, token).ConfigureAwait(false);
-            if (screen is not null)
+            foreach (var warning in analysis.Warnings)
             {
-                foreach (var warning in analysis.Warnings)
-                {
-                    await screen.Output.DisplayAsync(screen.Producer, new WarningMessageOutputDeviceData("Raun coverage: " + warning), token).ConfigureAwait(false);
-                }
+                await console.WarnAsync("coverage: " + warning).ConfigureAwait(false);
             }
 
             return analysis.Report;
         }
 
-        _coordinator = new CoverageSessionCoordinator((file, token) => AnalyzeAsync(file, _hostedByThisProcess.Paths, _testHostScreen, token));
+        _coordinator = new CoverageSessionCoordinator(
+            new BoundedAnalysis((file, token) => AnalyzeAsync(file, _hostedByThisProcess.Paths, _console, token), _console));
         builder.TestHost.AddDataConsumer(services =>
         {
             var options = services.GetCommandLineOptions();
             var enabled = options.IsOptionSet("report-html") && (options.IsOptionSet("coverage") || options.IsOptionSet("coverlet"));
             if (enabled) { sourceConfiguration.Initialize(services, invocationDirectory); }
+            _coordinator.IsDeliveredElsewhere = options.IsOptionSet("coverlet");
             var consumer = new CoverageArtifactConsumer(_coordinator, enabled);
-            _testHostScreen = WarningScreen.From(services, consumer);
+            _console.Connect(services, consumer);
             return consumer;
         });
 
@@ -67,15 +61,21 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
             var options = services.GetCommandLineOptions();
             var reportPath = options.IsOptionSet("coverlet") ? Raun.Mtp.HtmlReport.HtmlReportPath.Resolve(services) : null;
             if (reportPath is not null) { sourceConfiguration.Initialize(services, invocationDirectory); }
-            WarningScreen? controllerScreen = null;
+            var console = new CoverageConsole();
             var enricher = new CoverletReportEnricher(
                 () => (services.GetService(typeof(ITestCoverageResult)) as ITestCoverageResult)?.Reports ?? [], reportPath,
-                (file, token) => AnalyzeAsync(file, hostedByTestHost.Take(), controllerScreen, token));
-            controllerScreen = WarningScreen.From(services, enricher);
+                new BoundedAnalysis(async (file, token) =>
+                {
+                    var hosted = hostedByTestHost.Take(out var problem);
+                    if (problem is null) { return await AnalyzeAsync(file, hosted, console, token).ConfigureAwait(false); }
+                    await console.WarnAsync("coverage: " + problem).ConfigureAwait(false);
+                    var report = await AnalyzeAsync(file, hosted, console, token).ConfigureAwait(false);
+                    return report with { Diagnostics = [problem, .. report.Diagnostics] };
+                }, console));
+            console.Connect(services, enricher);
             return _coverletReport = enricher;
         });
     }
-
     public Task AttachReportAsync(string session, HtmlReportSink report) => _coordinator.AttachReportAsync(session, report);
 
     public IAsyncDisposable? BeginStatementCapture(HtmlReportSink report, bool requested) =>
@@ -85,7 +85,10 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
     {
         if (HostedProjectsHandoff.FileNamedByController is { } file)
         {
-            HostedProjectsHandoff.Leave(file, _hostedByThisProcess.Paths);
+            if (HostedProjectsHandoff.Leave(file, _hostedByThisProcess.Paths) is { } problem)
+            {
+                await _console.WarnAsync("coverage: " + problem).ConfigureAwait(false);
+            }
         }
 
         if (_coverletReport is not null) { await _coverletReport.EnrichAsync().ConfigureAwait(false); }
@@ -96,11 +99,5 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
     {
         _resources.Close();
         _coordinator.Dispose();
-    }
-
-    private sealed record WarningScreen(IOutputDevice Output, IOutputDeviceDataProducer Producer)
-    {
-        public static WarningScreen? From(IServiceProvider services, IOutputDeviceDataProducer producer)
-            => services.GetService(typeof(IOutputDevice)) is IOutputDevice output ? new WarningScreen(output, producer) : null;
     }
 }

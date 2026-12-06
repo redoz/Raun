@@ -3,7 +3,6 @@ using Microsoft.Testing.Platform.Extensions.Messages;
 using Microsoft.Testing.Platform.Extensions.OutputDevice;
 using Microsoft.Testing.Platform.Extensions.TestHostControllers;
 using Microsoft.Testing.Platform.Services;
-using Raun.Reporting.Coverage;
 using Raun.Reporting.Html;
 
 namespace Raun.Mtp.Coverage;
@@ -14,7 +13,7 @@ namespace Raun.Mtp.Coverage;
 internal sealed class CoverletReportEnricher(
     Func<IReadOnlyList<CoverageReportReference>> reports,
     string? reportPath,
-    Func<FileInfo, CancellationToken, Task<ReportCoverage>> analyze) : ITestHostProcessLifetimeHandler, IOutputDeviceDataProducer
+    BoundedAnalysis analysis) : ITestHostProcessLifetimeHandler, IOutputDeviceDataProducer
 {
     private DateTime? _previousReportWrite;
     public string Uid => "raun.mtp.coverletreport";
@@ -47,23 +46,17 @@ internal sealed class CoverletReportEnricher(
     {
         if (reportPath is null || !File.Exists(reportPath)
             || _previousReportWrite is { } previous && File.GetLastWriteTimeUtc(reportPath) <= previous) { return; }
-        ReportCoverage coverage;
+        var coverage = await analysis.RunAsync(() => SelectArtifact(reports()) is { } artifact
+            ? new FileInfo(artifact.Path)
+            : throw new InvalidOperationException("Coverlet published no JSON report artifact. Use --coverlet-output-format json."), cancellationToken).ConfigureAwait(false);
         try
         {
-            var artifact = SelectArtifact(reports());
-            coverage = artifact is null
-                ? new ReportCoverage { Status = "unavailable", Diagnostics = ["Coverlet published no JSON report artifact. Use --coverlet-output-format json."] }
-                : await analyze(new FileInfo(artifact.Path), cancellationToken).ConfigureAwait(false);
+            await HtmlReportSink.EnrichFileAsync(reportPath, coverage, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            Raun.Diagnostics.DebugTrace.Write("coverage-analysis-failure", error.ToString());
-            coverage = new ReportCoverage { Status = "unavailable", Diagnostics = [error.Message] };
+            Raun.Diagnostics.DebugTrace.Write("coverage-report-failure", error.ToString());
+            await analysis.Console.WarnAsync($"coverage could not be added to the HTML report '{reportPath}': {error.Message}").ConfigureAwait(false);
         }
-        try
-        {
-            await HtmlReportSink.EnrichFileAsync(reportPath, coverage, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) { Raun.Diagnostics.DebugTrace.Write("coverage-report-failure", error.ToString()); }
     }
 }
