@@ -94,8 +94,9 @@ public static partial class PackageContents
 
     /// <summary>
     /// A Raun package depends on another Raun package at exactly its own version (<c>[x]</c>). They
-    /// are built together and use each other's internals, so an open range would let a consumer mix
-    /// versions that restore and compile and then fail at run time. Returns what it checked.
+    /// are built and tested as a set, and the members they call on each other may change in any
+    /// release, so an open range would let a consumer mix versions that restore and compile and then
+    /// fail at run time. Returns what it checked.
     /// </summary>
     public static IReadOnlyList<string> VerifyRaunDependenciesAreExact(string feed)
     {

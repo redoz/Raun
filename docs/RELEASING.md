@@ -240,8 +240,8 @@ Rules:
   - `StepMessage`, `StepMessagePart` and `StepMessageBuilder`.
   - `ResourceAction.FromGenerated`, `ResourceKey`, `ResourceIdentity`, `ResourceMapping` and
     `IResourceMappingManifest`.
-  - The `ResourceContext` verbs, which the emitter names by string: `Read`, `Load`, `Create`,
-    `Edit`, `Delete`, `Reference`, `Consume`.
+  - The `ResourceContext` members, which the emitter names by string: `Create`, `Read`, `Update`,
+    `Delete`, `Apply`, `Link`.
   - The operation names `Setup` and `Teardown`, and the phase string `Setup`.
   - The `ScenarioContext` title-capture helpers for stack-bound arguments.
 - The generator emits the Microsoft.Testing.Platform entry point only when
