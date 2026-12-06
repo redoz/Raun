@@ -123,6 +123,16 @@ public sealed class CoverageDeliveryTests : IDisposable
     }
 
     [Fact]
+    public void An_empty_coverage_file_is_not_taken_for_another_format()
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("<results />"));
+        var error = Assert.Throws<InvalidDataException>(() => MicrosoftCoverageXmlReader.Read(stream));
+        Assert.StartsWith("The collector measured nothing.", error.Message, StringComparison.Ordinal);
+        Assert.Equal(OperatingSystem.IsWindows(), MicrosoftCoverageXmlReader.NothingMeasured(new string('x', 190)).Contains("too long", StringComparison.Ordinal));
+        Assert.DoesNotContain("too long", MicrosoftCoverageXmlReader.NothingMeasured("short"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_document_without_a_checksum_costs_only_its_own_ranges()
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""

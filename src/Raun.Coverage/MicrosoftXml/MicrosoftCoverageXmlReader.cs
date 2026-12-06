@@ -14,10 +14,11 @@ internal static class MicrosoftCoverageXmlReader
         if (!StartsAsXml(stream)) { throw new InvalidDataException("The coverage file is not XML; it is probably the binary .coverage format." + UseXml); }
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         var document = XDocument.Load(reader);
-        if (document.Root?.Name != "results" || document.Root.Element("modules") is not { } modules)
+        if (document.Root?.Name != "results")
         {
             throw new InvalidDataException("The coverage file is XML of another format, such as Cobertura." + UseXml);
         }
+        if (document.Root.Element("modules") is not { } modules) { throw new InvalidDataException(NothingMeasured(AppContext.BaseDirectory)); }
         var result = new List<CoverageModule>();
         var diagnostics = new List<string>();
         foreach (var module in modules.Elements("module"))
@@ -50,6 +51,13 @@ internal static class MicrosoftCoverageXmlReader
         }
         return new CoverageObservations(result) { Diagnostics = diagnostics };
     }
+
+    // The collector's native profiler cannot be loaded from a path of 260 characters or more, and the collector then
+    // writes an empty file without a word. Its longest file is about 70 characters below the output directory.
+    internal static string NothingMeasured(string outputDirectory) => "The collector measured nothing."
+        + (OperatingSystem.IsWindows() && outputDirectory.Length >= 185
+            ? $" The path of the test output is probably too long for it ({outputDirectory.Length} characters): {outputDirectory}. Move the code to a shorter path."
+            : " Check that the coverage settings include the assemblies you want to measure.");
 
     // The collector writes a binary file unless it is told otherwise, and an XML parser's complaint about one
     // says nothing about what to do.
