@@ -172,20 +172,37 @@ In a custom entry point, `builder.UseTraceCoverage()` enables this mode whenever
 The [Aspire example](../../samples/AspireAppointments/README.md#coverage-and-traces) shows how to include
 owned service processes. Hover over a statement in the Coverage source pane for the tests and steps that hit it.
 Combine trace coverage with a branch collector to keep the classified scope tree and branch filters.
-For eligible ternary returns, the trace build probes the condition and each selected return separately,
+
+An instrumented assembly is for tests only. `dotnet publish` and `dotnet pack` refuse it with `RAUNCOV003`.
+For a test image that should be instrumented, set `<RaunAllowInstrumentedOutput>true</RaunAllowInstrumentedOutput>`
+in the configuration that publishes it.
+
+### Branch probes (experimental)
+
+Statement hits do not say which path a `?:`, `??`, `&&` or an `if` without an `else` took. To measure that too, add
+`<RaunBranchProbes>true</RaunBranchProbes>` next to `<Instrument>TestCoverage</Instrument>`. It is off by default.
+The build then compiles a rewritten copy of your source with probes on the paths. Your files do not change.
+Without it, the report shows "can't tell" for paths that only a probe can separate.
+
+Code that cannot safely be rewritten gets no probes. That includes every file with a `[Scenario]` method, generated
+files, and methods that call source-generated code. Warning `RAUNCOV002` names a file that would not have compiled with
+probes; it is compiled unchanged. The probes need C# 10. `RAUNCOV001` means the rewriting tool could not run: it needs the
+.NET 10 runtime or later.
+
+For eligible ternary returns, the build probes the condition and each selected return separately,
 including awaited results and null arms. Hover over the arm itself to see which tests selected it.
-For an `if` without an `else`, a trace build emits probes on both exits from the condition; the Microsoft XML report can
+For an `if` without an `else`, it emits probes on both exits from the condition; the Microsoft XML report can
 therefore distinguish taking the body from bypassing it. Reference-valued `return value ?? fallback` expressions
 can also be measured separately on the non-null and fallback paths.
 For a reference-valued local initializer `var x = value ?? throw ...`, the source viewer shows the successful
 non-null path on `??` and the failure path on `throw ...`. This also works when the value is awaited.
-For built-in boolean `&&` and `||`, trace builds can record two distinct operator paths: **entered the right operand**
+For built-in boolean `&&` and `||`, it can record two distinct operator paths: **entered the right operand**
 and **bypassed it**. A throw from the left operand takes neither path. This applies to supported conditions and
 statement expressions independently of their final result; expression trees and overloaded operators are left alone.
 Switch expressions in an expression-bodied method or a `return` statement can also have separate arm probes.
 For example, in `value switch { > 0 when enabled => 1, > 0 => 2, _ => 3 }`, evaluating `enabled` does not count
 as selecting the first arm. The probe records the selected result, including an arm that throws.
-The trace build currently handles switches ending in an unguarded `_` whose non-throwing arms already have the
+It currently handles switches ending in an unguarded `_` whose non-throwing arms already have the
 method's return type. Switches in assignments or arguments are not rewritten.
 Ordinary statement hits (including a hit on an `if` condition or `switch` expression) do not by themselves establish which outcome ran.
 
