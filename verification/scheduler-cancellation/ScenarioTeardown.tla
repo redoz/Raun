@@ -110,14 +110,23 @@ ReadsTimedOut ==
     /\ LoopUnchanged
     /\ UNCHANGED <<dependent, cancelledRead, next, nextCanceled, nextResult, phase, registered, snapshot, cleanedUp>>
 
-\* 1. Resolve skips. Cancelled: skip once nothing is running. Otherwise a failed or skipped
-\* dependency skips it.
+\* A failed or skipped dependency skips step 1, whatever stopped the scenario.
+DependencySkips == dependent /\ reported \notin {"none", "Passed"}
+
+\* 1. Resolve skips. Cancelled: skip once nothing is running. A scenario deadline that step 0 did not
+\* fail for (deadlineAnswered is false) skips nothing yet: a failed dependency still skips step 1 as
+\* such, and otherwise AnswerForTheDeadlineAsync fails it as the step that would have run next.
+\* Otherwise a failed or skipped dependency skips it.
 Skips ==
     /\ loop = "skips"
     /\ loop' = "launch"
     /\ IF next = "pending" /\ cancelledRead /\ ~Running0
-       THEN next' = "reported" /\ nextResult' = IF timedOutRead THEN "SkippedTimedOut" ELSE "SkippedCanceled"
-       ELSE IF next = "pending" /\ ~cancelledRead /\ dependent /\ reported \notin {"none", "Passed"}
+       THEN /\ next' = "reported"
+            /\ nextResult' = IF ~timedOutRead THEN "SkippedCanceled"
+                             ELSE IF reported = "ScenarioTimeout" THEN "SkippedTimedOut"
+                             ELSE IF DependencySkips THEN "SkippedDependency"
+                             ELSE "ScenarioTimeout"
+       ELSE IF next = "pending" /\ ~cancelledRead /\ DependencySkips
        THEN next' = "reported" /\ nextResult' = "SkippedDependency"
        ELSE UNCHANGED <<next, nextResult>>
     /\ LoopUnchanged
@@ -215,5 +224,9 @@ EveryStepHasAResult == phase = "returned" => reported # "none" /\ next = "report
 SkipNamesTheCause ==
     /\ nextResult = "SkippedTimedOut" => scen.timedOut
     /\ nextResult = "SkippedCanceled" /\ next = "reported" => ~scen.timedOut
+
+\* A deadline that kept a step from running leaves a failed step behind, so the run is not green.
+DeadlineFailsAStep ==
+    phase = "returned" /\ nextResult = "SkippedTimedOut" => "ScenarioTimeout" \in {reported, nextResult}
 
 =============================================================================

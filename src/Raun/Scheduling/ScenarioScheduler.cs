@@ -135,6 +135,10 @@ public sealed class ScenarioScheduler
         if (cancellationToken.IsCancellationRequested) scenarioWatch.RequestCancellation();
         var scenarioToken = timeoutCts.Token;
         var timedOut = false;
+
+        // Whether a step people can see has failed for the scenario deadline. One has to: every
+        // other step left is skipped, and a run of passes and skips is a green run.
+        var deadlineAnswered = false;
         var launchedAt = new DateTimeOffset[count];
 
         var pending = new HashSet<int>(Enumerable.Range(0, count));
@@ -331,13 +335,18 @@ public sealed class ScenarioScheduler
                 timedOut |= scenarioWatch.TimedOut; // read after: a timeout is marked before it cancels
                 var progressed = false;
 
+                // The deadline passed and no step has failed for it. What is already decided (the
+                // arm not taken, the dependents of a failure, a merge) is still resolved below, so
+                // that what is left is what would have run.
+                var deadlineOpen = cancelled && timedOut && !deadlineAnswered;
+
                 // 1. Resolve skips: cancellation, or all dependencies terminal with at least one bad.
                 foreach (var i in pending.ToArray())
                 {
-                    if (cancelled)
+                    // Capture cancelled-step evidence once, after in-flight producers have drained.
+                    if (cancelled && running.Count > 0) { continue; }
+                    if (cancelled && !deadlineOpen)
                     {
-                        // Capture cancelled-step evidence once, after in-flight producers have drained.
-                        if (running.Count > 0) { continue; }
                         await ApplyTerminalAsync(
                             i, StepStatus.Skipped, timedOut ? TimedOutSkipReason : CanceledSkipReason).ConfigureAwait(false);
                         progressed = true;
@@ -474,6 +483,12 @@ public sealed class ScenarioScheduler
                             progressed = true;
                         }
                     }
+                }
+
+                if (deadlineOpen && running.Count == 0 && !progressed && pending.Count > 0)
+                {
+                    await AnswerForTheDeadlineAsync().ConfigureAwait(false);
+                    progressed = true;
                 }
 
                 // 2. Launch ready nodes (all dependencies passed), bounded by capacity.
@@ -624,6 +639,15 @@ public sealed class ScenarioScheduler
             if (scenarioWatch.TimedOut && outcome.Canceled && !outcome.StepTimedOut)
             {
                 timedOut = true;
+                if (nodes[i].IsSynthetic)
+                {
+                    // Reporters hide plumbing, so it cannot answer for the deadline: it is pending
+                    // again, for the steps behind it to be judged as if it had not started.
+                    status[i] = StepStatus.Pending;
+                    pending.Add(i);
+                    return;
+                }
+
                 await ApplyTimedOutAsync(i, scenarioTimeout!.Value).ConfigureAwait(false);
                 return;
             }
@@ -696,6 +720,7 @@ public sealed class ScenarioScheduler
             var context = stepContexts?[i];
             var name = titleMessage.Text;
             status[i] = StepStatus.Failed;
+            deadlineAnswered = true;
 
             var startedAt = _simulatedTime ? scenarioStart + simStartOffset![i] : launchedAt[i];
             var duration = _simulatedTime ? TimeSpan.Zero : _timeProvider.GetUtcNow() - startedAt;
@@ -730,7 +755,25 @@ public sealed class ScenarioScheduler
             }
         }
 
-        async Task ApplyTerminalAsync(int i, StepStatus terminal, string reason)
+        // The scenario deadline passed with nothing running. The step that would have run next
+        // fails for it. With only plumbing left every step ran, and the scenario made it in time.
+        async Task AnswerForTheDeadlineAsync()
+        {
+            deadlineAnswered = true;
+            foreach (var i in pending.Where(i => !nodes[i].IsSynthetic).Order())
+            {
+                var waitsForAnother = ScenarioGraph.Closure(nodes, [i])
+                    .Any(before => before != i && !nodes[before].IsSynthetic && pending.Contains(before));
+                if (!waitsForAnother)
+                {
+                    await ApplyTerminalAsync(i, StepStatus.Failed, reason: null).ConfigureAwait(false);
+                    return;
+                }
+            }
+        }
+
+        // Ends a node that never ran. Without a reason it is the step that fails for the deadline.
+        async Task ApplyTerminalAsync(int i, StepStatus terminal, string? reason)
         {
             pending.Remove(i);
             status[i] = terminal;
@@ -740,7 +783,7 @@ public sealed class ScenarioScheduler
 
             // A not-taken branch never started, so no observer sees it start — that is what lets a
             // reporter leave the node in its discovered state instead of stranding it "in progress".
-            if (observer is not null && terminal != StepStatus.NotTaken)
+            if (observer is not null && terminal != StepStatus.NotTaken && !serialized!.IsOpen(i))
             {
                 await observer.OnStepStartingAsync(
                     new StepContext { Node = node, DisplayName = name })
@@ -763,6 +806,10 @@ public sealed class ScenarioScheduler
                 Status = terminal,
                 StartedAt = startedAt,
                 SkipReason = reason,
+                TimedOut = terminal == StepStatus.Failed,
+                Exception = terminal == StepStatus.Failed
+                    ? new TimeoutException($"Scenario '{definition.DisplayName}' exceeded its timeout of {scenarioTimeout} before step '{name}' started.")
+                    : null,
                 NoteMessages = StepNotes.FormatMessages(node, messageFormatting, inputs),
             };
 
@@ -777,7 +824,7 @@ public sealed class ScenarioScheduler
                         ["step"] = name,
                         [RaunTelemetry.Attributes.Step] = node.StepId,
                         ["status"] = terminal.ToString(),
-                        ["reason"] = reason,
+                        ["reason"] = reason ?? result.Exception?.Message,
                     }));
             }
 

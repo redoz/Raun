@@ -20,6 +20,7 @@ description: Model-check how Raun's scheduler decides why a running step stopped
 | `EveryCleanupRuns` | `RunAsync` returns only after every cleanup that a body registered has run. | A resource leaks past the scenario, and a later scenario finds it. |
 | `EveryStepHasAResult` | When `RunAsync` returns, every step has a result. | The report shows a step with no outcome. |
 | `SkipNamesTheCause` | A step skipped because the scenario stopped says "scenario timed out" only when the scenario timed out, and "scenario canceled" only when it did not. | The report blames the host for the suite's own timeout, or the suite for the host's cancellation. |
+| `DeadlineFailsAStep` | When the scenario deadline skips a step, another step failed for that deadline. | The scenario ran out of time between two steps, and the run is green. |
 
 `ScenarioTeardown` checks the first two rules again over its larger model.
 
@@ -38,7 +39,7 @@ The model covers this code. If your diff changes any of it, run the check.
 | `ScenarioScheduler.RunNodeAsync`: `operationWatch.CompleteAsync` in the inner `finally`, the checks after the body returns, and the `catch (OperationCanceledException) when (...)` filter | `BodyReturns`, `BodyThrowsOnCancel`, `Classify` |
 | `ScenarioScheduler.ApplyFinishedAsync`: `scenarioWatch.TimedOut && outcome.Canceled && !outcome.StepTimedOut` | `Apply`, `Applied0`, `NextApplied` |
 | `ScenarioScheduler.ScheduleAsync`: `var cancelled = scenarioToken.IsCancellationRequested`, then `timedOut \|= scenarioWatch.TimedOut` | `ReadsCancelled`, `ReadsTimedOut` |
-| `ScheduleAsync` step 1, the skips: when cancelled, only once `running.Count == 0`, with `TimedOutSkipReason` or `CanceledSkipReason`; otherwise a failed or skipped dependency | `Skips` |
+| `ScheduleAsync` step 1, the skips: when cancelled, only once `running.Count == 0`, with `TimedOutSkipReason` or `CanceledSkipReason`; otherwise a failed or skipped dependency. `deadlineOpen` and `AnswerForTheDeadlineAsync`: a deadline no step failed for yet fails the step that would have run next | `Skips`, `DependencySkips` |
 | `ScheduleAsync` step 2, the launch under `if (!cancelled)`, and the launched step's run | `Launches`, `NextRuns` |
 | `ScheduleAsync` step 3: with nothing running, go round again or leave the loop; otherwise `Task.WhenAny(running.Keys)` | `NothingToWaitFor`, `ReadsCancelled`, `Applied0`, `NextApplied` |
 | `ScenarioContext.OnTeardown` called from a running body | `Registers` |
@@ -70,6 +71,7 @@ HOLDS  ScenarioTeardown TeardownWaitsForBodies (317210 distinct states found)
 HOLDS  ScenarioTeardown EveryCleanupRuns (317210 distinct states found)
 HOLDS  ScenarioTeardown EveryStepHasAResult (317210 distinct states found)
 HOLDS  ScenarioTeardown SkipNamesTheCause (317210 distinct states found)
+HOLDS  ScenarioTeardown DeadlineFailsAStep (317210 distinct states found)
 ```
 
 `NeverFailedForCancellation` broke on the code before `3738035a`. The CI flake in `StepClassTests.A_cancelled_scenario_still_disposes_its_world` was that break. CI printed `Assert.Null() Failure ... TaskCanceledException ... at Clinic.AppointmentActions.Hangs`. The path:
@@ -103,12 +105,14 @@ Each rule was seen to break:
 - `SkipNamesTheCause` breaks when the loop reads `scenarioWatch.TimedOut` before `scenarioToken.IsCancellationRequested`. In `ScenarioTeardown`, run `ReadsTimedOut` before `ReadsCancelled`. TLC finds a pass that reads "not timed out". Then the scenario times out, the pass reads "cancelled", and step 1 is skipped as "scenario canceled".
 - `TeardownWaitsForBodies` and `EveryStepHasAResult` break when the loop ends while a step still runs. In `ReadsCancelled`, drop `Running0` from the condition that keeps the loop going. TLC finds step 1 finishing first and teardown starting while step 0's body runs.
 - `EveryCleanupRuns` breaks when, on top of that, `watchdog.Dispose()` does not wait for running operations. Also drop `step.completed` from `WatchdogDisposed`. TLC finds the body registering its cleanup after teardown read the teardown log.
+- `DeadlineFailsAStep` breaks when a deadline that passes between two steps only skips what is left. In `Skips`, use `TRUE` for `reported = "ScenarioTimeout"`.
 
 After a change to a model, repeat one of these breaks in a scratch copy, so that you know the rule can still fail.
 
 ## What it does not cover
 
 - One scenario and two steps. Only step 0 has its own timeout and goes through the watchdog's pass in detail. Step 1's run is one action: it is cancelled at once if the scenario was cancelling when it launched, and it passes otherwise.
+- Plumbing nodes (`IsSynthetic`), which cannot answer for a scenario deadline. `ScenarioTimeoutTests` covers them.
 - A fault of the scheduler itself, which goes to `AbandonAsync`, and the stall guard in `ScheduleAsync`.
 - Inside `TeardownRunner`: cleanup order, each cleanup's own watchdog and deadline, and the `Run.OnSuccess` and `Run.Never` policies. The model has one required cleanup. `SchedulerGraphPropertyTests` checks cleanup order on generated graphs.
 - The cancellation grace, and the host termination when a body does not stop within it.

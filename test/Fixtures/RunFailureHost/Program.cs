@@ -20,6 +20,11 @@ internal static class Program
                 ScenarioRegistry.ContractVersion + 1, "Stale.Library.Scenario", static () => throw new InvalidOperationException("stale code ran"));
         }
 
+        if (Environment.GetEnvironmentVariable("RAUN_FIXTURE_CASE") is { Length: > 0 } outcomeCase)
+        {
+            OutcomeCases.Register(outcomeCase);
+        }
+
         return await RaunTestApplication.RunAsync(args, services: services).ConfigureAwait(false);
     }
 }

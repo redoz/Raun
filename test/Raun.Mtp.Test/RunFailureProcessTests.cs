@@ -47,7 +47,19 @@ public class RunFailureProcessTests
         Assert.DoesNotContain("stale code ran", all, StringComparison.Ordinal);
     }
 
-    private static async Task<(int ExitCode, string Output, string Error)> RunAsync(bool staleContract = false)
+    [Fact]
+    public async Task A_scenario_deadline_that_passes_between_steps_fails_the_real_host()
+    {
+        var result = await RunAsync(outcomeCase: "between-steps-timeout");
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("the step the deadline caught", result.Output, StringComparison.Ordinal);
+        Assert.Contains("exceeded its timeout of 00:00:02", result.Output, StringComparison.Ordinal);
+        Assert.Contains("succeeded: 1", result.Output, StringComparison.Ordinal);
+        Assert.Contains("failed: 1", result.Output, StringComparison.Ordinal);
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunAsync(bool staleContract = false, string? outcomeCase = null)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Raun.slnx"))) root = root.Parent;
@@ -62,6 +74,13 @@ public class RunFailureProcessTests
         start.ArgumentList.Add("--no-ansi");
         start.ArgumentList.Add("--results-directory");
         start.ArgumentList.Add(Path.Combine(Path.GetTempPath(), "raun-run-failure-host", Guid.NewGuid().ToString("N")));
+
+        if (outcomeCase is not null)
+        {
+            start.ArgumentList.Add("--treenode-filter");
+            start.ArgumentList.Add("/*/*/OutcomeCases/**");
+            start.Environment["RAUN_FIXTURE_CASE"] = outcomeCase;
+        }
 
         // The platform localizes its output; the assertions read the English text.
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";

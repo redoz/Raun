@@ -274,6 +274,7 @@ Every scenario has a `Teardown` node. Cleanup runs in reverse dependency order; 
 Required cleanup still runs after failure, cancellation, or timeout.
 
 Set limits in milliseconds: `[Scenario("booking", Timeout = 30000)]` or `[StepName("When booking", TimeoutMs = 5000)]`.
+When a scenario runs out of time between two steps, the step that would have run next fails.
 A timeout requests cancellation and allows **60 seconds of grace** for the operation to stop. During grace,
 Raun retains its services and resource ownership and waits before cleanup. Work that stops during grace
 still reports the original timeout failure. Host cancellation uses the same grace period. Raun reports
