@@ -13,6 +13,7 @@
   <PropertyGroup Condition="'$(Configuration)' == 'TraceCoverage'">
     <DefineConstants>$(DefineConstants);TRACE_COVERAGE</DefineConstants>
     <Instrument>TestCoverage</Instrument>
+    <RaunBranchProbes>true</RaunBranchProbes>
   </PropertyGroup>
 
   <ItemGroup>

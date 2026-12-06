@@ -1,21 +1,72 @@
 <Project>
-  <Target Name="RaunInstrumentCoverageBranches" BeforeTargets="CoreCompile"
-          Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(Instrument)' == 'TestCoverage' and '$(DesignTimeBuild)' != 'true'">
+  <!--
+    Instrument=TestCoverage has the compiler record statements from unmodified source.
+    RaunBranchProbes=true (experimental, off by default) also rewrites a copy of the source, so that the
+    paths of a branch can be told apart.
+  -->
+  <PropertyGroup>
+    <_RaunInstrumentationTool Condition="'$(_RaunInstrumentationTool)' == ''">$(MSBuildThisFileDirectory)tools/Raun.Coverage.Instrumentation.dll</_RaunInstrumentationTool>
+    <!-- A file without branch probes is missing measurements, not broken. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);RAUNCOV002</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <!-- The SDK does not recompile when only Instrument changes. Without this, a build with
+       -p:Instrument=TestCoverage followed by a plain one would keep the instrumented assembly. -->
+  <ItemGroup>
+    <CoreCompileCache Include="Instrument=$(Instrument)" />
+    <CoreCompileCache Include="RaunBranchProbes=$(RaunBranchProbes)" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(Instrument)' == 'TestCoverage' and '$(RaunBranchProbes)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <_RaunRewriteBranches>true</_RaunRewriteBranches>
+  </PropertyGroup>
+
+  <!-- Always runs. The file changes only with its contents, so it stands for the source list, the options and the references. -->
+  <Target Name="_RaunDescribeBranchInputs" Condition="'$(_RaunRewriteBranches)' == 'true'">
     <PropertyGroup>
-      <_BranchDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'RaunBranches'))</_BranchDir>
-      <_RaunInstrumentationTool Condition="'$(_RaunInstrumentationTool)' == ''">$(MSBuildThisFileDirectory)tools/Raun.Coverage.Instrumentation.dll</_RaunInstrumentationTool>
+      <_RaunBranchDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'RaunBranches'))</_RaunBranchDir>
+      <_RaunDotnetName>dotnet</_RaunDotnetName>
+      <_RaunDotnetName Condition="$([MSBuild]::IsOSPlatform('Windows'))">dotnet.exe</_RaunDotnetName>
+      <!-- The host that runs the build. Visual Studio does not always set DOTNET_HOST_PATH. -->
+      <_RaunDotnet>$(DOTNET_HOST_PATH)</_RaunDotnet>
+      <_RaunDotnet Condition="'$(_RaunDotnet)' == '' and Exists('$(NetCoreRoot)$(_RaunDotnetName)')">$(NetCoreRoot)$(_RaunDotnetName)</_RaunDotnet>
+      <_RaunDotnet Condition="'$(_RaunDotnet)' == ''">dotnet</_RaunDotnet>
     </PropertyGroup>
-    <MakeDir Directories="$(_BranchDir)" />
-    <WriteLinesToFile File="$(_BranchDir)sources" Lines="@(Compile->'%(FullPath)')" Overwrite="true" />
-    <WriteLinesToFile File="$(_BranchDir)references" Lines="@(ReferencePathWithRefAssemblies->'%(FullPath)')" Overwrite="true" />
-    <WriteLinesToFile File="$(_BranchDir)defines" Lines="$(DefineConstants)" Overwrite="true" />
-    <Exec Command="dotnet &quot;$(_RaunInstrumentationTool)&quot; &quot;$([System.IO.Path]::Combine('$(_BranchDir)', '.'))&quot;" />
-    <ReadLinesFromFile File="$(_BranchDir)originals"><Output TaskParameter="Lines" ItemName="_BranchOriginal" /></ReadLinesFromFile>
-    <ReadLinesFromFile File="$(_BranchDir)replacements"><Output TaskParameter="Lines" ItemName="_BranchReplacement" /></ReadLinesFromFile>
     <ItemGroup>
-      <Compile Remove="@(_BranchOriginal)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
-      <Compile Include="@(_BranchReplacement)" />
-      <FileWrites Include="$(_BranchDir)*" />
+      <_RaunBranchInput Remove="@(_RaunBranchInput)" />
+      <_RaunBranchInput Include="assembly=$(AssemblyName)" />
+      <_RaunBranchInput Include="outputtype=$(OutputType)" />
+      <_RaunBranchInput Include="langversion=$(LangVersion)" />
+      <_RaunBranchInput Include="nullable=$(Nullable)" />
+      <_RaunBranchInput Include="define=$([MSBuild]::Escape('$(DefineConstants)'))" />
+      <_RaunBranchInput Include="@(Compile->'source=%(FullPath)')" />
+      <_RaunBranchInput Include="@(ReferencePathWithRefAssemblies->'reference=%(Aliases)|%(FullPath)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(_RaunBranchDir)" />
+    <WriteLinesToFile File="$(_RaunBranchDir)inputs" Lines="@(_RaunBranchInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="_RaunRewriteBranchSources" Condition="'$(_RaunRewriteBranches)' == 'true'" DependsOnTargets="_RaunDescribeBranchInputs"
+          Inputs="$(_RaunBranchDir)inputs;@(Compile->'%(FullPath)');@(ReferencePathWithRefAssemblies->'%(FullPath)');$(_RaunInstrumentationTool)"
+          Outputs="$(_RaunBranchDir)stamp">
+    <Exec Command="&quot;$(_RaunDotnet)&quot; &quot;$(_RaunInstrumentationTool)&quot; &quot;$([System.IO.Path]::Combine('$(_RaunBranchDir)', '.'))&quot;"
+          IgnoreExitCode="true" StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_RaunInstrumentationExitCode" />
+    </Exec>
+    <Error Condition="'$(_RaunInstrumentationExitCode)' != '0'" Code="RAUNCOV001"
+           Text="Raun could not add branch probes to $(MSBuildProjectName): its instrumentation tool exited with code $(_RaunInstrumentationExitCode), and its output is above. The tool needs the .NET 10 runtime or later, started by '$(_RaunDotnet)'. Remove RaunBranchProbes to build with statement coverage only." />
+  </Target>
+
+  <!-- Always runs: the compiler needs the replaced items even when the rewritten files are up to date. -->
+  <Target Name="RaunUseBranchSources" BeforeTargets="CoreCompile" Condition="'$(_RaunRewriteBranches)' == 'true'" DependsOnTargets="_RaunRewriteBranchSources">
+    <ReadLinesFromFile File="$(_RaunBranchDir)originals"><Output TaskParameter="Lines" ItemName="_RaunBranchOriginal" /></ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_RaunBranchDir)replacements"><Output TaskParameter="Lines" ItemName="_RaunBranchReplacement" /></ReadLinesFromFile>
+    <ItemGroup>
+      <Compile Remove="@(_RaunBranchOriginal)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <Compile Include="@(_RaunBranchReplacement)" />
+      <!-- A file can lose its replacement without any remaining input being newer. -->
+      <CustomAdditionalCompileInputs Include="$(_RaunBranchDir)originals;$(_RaunBranchDir)replacements" />
+      <FileWrites Include="$(_RaunBranchDir)**" />
     </ItemGroup>
   </Target>
 </Project>

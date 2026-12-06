@@ -9,6 +9,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'TraceCoverage' or '$(Configuration)' == 'TraceCoverageImage'">
     <Instrument>TestCoverage</Instrument>
+    <RaunBranchProbes>true</RaunBranchProbes>
     <PathMap Condition="'$(Configuration)' == 'TraceCoverageImage'">$(MSBuildProjectDirectory)=/app</PathMap>
   </PropertyGroup>
   <ItemGroup>
