@@ -16,10 +16,12 @@ public sealed class CoverageEnvironmentProbeTests
         Assert.Equal(Environment.Version.Major, sdk.Major);
         using var workspace = MSBuildWorkspace.Create();
         var solution = await workspace.OpenSolutionAsync(Path.Combine(root, "Raun.slnx"), cancellationToken: TestContext.Current.CancellationToken);
-        var api = Assert.Single(solution.Projects, p => p.Name == "AspireAppointments.Api");
-        var compilation = await api.GetCompilationAsync(TestContext.Current.CancellationToken);
+        // A project this one references, so restoring this test project alone restores it too. Its net10.0
+        // build loads on every SDK the two test runtimes can host.
+        var project = Assert.Single(solution.Projects, p => p.Name == "Raun.Coverage(net10.0)");
+        var compilation = await project.GetCompilationAsync(TestContext.Current.CancellationToken);
         Assert.NotNull(compilation);
-        Assert.Contains(api.Documents, d => d.Name == "Program.cs");
+        Assert.Contains(project.Documents, d => d.Name == "SolutionLocator.cs");
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
         Assert.Equal(sdk, WorkspaceSdk.EnsureRegistered(root));
     }
