@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Raun.Generator.Lowering;
 using Xunit;
 
 namespace Raun.Generator.Test;
@@ -100,6 +102,32 @@ public class IncrementalCachingTests
         Assert.Equal(2, hints.Count(h => h.StartsWith("RaunScenario.", StringComparison.Ordinal)));
         Assert.Single(reasons, IncrementalStepRunReason.Modified);
         Assert.True(reasons.Count(r => r == IncrementalStepRunReason.Cached) >= 3, string.Join(", ", reasons));
+    }
+
+    [Fact]
+    public void What_a_step_declares_is_read_once_per_compilation()
+    {
+        // Lowering runs for every scenario on every edit, and most calls are of the same few steps.
+        const string Steps = """
+            #nullable enable
+            public sealed class G : Raun.Given
+            {
+                [Raun.StepName("show {value}")] public System.Threading.Tasks.Task Show<T>(T value) => System.Threading.Tasks.Task.CompletedTask;
+                public void Calls() { Show<string>(""); Show<string>("a"); Show<string?>(null); }
+            }
+            """;
+        var compilation = GeneratorHarness.CompilationFor(Steps, new CSharpParseOptions(LanguageVersion.Preview));
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var facts = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Select(call => model.GetSymbolInfo(call).Symbol).OfType<IMethodSymbol>().Where(method => method.Name == "Show")
+            .Select(method => StepFacts.Of(method, compilation))
+            .ToList();
+
+        Assert.Equal(3, facts.Count);
+        Assert.Same(facts[0], facts[1]);
+        // Its parameter is a string?, and the generated title has to say so.
+        Assert.NotSame(facts[0], facts[2]);
     }
 
     private static string Dsl(string sampleName) => sampleName switch

@@ -10,6 +10,9 @@ Steps are public instance methods on classes derived from `Given`, `When`, `Then
 Use the generic forms to access a typed `World`; both forms provide `Context`.
 Use any assertion library. Put retries and polling inside steps.
 
+Generated code names your scenario classes, worlds, and step classes, so they must be at least `internal`:
+not private, protected, or `file`. Scenario classes and methods cannot be generic.
+
 World-independent steps can also run in a suite with a world. A step that declares a world type must
 match the suite's world. Existing generic forms using `NoWorld` remain supported.
 
