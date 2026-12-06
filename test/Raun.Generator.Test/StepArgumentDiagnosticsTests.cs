@@ -36,6 +36,32 @@ public class StepArgumentDiagnosticsTests
         Assert.DoesNotContain("RefusedScenarios", GeneratorHarness.Run(source).GeneratedSource, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("await Then.Equal(setup.Pick(1), null);", "Pick", "another method of the same name would be called instead")]
+    [InlineData("await Then.Equal(number.Raise(), null);", "number", "must not change a step's result")]
+    public async Task An_extension_call_the_generated_code_cannot_repeat_is_refused(string statement, string offending, string reason)
+    {
+        // Named on its class, Pick(object, int) is the better match, and the extension call never saw it.
+        var source = SampleSources.CompositionDsl
+            + Scenario("", "var number = await Numbers.Number(); " + statement, instanceMembers: "public NumberGiven Numbers => Steps<NumberGiven>();")
+            + """
+
+            public sealed class NumberGiven : Given<NoWorld> { public Task<int> Number() => Task.FromResult(1); }
+            public static class Extensions
+            {
+                public static string Pick(this object value, long number) => "extension";
+                public static string Pick(object value, int number) => "static";
+                public static int Raise(this ref int value) => ++value;
+            }
+            """;
+
+        var diagnostic = Assert.Single(await GeneratorHarness.DiagnoseAsync(source, requireCompilable: true));
+
+        Assert.Equal("RAUN007", diagnostic.Id);
+        Assert.Equal(offending, Text(source, diagnostic));
+        Assert.Contains(reason, Message(diagnostic), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_instance_member_is_refused()
     {

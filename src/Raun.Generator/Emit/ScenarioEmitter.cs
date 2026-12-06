@@ -94,8 +94,9 @@ internal static class ScenarioEmitter
     private static SyntaxTrivia Directive(DirectiveTriviaSyntax directive)
         => Trivia(directive.NormalizeWhitespace(eol: "\n").WithoutTrailingTrivia());
 
-    /// <summary>The generated file's using directives: the three the emitted code always needs, then
-    /// every directive the scenarios' own files carried, deduped on normalized text.</summary>
+    /// <summary>The generated file's using directives: the two every scenario needs, then every
+    /// directive the scenarios' own files carried, deduped on normalized text. Nothing more: a namespace
+    /// the scenario did not import could change what a query or a method group in an argument binds to.</summary>
     private static IEnumerable<UsingDirectiveSyntax> CollectUsings(IReadOnlyList<ParsedScenario> scenarios)
     {
         var seen = new HashSet<string>();
@@ -103,7 +104,6 @@ internal static class ScenarioEmitter
         var required = new[]
         {
             UsingDirective(IdentifierName("Raun")),
-            UsingDirective(Names.Dotted("System", "Linq")),
             UsingDirective(Names.Dotted("System", "Threading", "Tasks")),
         };
 

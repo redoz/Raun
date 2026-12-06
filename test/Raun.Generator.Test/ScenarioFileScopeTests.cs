@@ -8,7 +8,8 @@ namespace Raun.Generator.Test;
 /// was in scope where the scenario wrote it has to be in scope there too: the scenario's own
 /// namespace and its parents, and the using directives of every namespace block around it, not only
 /// the ones at the top of the file. An extension method is the case that shows it, because it is
-/// found through scope alone.
+/// found through scope alone. The generated call names its class outright, so these layouts hold
+/// whatever the generated file imports.
 /// </summary>
 public class ScenarioFileScopeTests
 {

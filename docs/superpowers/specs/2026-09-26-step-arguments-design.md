@@ -125,6 +125,37 @@ loop variable is replaced by its value, exactly as before. Qualification never r
   Its evaluation point is exact and documented, and the analyzer cannot prove that a call is pure. The
   rule rejects only what would hide structure (steps, awaits) or corrupt shared state that the analyzer
   can see (writes).
-- Usings declared inside a `namespace { }` block, and extension-method resolution in arguments, still
-  depend on the scenario file's top-level usings, as they did before. Qualifying simple names fixes the
-  common case (scenario-namespace types) without taking on extension lookup.
+
+## Extension members (2026-12-06)
+
+This document first left extension lookup alone. That was wrong. C# searches the namespaces around a call
+from the inside out, and the generated file imported every namespace the scenario could see at one level,
+plus `System.Linq`. A `Count(this object)` next to the scenario lost to `Enumerable.Count` without a word,
+and a generic one was ambiguous (CS0121).
+
+**An extension member is now called as the static method it is**, on the class the scenario bound it to:
+`x.Count()` becomes `global::App.Extensions.Count(x)`.
+
+- The receiver is still evaluated first, and inference sees the same arguments.
+- `this ref` gets `ref`. A `this ref` call on a step's result is a write, and refused as one.
+- `a?.Ext()` becomes `(a is { } x ? Ext(x) : null)`, and an `if` where it stands as a statement.
+- Members of a C# 14 extension block go through their implementation methods (`get_Size(x)` for a property).
+- A static call sees overloads the extension call did not: plain static methods, and receivers that need a
+  numeric or user-defined conversion. Where the class has one, the compiler is asked which method the static
+  call binds to. If it is another one, the receiver is cast to the parameter's type; if that does not help,
+  RAUN007 says so.
+
+The generated file no longer imports `System.Linq` on its own.
+
+Rejected:
+
+- *Rewrite only calls that would bind to something else.* Finding those means repeating C#'s lookup for a
+  file that does not exist yet. One spelling for every call is easier to trust.
+- *Emit the code inside the scenario's own namespace blocks.* Generated classes would appear in the
+  consumer's namespaces, and a name there could capture one of ours.
+- *Refuse extension calls behind `?.`.* They are ordinary C#, and the expansion is what `?.` means.
+
+Still found through scope, because C# has no static spelling for them: an extension used as a method group
+(`items.Select(x.Describe)`), and the methods behind a query expression, `foreach`, deconstruction,
+collection initializers, operators and writes to extension properties. The namespaces stay imported for
+these.

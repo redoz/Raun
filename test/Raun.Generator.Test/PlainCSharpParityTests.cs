@@ -46,6 +46,23 @@ public class PlainCSharpParityTests
             "if (await Given.Book(3) is Booked { Id: > 1 and var id }) { await Given.Say(id); } else { await Given.Say(\"else\"); }"),
         new("a negated is pattern",
             "if (await Given.Book(3) is not Booked booked) { await Given.Say(\"refused\"); } else { await Given.Say(booked.Id); }"),
+        new("an array group of nullable results",
+            "var all = await new[] { Given.Maybe(), Given.Maybe() }; await Given.Nulls(all);"),
+        new("types with nullable type arguments",
+            """
+            var list = await Given.Give(new List<string?> { null });
+            await Given.Nulls(list);
+            await Given.Nulls(new List<string?> { null });
+            var settings = await Given.Give(new Dictionary<string, List<string?>> { ["a"] = new List<string?> { null } });
+            await Given.Nulls(settings["a"]);
+            """,
+            Usings: "using System.Collections.Generic;"),
+        new("open generic types",
+            "await Given.Say(typeof(List<>).Name + typeof(Dictionary<,>).Name + typeof(System.Collections.Generic.Queue<>).Name + typeof(Outer<>.Inner<>).FullName);",
+            "public class Outer<T> { public class Inner<TInner> { } }",
+            "using System.Collections.Generic;"),
+        new("arrays of arrays of another rank",
+            "await Given.Titled(new int[2][,]); var ranks = await Given.Give(new int[3][,]); await Given.Say(ranks.Length);"),
         new("a switch with a default section",
             "var x = await Given.Int(1); switch (await Given.Book(1)) { case Refused: x = await Given.Int(2); break; default: x = await Given.Int(3); break; } await Given.Say(x);"),
         new("a switch no section of which matches",
@@ -82,6 +99,86 @@ public class PlainCSharpParityTests
             "var n = await Given.Int(5); await Given.Say(n switch { > 4 => \"big\", _ => \"small\" }); await Given.Say((string?)null ?? (n == 5 ? \"five\" : \"other\"));"),
         new("conditional access on members",
             "var t = await Given.Text(\"abc\"); await Given.Say(t?.Length); await Given.Say(((string?)null)?.Length);"),
+        new("an extension method nearer than System.Linq's",
+            "var t = await Given.Text(\"abc\"); await Given.Say(t.Count()); await Given.Say(t.First());",
+            """
+            public static class Near
+            {
+                public static int Count(this object value) => 42;
+                public static string First<T>(this System.Collections.Generic.IEnumerable<T> value) => typeof(T).Name;
+            }
+            """),
+        new("an extension method behind conditional access",
+            """
+            var t = await Given.Text("abc");
+            await Given.Say(t?.Count());
+            await Given.Say(Near.Nothing()?.Count());
+            await Given.Say(t?.Trim().Self()?.Self()!.Length);
+            await Given.Say(t?.Substring(1)?.Self());
+            await Given.Say(new[] { "a", null }.Select(s => s?.Self()?[0]).Count(x => x is null));
+            """,
+            "public static class Near { public static string? Nothing() => null; public static int Count(this object value) => 42; public static string? Self(this string value) => value; }"),
+        new("an extension method behind conditional access as a statement",
+            """
+            await Given.Call(() => { var log = new StringBuilder(); log?.Put("a")?.Put("b"); return log!.Length; });
+            await Given.Call(() => { StringBuilder? log = new(); Action<StringBuilder?> put = l => l?.PutOnly("abc"); put(log); put(null); return log.Length; });
+            """,
+            "public static class Near { public static StringBuilder? Put(this StringBuilder to, string text) => to.Append(text); public static void PutOnly(this StringBuilder to, string text) => to.Append(text); }",
+            "using System; using System.Text;"),
+        new("an extension method evaluates its receiver first",
+            "await Given.Say(Trace.Mark(\"a\").Join(second: Trace.Mark(\"c\"), first: Trace.Mark(\"b\")) + Trace.Order); await Given.Say(Trace.Clear());",
+            """
+            public static class Trace
+            {
+                public static string Order = "";
+                public static string Mark(string name) { Order += name; return name; }
+                public static string Clear() => Order = "";
+                public static string Join(this string self, string first, string second) => self + first + second;
+            }
+            """),
+        new("an extension method by ref, in and ref readonly",
+            "await Given.Call(() => { var n = new Number { Value = 1 }; n.Raise(); n.Raise(); return n.Read() + n.Peek() + new Number { Value = 5 }.Read(); });",
+            """
+            public struct Number { public int Value; }
+            public static class Numbers
+            {
+                public static void Raise(this ref Number number) => number.Value++;
+                public static int Read(this in Number number) => number.Value;
+                public static int Peek(this ref readonly Number number) => number.Value;
+            }
+            """),
+        new("an extension method whose class has a better static overload",
+            "var n = await Given.Int(1); await Given.Say(n.Kind()); await Given.Say(n.Plain(2));",
+            """
+            public static class Kinds
+            {
+                public static string Kind(this object value) => "object";
+                public static string Kind(this long value) => "long";
+                public static string Plain(this object value, int other) => "extension";
+                public static string Plain(int value, int other) => "static";
+            }
+            """),
+        new("extension methods with explicit and inferred type arguments",
+            "var t = await Given.Text(\"abc\"); await Given.Say(new object[] { t, 1 }.OfType<string>().Select(s => new { s }).ToList()[0]); await Given.Say(t.As<object>());",
+            "public static class Near { public static string As<T>(this string value) => typeof(T).Name; }"),
+        new("extension members of an extension block",
+            "var t = await Given.Text(\"abc\"); await Given.Say(t.Doubled(\"-\")); await Given.Say(t.Size); await Given.Say(t?.Size); await Given.Say(string.Blank); await Given.Say(string.Twice(\"x\")); await Given.Say(new[] { 1, 2 }.Tail<int, string>());",
+            """
+            public static class Blocks
+            {
+                extension(string value)
+                {
+                    public string Doubled(string separator) => value + separator + value;
+                    public int Size => value.Length * 100;
+                    public static string Blank => "blank";
+                    public static string Twice(string text) => text + text;
+                }
+                extension<T>(System.Collections.Generic.IEnumerable<T> values)
+                {
+                    public string Tail<TOther>() => typeof(T).Name + typeof(TOther).Name;
+                }
+            }
+            """),
         new("nameof and constants of the scenario's own namespace",
             "await Given.Say(nameof(Booked.Id) + Limits.Max);",
             "public static class Limits { public const int Max = 9; }"),
@@ -162,6 +259,10 @@ public class PlainCSharpParityTests
                 public System.Threading.Tasks.Task Say<T>(T value) => Done(Journal.Add("Say", value));
                 public System.Threading.Tasks.Task Pair(string first, string second) => Done(Journal.Add("Pair", first + second));
                 public System.Threading.Tasks.Task Call(System.Func<int> function) => Done(Journal.Add("Call", function()));
+                public System.Threading.Tasks.Task<string?> Maybe() => Done<string?>(null);
+                public System.Threading.Tasks.Task Nulls(System.Collections.Generic.IList<string?> values) => Done(Journal.Add("Nulls", values.Count));
+                [Raun.StepName("titled {value}")]
+                public System.Threading.Tasks.Task Titled<T>(T value) => Done(Journal.Add("Titled", value));
                 private static System.Threading.Tasks.Task<T> Done<T>(T value) => System.Threading.Tasks.Task.FromResult(value);
             }
         }

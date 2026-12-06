@@ -50,6 +50,8 @@ internal sealed record LoweredCall(
 /// <item>a step output becomes the producing step's recorded result — a read, never a re-run;</item>
 /// <item>a type, namespace, or static member named by a simple name is emitted fully qualified, so
 /// the scenario's own class and namespace need not be in scope;</item>
+/// <item>an extension member is called as the static method it is, on the class the scenario bound it
+/// to, so that what else is in scope cannot change which one runs;</item>
 /// <item><c>nameof(x)</c> becomes the string it always was.</item>
 /// </list>
 /// <para>
@@ -64,7 +66,7 @@ internal sealed record LoweredCall(
 /// object-initializer member that shares a local's name is not rewritten.
 /// </para>
 /// </remarks>
-internal sealed class ArgumentLowering : CSharpSyntaxRewriter
+internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
 {
     private const string NotAStepOutput =
         "it is a local no step produced; only a step's result can flow into a later step, so produce the value with a step or compute it inside one";
@@ -192,7 +194,9 @@ internal sealed class ArgumentLowering : CSharpSyntaxRewriter
             IMethodSymbol { MethodKind: MethodKind.LocalFunction } => Violate(node, LocalFunction),
             INamespaceSymbol ns => TypeSyntaxFactory.GlobalNamespaceName(ns).WithTriviaFrom(node),
             ITypeSymbol type => IsReachable(type)
-                ? TypeSyntaxFactory.From(type).WithTriviaFrom(node)
+                ? (name is GenericNameSyntax && type is INamedTypeSymbol named
+                    ? TypeSyntaxFactory.Qualify(named, name.WithoutTrivia())
+                    : TypeSyntaxFactory.From(type)).WithTriviaFrom(node)
                 : Violate(node, Unreachable),
             _ when IsTypeOrMember(symbol) => QualifyMember(node, symbol, name),
             _ => name,
@@ -229,7 +233,7 @@ internal sealed class ArgumentLowering : CSharpSyntaxRewriter
             return Violate(node, member.ToString(), NestedStep);
         }
 
-        return base.VisitInvocationExpression(node);
+        return ExtensionCall(node) ?? base.VisitInvocationExpression(node);
     }
 
     public override SyntaxNode? VisitAssignmentExpression(AssignmentExpressionSyntax node)
