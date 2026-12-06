@@ -73,4 +73,8 @@ public sealed record RunFinished : RunEvent
     /// still write what it has. Steps that were running have no result.
     /// </summary>
     public string? AbortReason { get; init; }
+
+    /// <summary>With <see cref="AbortReason"/>: steps that had begun without a <see cref="StepStarted"/>,
+    /// because their arguments were still being prepared.</summary>
+    internal IReadOnlyList<StepStarted> Unannounced { get; init; } = [];
 }

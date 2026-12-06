@@ -9,5 +9,8 @@ namespace Raun.Scheduling;
 internal interface IHostTerminationObserver
 {
     /// <summary>Called once, from the watchdog, with the reason the host is being terminated.</summary>
-    Task OnHostTerminatingAsync(string reason);
+    /// <param name="reason">Why the host is terminated.</param>
+    /// <param name="unannounced">Steps that are running without a start having been announced: their
+    /// arguments are still being prepared.</param>
+    Task OnHostTerminatingAsync(string reason, IReadOnlyList<StepContext> unannounced);
 }

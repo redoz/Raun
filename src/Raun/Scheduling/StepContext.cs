@@ -17,4 +17,11 @@ public sealed class StepContext
 
     /// <summary>The formatted display name (runtime placeholders resolved).</summary>
     public required string DisplayName { get; init; }
+
+    /// <summary>What the step has recorded so far, for a report written while it still runs; null
+    /// until its context exists.</summary>
+    internal Func<RunningStep?>? Running { get; init; }
 }
+
+/// <summary>A step that has begun: where it collects its output, and when it began.</summary>
+internal sealed record RunningStep(ScenarioContext Context, DateTimeOffset StartedAt);

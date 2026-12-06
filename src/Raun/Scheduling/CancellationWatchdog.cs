@@ -99,7 +99,7 @@ internal sealed class CancellationWatchdog : IDisposable
                     if (operation == scenario && !operations.Any(other => other != scenario && !other.Completed)) continue;
                     if (operation.CancellationStarted && Stopwatch.GetElapsedTime(operation.CanceledAt, now) >= grace)
                     {
-                        fatal = $"Raun: {operation.Description} did not stop within cancellation grace {grace}. Terminating the test host; cleanup and reports may be incomplete.";
+                        fatal = DescribeWhatDidNotStop();
                         break;
                     }
                 }
@@ -111,6 +111,25 @@ internal sealed class CancellationWatchdog : IDisposable
             }
             if (fatal is not null) Terminate(fatal, beforeTermination);
         }
+    }
+
+    // What asked the work to stop, everything that did not, and what dies with it.
+    private string DescribeWhatDidNotStop()
+    {
+        var unfinished = operations.Where(operation => operation != scenario && !operation.Completed).ToList();
+        var trigger = scenario switch
+        {
+            { TimedOut: true } timedOut => $"{timedOut.Description} exceeded its timeout of {timedOut.Timeout}. ",
+            { CancellationStarted: true } when hostToken.IsCancellationRequested => "the run was cancelled. ",
+            { CancellationStarted: true } stopped => $"{stopped.Description} was stopped. ",
+            _ => "",
+        };
+        var stuck = string.Join(", ", unfinished.Where(operation => operation.CancellationStarted).Select(
+            operation => operation.TimedOut ? $"{operation.Description} (which exceeded its timeout of {operation.Timeout})" : operation.Description));
+        var others = string.Join(", ", unfinished.Where(operation => !operation.CancellationStarted).Select(operation => operation.Description));
+        return $"Raun: {trigger}{stuck} did not stop within cancellation grace {grace}. "
+            + (others.Length == 0 ? "" : $"Also running: {others}. ")
+            + "Terminating the test host; cleanup and reports may be incomplete.";
     }
 
     // When a step's deadline and the scenario's have both passed, the one that passed first owns
@@ -171,8 +190,18 @@ internal sealed class CancellationWatchdog : IDisposable
         thread.Join(budget);
     }
 
+    private static int terminating;
+
     private static void Terminate(string message, Func<string, Task>? beforeTermination)
     {
+        // Every scenario has a watchdog, and several can give up at the same moment. One ends the
+        // process: a second one's kill could land while the first one's report is being written.
+        if (Interlocked.Exchange(ref terminating, 1) != 0)
+        {
+            Bounded(() => Console.Error.WriteLine(message), TerminationMessageBudget);
+            Thread.Sleep(Timeout.Infinite);
+        }
+
         // A replaced/blocked stderr must not hold the watchdog hostage. Diagnostics get a small,
         // bounded chance to reach the parent, and reporting gets a bounded chance to write what the
         // run produced so far; process termination never waits on either beyond its budget.

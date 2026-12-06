@@ -29,6 +29,7 @@ internal sealed class TeardownRunner(
     /// <param name="Inputs">The scenario's step outputs.</param>
     /// <param name="ScenarioStart">The scenario's start, for log offsets.</param>
     /// <param name="BeforeTermination">The run's last word if a cleanup has to be killed with the host.</param>
+    /// <param name="Started">Given the context the cleanups write to, before the first one runs.</param>
     internal sealed record Request(
         ScenarioDefinition Definition,
         ScenarioNode Node,
@@ -41,11 +42,12 @@ internal sealed class TeardownRunner(
         MessageFormattingContext Formatting,
         IStepInputs Inputs,
         ScenarioScheduler.ScenarioStart ScenarioStart,
-        Func<string, Task>? BeforeTermination);
+        Func<string, Task>? BeforeTermination,
+        Action<ScenarioContext> Started);
 
     public async Task<StepResult> RunAsync(Request request)
     {
-        var (definition, node, titleMessage, ordered, succeeded, startedAt, simulatedTime, services, messageFormatting, inputs, scenarioStart, beforeTermination) = request;
+        var (definition, node, titleMessage, ordered, succeeded, startedAt, simulatedTime, services, messageFormatting, inputs, scenarioStart, beforeTermination, started) = request;
         var nodes = definition.Nodes;
         var name = titleMessage.Text;
 
@@ -77,6 +79,7 @@ internal sealed class TeardownRunner(
         teardownContext.AttachScenarioStart(scenarioStart.Of(startedAt));
         using var teardownActivity = ScenarioScheduler.StartStepActivity(definition, node, name);
         teardownContext.AttachActivity(teardownActivity);
+        started(teardownContext);
         var skipped = new List<string>();
         var stopwatch = Stopwatch.StartNew();
         List<Exception>? errors = null;

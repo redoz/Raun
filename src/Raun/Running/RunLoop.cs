@@ -500,7 +500,7 @@ public sealed class RunLoop
     {
         var identity = $"disposal of the service scope of scenario '{definition.DisplayName}'";
         using var watchdog = new CancellationWatchdog(
-            cancellationGracePeriod, CancellationToken.None, DeadlineClock?.Timestamp, new BusObserver(definition, bus).OnHostTerminatingAsync, DeadlineClock?.WatchdogLooked);
+            cancellationGracePeriod, CancellationToken.None, DeadlineClock?.Timestamp, reason => new BusObserver(definition, bus).OnHostTerminatingAsync(reason, []), DeadlineClock?.WatchdogLooked);
         using var deadline = new CancellationTokenSource();
         using var watch = watchdog.Watch(deadline, cleanupTimeout, identity);
         try
@@ -612,8 +612,12 @@ public sealed class RunLoop
     {
         // The run ends here, with whatever was reported so far: the sinks get their RunFinished, so a
         // report is written, and the reason says why steps are missing from it.
-        public Task OnHostTerminatingAsync(string reason)
-            => bus.PublishAsync(new RunFinished { AbortReason = reason }).AsTask();
+        public Task OnHostTerminatingAsync(string reason, IReadOnlyList<StepContext> unannounced)
+            => bus.PublishAsync(new RunFinished
+            {
+                AbortReason = reason,
+                Unannounced = [.. unannounced.Select(step => new StepStarted(definition, step))],
+            }).AsTask();
 
         public Task OnStepStartingAsync(StepContext context)
             => bus.PublishAsync(new StepStarted(definition, context)).AsTask();

@@ -99,9 +99,7 @@ public sealed class ScenarioScheduler
 
         // Asked directly, not through the serialized observer: the host is about to be terminated
         // because something does not return, and that something may hold the observer's turn.
-        var beforeTermination = observer is IHostTerminationObserver last
-            ? last.OnHostTerminatingAsync
-            : (Func<string, Task>?)null;
+        var last = observer as IHostTerminationObserver;
         var serialized = observer is null ? null : new SerializedObserver(observer);
         observer = serialized;
 
@@ -109,6 +107,7 @@ public sealed class ScenarioScheduler
         var count = nodes.Count;
         var status = new StepStatus[count];          // defaults to Pending
         var results = new StepResult?[count];
+        var runningSteps = new RunningStep?[count];
         var outputs = new object?[count];
         var inputs = new StepInputs(outputs, status);
         var messageFormatting = ScenarioContext.CreateMessageFormattingContext(services, resourceMappings: definition.ResourceMappings).WithLabelMemory(nodes);
@@ -126,7 +125,7 @@ public sealed class ScenarioScheduler
         var scenarioTimeout = definition.Timeout is { } configured && configured > TimeSpan.Zero
             ? configured
             : (TimeSpan?)null;
-        var stepContexts = scenarioTimeout is null ? null : new ScenarioContext?[count];
+        var beforeTermination = last is null ? (Func<string, Task>?)null : reason => last.OnHostTerminatingAsync(reason, Unannounced());
         using var timeoutCts = new CancellationTokenSource();
         using var watchdog = new CancellationWatchdog(
             _cancellationGracePeriod, cancellationToken, DeadlineClock?.Timestamp, beforeTermination, DeadlineClock?.WatchdogLooked);
@@ -269,6 +268,22 @@ public sealed class ScenarioScheduler
         }
 
         return results.Select(r => r!).ToList();
+
+        // Steps whose arguments are still being prepared: begun, and not announced yet. Read by the
+        // watchdog as the host goes down, so the report can name the one that hangs there.
+        List<StepContext> Unannounced()
+        {
+            var steps = new List<StepContext>();
+            for (var i = 0; i < count; i++)
+            {
+                if (runningSteps[i] is { } step && results[i] is null && serialized?.IsOpen(i) == false)
+                {
+                    steps.Add(new StepContext { Node = nodes[i], DisplayName = step.Context.StepDisplayName, Running = () => step });
+                }
+            }
+
+            return steps;
+        }
 
         // Ends a scenario the scheduler can no longer schedule: what is running is asked to stop and
         // waited for, and every node left without a result is skipped, so each start an observer was
@@ -527,7 +542,7 @@ public sealed class ScenarioScheduler
                             if (observer is not null && node.PrepareArguments is null)
                             {
                                 await observer.OnStepStartingAsync(
-                                    new StepContext { Node = node, DisplayName = displayName })
+                                    new StepContext { Node = node, DisplayName = displayName, Running = () => runningSteps[i] })
                                     .ConfigureAwait(false);
                             }
 
@@ -546,7 +561,7 @@ public sealed class ScenarioScheduler
                             // Every launched operation drains before watchdog disposal, including exceptional exits.
 #pragma warning disable CA2025 // The watchdog also retains ownership in Dispose until registered operations finish.
                             running[RunNodeAsync(
-                                definition, node, inputs, services, titleMessage, messageFormatting, scenarioStart, startOffset, teardownLog, ledger, scenarioStartRef, stepContexts, observer, titleMessages, watchdog, scenarioToken)] = i;
+                                definition, node, inputs, services, titleMessage, messageFormatting, scenarioStart, startOffset, teardownLog, ledger, scenarioStartRef, runningSteps, observer, titleMessages, watchdog, scenarioToken)] = i;
 #pragma warning restore CA2025
                             progressed = true;
                         }
@@ -621,13 +636,13 @@ public sealed class ScenarioScheduler
             if (observer is not null)
             {
                 await observer.OnStepStartingAsync(
-                    new StepContext { Node = node, DisplayName = titleMessage.Text }).ConfigureAwait(false);
+                    new StepContext { Node = node, DisplayName = titleMessage.Text, Running = () => runningSteps[i] }).ConfigureAwait(false);
             }
 
             var result = await new TeardownRunner(_timeProvider, _cancellationGracePeriod, _cleanupTimeout, DeadlineClock)
                 .RunAsync(new TeardownRunner.Request(
                     definition, node, titleMessage, ordered, succeeded, startedAt, _simulatedTime, services,
-                    messageFormatting, inputs, scenarioStartRef, beforeTermination))
+                    messageFormatting, inputs, scenarioStartRef, beforeTermination, context => runningSteps[i] = new RunningStep(context, startedAt)))
                 .ConfigureAwait(false);
             status[i] = result.Status;
             results[i] = result;
@@ -722,7 +737,7 @@ public sealed class ScenarioScheduler
         {
             var node = nodes[i];
             var titleMessage = titleMessages[i]!;
-            var context = stepContexts?[i];
+            var context = runningSteps[i]?.Context;
             var name = titleMessage.Text;
             status[i] = StepStatus.Failed;
             deadlineAnswered = true;
@@ -954,7 +969,7 @@ public sealed class ScenarioScheduler
         TeardownLog teardownLog,
         ResourceLedger ledger,
         ScenarioStart scenarioStartRef,
-        ScenarioContext?[]? stepContexts,
+        RunningStep?[] runningSteps,
         IStepObserver? observer,
         StepMessage?[] titleMessages,
         CancellationWatchdog watchdog,
@@ -976,10 +991,7 @@ public sealed class ScenarioScheduler
         var context = new ScenarioContext(
             node.StepId, displayName, services, messageFormatting.ForStep(node.Index), stepTimeProvider, stepCts.Token);
 
-        if (stepContexts is not null)
-        {
-            stepContexts[node.Index] = context;
-        }
+        runningSteps[node.Index] = new RunningStep(context, startedAt);
 
         void FormatterFailed(Exception ex)
             => context.Log($"A title or note formatter threw {ex.GetType().Name}: {ex.Message}");
@@ -1041,7 +1053,7 @@ public sealed class ScenarioScheduler
             }
             if (observer is not null && node.PrepareArguments is not null)
             {
-                await observer.OnStepStartingAsync(new StepContext { Node = node, DisplayName = displayName })
+                await observer.OnStepStartingAsync(new StepContext { Node = node, DisplayName = displayName, Running = () => runningSteps[node.Index] })
                     .ConfigureAwait(false);
             }
             if (preparationFailure is not null)

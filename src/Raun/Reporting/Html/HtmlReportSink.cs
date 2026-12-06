@@ -89,6 +89,11 @@ public sealed class HtmlReportSink : RunEventSink
         lock (_gate)
         {
             var now = _timeProvider.GetUtcNow();
+            foreach (var step in e.Unannounced)
+            {
+                _builder.OnStepStarted(step.Definition, step.Context, now);
+            }
+
             _model = _builder.Build(now.UtcDateTime.ToString("O"), e.AbortReason is null ? null : now) with
             {
                 Aborted = e.AbortReason,
