@@ -42,12 +42,19 @@ public sealed class ScenarioGenerator : IIncrementalGenerator
             .SelectMany(static (results, _) => results)
             .Where(static result => result is not null);
 
+        var entries = scenarios
+            .Select(static (result, _) => result?.Scenario is { } s
+                ? new RegistryEntry(s.SafeName, s.ScenarioId, s.MethodFullName, s.RegistrationKey)
+                : default)
+            .Where(static entry => entry.SafeName is not null)
+            .Collect();
+        var sharedNames = entries.Select(static (all, _) => SharedNames.Of(all));
+
         // One output per scenario: an edit re-emits that scenario's file and leaves its neighbours
         // alone. Its diagnostics are reported here too, where the scenario they name is.
-        context.RegisterSourceOutput(scenarios.Combine(hasMappings), static (spc, pair) =>
+        context.RegisterSourceOutput(scenarios.Combine(hasMappings.Combine(sharedNames)), static (spc, pair) =>
         {
-            var result = pair.Left;
-            var hasResourceMappings = pair.Right;
+            var (result, (hasResourceMappings, names)) = pair;
 
             if (result is not { } r)
             {
@@ -66,7 +73,8 @@ public sealed class ScenarioGenerator : IIncrementalGenerator
                 return;
             }
 
-            var (source, error) = GeneratorSafety.SafeEmit(() => ScenarioEmitter.EmitScenario(scenario, hasResourceMappings));
+            var name = names.NameOf(scenario.SafeName, scenario.ScenarioId);
+            var (source, error) = GeneratorSafety.SafeEmit(() => ScenarioEmitter.EmitScenario(scenario, name, hasResourceMappings));
             if (error is not null)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(Descriptors.UnhandledException, Location.None, error));
@@ -74,7 +82,7 @@ public sealed class ScenarioGenerator : IIncrementalGenerator
             }
 
             spc.AddSource(
-                ScenarioEmitter.ScenarioHintPrefix + scenario.SafeName + ".g.cs",
+                ScenarioEmitter.ScenarioHintPrefix + name + ".g.cs",
                 SourceText.From(source!, Encoding.UTF8));
         });
 
@@ -100,14 +108,7 @@ public sealed class ScenarioGenerator : IIncrementalGenerator
         // The registry: the module initializer and CreateAll, over the scenario NAMES only, so it
         // stands still while a step body is edited and moves only when a scenario is added, removed
         // or renamed.
-        var registry = scenarios
-            .Select(static (result, _) => result?.Scenario is { } s
-                ? new RegistryEntry(s.SafeName, s.MethodFullName, s.RegistrationKey)
-                : default)
-            .Where(static entry => entry.SafeName is not null)
-            .Collect();
-
-        context.RegisterSourceOutput(registry, static (spc, entries) =>
+        context.RegisterSourceOutput(entries, static (spc, entries) =>
         {
             if (entries.Length == 0)
             {

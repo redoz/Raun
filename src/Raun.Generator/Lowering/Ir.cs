@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
@@ -11,12 +13,12 @@ internal readonly record struct SourceSpan(
     string File, int StartLine, int StartChar, int EndLine, int EndChar);
 
 /// <summary>
-/// A single resource role lowered from a <c>[Created]/[Read]/[Read]/[Updated]/[Deleted]</c> attribute
-/// on a step's parameter or return value, or a <c>Reference</c>/<c>Consume</c> claim synthesized from a
-/// producer's <c>References</c>/<c>Consumes</c> lineage. <see cref="Effect"/> is the runtime
-/// <c>ResourceContext</c> method name (Read/Read/Create/Update/Delete/Reference/Consume);
-/// <see cref="Expression"/> is the rewritten argument expression (in terms of <c>__inputs</c>) for a
-/// parameter role, the lineage target's expression for a synthesized claim, or <c>__r</c> for a return role.
+/// One thing a step declares about a resource: a role, from a <c>[Created]/[Read]/[Updated]/[Deleted]</c>
+/// attribute (or a custom action deriving from one) on a parameter or the return value, or a link between
+/// the resource of an action and one of its named inputs. For a role, <see cref="Effect"/> is the runtime
+/// <c>ResourceContext</c> method name (Read/Create/Update/Delete); for a link it is <c>Link</c>.
+/// <see cref="Expression"/> is the resource: the lowered argument for a parameter, the link's target, or
+/// <c>__r</c> for the return value.
 /// </summary>
 internal readonly record struct ResourceRoleClaim
 {
@@ -43,9 +45,8 @@ internal readonly record struct ResourceRoleClaim
 
     public bool IsReturn { get; init; }
 
-    /// <summary>For a synthesized Reference/Consume claim, the producing subject's instance expression
-    /// (a parameter's rewritten argument, or <c>__r</c>) — emitted as the trailing argument so the
-    /// runtime records subject→target. Empty for plain role claims.</summary>
+    /// <summary>For a link, the resource it starts at (a parameter's lowered argument, or <c>__r</c>), so
+    /// the runtime records source→target. Empty for a role.</summary>
     public IReadOnlyList<ExpressionSyntax> SubjectExpressions
     {
         get => new SynList<ExpressionSyntax>(_subjectExpressions);
@@ -163,10 +164,32 @@ internal sealed record ParseOutcome
 
 /// <summary>
 /// What the registry file needs to know about one scenario: the name of its generated builder
-/// method and the method full name it registers under. Deliberately nothing else — the registry
-/// must not move when a step body is edited.
+/// method, the id that tells it from another scenario with the same name, and the method full name it
+/// registers under. Deliberately nothing else — the registry must not move when a step body is edited.
 /// </summary>
-internal readonly record struct RegistryEntry(string SafeName, string MethodFullName, string? RegistrationKey = null);
+internal readonly record struct RegistryEntry(string SafeName, string ScenarioId, string MethodFullName, string? RegistrationKey = null);
+
+/// <summary>
+/// The names more than one scenario would get. Letters and digits are all a generated name keeps, so
+/// <c>Foo_Bar.Baz</c> and <c>Foo.Bar_Baz</c> come out the same, and Roslyn compares hint names without
+/// case, so <c>Login</c> and <c>LogIn</c> do too. A second file with a taken name throws and takes
+/// every generated file with it. The scenarios of a shared name add their ids to it; every other
+/// scenario keeps the plain one.
+/// </summary>
+internal readonly record struct SharedNames(EquatableArray<string> Names)
+{
+    public static SharedNames Of(IEnumerable<RegistryEntry> scenarios)
+        => new(scenarios
+            .GroupBy(scenario => scenario.SafeName, StringComparer.OrdinalIgnoreCase)
+            .Where(sharing => sharing.Count() > 1)
+            .Select(sharing => sharing.Key.ToUpperInvariant())
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray());
+
+    /// <summary>The name of one scenario's file and builder method.</summary>
+    public string NameOf(string safeName, string scenarioId)
+        => Names.Contains(safeName.ToUpperInvariant()) ? safeName + "_" + scenarioId : safeName;
+}
 
 /// <summary>A lowered scenario ready for emission.</summary>
 internal sealed record ParsedScenario

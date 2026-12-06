@@ -22,7 +22,7 @@ namespace Raun.Generator.Emit;
 /// </remarks>
 internal static class ScenarioEmitter
 {
-    /// <summary>The hint name prefix of a per-scenario file; the rest is the scenario's safe name.</summary>
+    /// <summary>The hint name prefix of a per-scenario file; the rest is the scenario's name (<see cref="SharedNames"/>).</summary>
     public const string ScenarioHintPrefix = "RaunScenario.";
 
     /// <summary>The <c>BindingFlags</c> a scenario's method is looked up with: whatever its accessibility,
@@ -41,13 +41,19 @@ internal static class ScenarioEmitter
     public const int ContractVersion = 2;
 
     /// <summary>One scenario's file: its builder method, under the usings its own source file carried.</summary>
-    public static string EmitScenario(ParsedScenario scenario, bool hasResourceMappings = false)
-        => Render([scenario], [BuildScenarioBuilder(scenario, hasResourceMappings)]);
+    public static string EmitScenario(ParsedScenario scenario, string name, bool hasResourceMappings = false)
+        => Render([scenario], [BuildScenarioBuilder(scenario, name, hasResourceMappings)]);
 
     /// <summary>The registry file: <c>CreateAll</c> and the module initializer that registers every
     /// scenario. Built from the scenario names alone, never from what a step does.</summary>
     public static string EmitRegistry(IReadOnlyList<RegistryEntry> entries)
-        => Render([], [BuildCreateAll(entries), BuildModuleInitializer(entries)]);
+    {
+        var names = SharedNames.Of(entries);
+        return Render([], [BuildCreateAll(entries, names), BuildModuleInitializer(entries, names)]);
+    }
+
+    /// <summary>The builder method of the scenario named <paramref name="name"/>.</summary>
+    private static string BuilderMethod(string name) => "Scenario_" + name;
 
     private static string Render(
         IReadOnlyList<ParsedScenario> scenarios,
@@ -116,7 +122,7 @@ internal static class ScenarioEmitter
         }
     }
 
-    private static MethodDeclarationSyntax BuildCreateAll(IReadOnlyList<RegistryEntry> scenarios)
+    private static MethodDeclarationSyntax BuildCreateAll(IReadOnlyList<RegistryEntry> scenarios, SharedNames names)
     {
         ExpressionSyntax body;
         if (scenarios.Count == 0)
@@ -135,7 +141,7 @@ internal static class ScenarioEmitter
         {
             // new global::Raun.Model.ScenarioDefinition[] { Scenario_X(), ... }
             var calls = scenarios.Select(s =>
-                (ExpressionSyntax)InvocationExpression(IdentifierName($"Scenario_{s.SafeName}"))
+                (ExpressionSyntax)InvocationExpression(IdentifierName(BuilderMethod(names.NameOf(s.SafeName, s.ScenarioId))))
                     .WithArgumentList(ArgumentList()));
             body = ArrayOf(ScenarioDefinitionType, calls);
         }
@@ -151,7 +157,7 @@ internal static class ScenarioEmitter
             .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
     }
 
-    private static MethodDeclarationSyntax BuildModuleInitializer(IReadOnlyList<RegistryEntry> scenarios)
+    private static MethodDeclarationSyntax BuildModuleInitializer(IReadOnlyList<RegistryEntry> scenarios, SharedNames names)
     {
         // global::Raun.ScenarioRegistry.Register(<contract>, "...", Scenario_X);
         var statements = scenarios.Select(s =>
@@ -165,7 +171,7 @@ internal static class ScenarioEmitter
                     {
                         Argument(Num(ContractVersion)),
                         Argument(Lit(s.RegistrationKey ?? s.MethodFullName)),
-                        Argument(IdentifierName($"Scenario_{s.SafeName}")),
+                        Argument(IdentifierName(BuilderMethod(names.NameOf(s.SafeName, s.ScenarioId)))),
                     })))));
 
         return MethodDeclaration(PredefinedType(Token(SyntaxKind.VoidKeyword)), "Initialize")
@@ -175,7 +181,7 @@ internal static class ScenarioEmitter
             .WithBody(Block(statements));
     }
 
-    private static MethodDeclarationSyntax BuildScenarioBuilder(ParsedScenario scenario, bool hasResourceMappings)
+    private static MethodDeclarationSyntax BuildScenarioBuilder(ParsedScenario scenario, string name, bool hasResourceMappings)
     {
         // var nodes = new global::Raun.Model.ScenarioNode[N];
         var arrayExpr = ArrayCreationExpression(
@@ -277,7 +283,7 @@ internal static class ScenarioEmitter
 
         statements.Add(ReturnStatement(definition));
 
-        return MethodDeclaration(ScenarioDefinitionType, $"Scenario_{scenario.SafeName}")
+        return MethodDeclaration(ScenarioDefinitionType, BuilderMethod(name))
             .AddModifiers(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.StaticKeyword))
             .WithBody(Block(statements));
     }
