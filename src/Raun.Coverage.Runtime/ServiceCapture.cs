@@ -66,13 +66,21 @@ internal sealed class ServiceCheckpointWriter(string directory, Func<StatementCa
             await File.WriteAllBytesAsync(FileOf(".ready"), [], cancellationToken).ConfigureAwait(false);
             _announced = true;
         }
-        var request = Path.Combine(directory, "flush");
-        var nonce = File.Exists(request) ? await File.ReadAllTextAsync(request, cancellationToken).ConfigureAwait(false) : null;
+        var nonce = await ReadRequestAsync(cancellationToken).ConfigureAwait(false);
         if (nonce is not null && nonce != _acknowledged) { await AnswerAsync(nonce, cancellationToken).ConfigureAwait(false); }
         else if (time.GetUtcNow() >= _next) { await CheckpointAsync(nonce, cancellationToken).ConfigureAwait(false); }
     }
 
     public void Dispose() => _capture.Dispose();
+
+    private async Task<string?> ReadRequestAsync(CancellationToken cancellationToken)
+    {
+        var path = Path.Combine(directory, "flush");
+        if (!File.Exists(path)) { return null; }
+        // The host may replace the request at any moment; reading it must not stand in the way.
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     private async Task AnswerAsync(string nonce, CancellationToken cancellationToken)
     {

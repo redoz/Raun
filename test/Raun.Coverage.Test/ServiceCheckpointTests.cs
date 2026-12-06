@@ -30,6 +30,49 @@ public sealed class ServiceCheckpointTests
     }
 
     [Fact]
+    public async Task A_checkpoint_that_is_held_open_at_first_is_read_later()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "instance.json");
+            var batch = new ServiceBatch(ServiceBatch.CurrentVersion, "instance", null, new StatementSnapshot([], [], [], [], []));
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(batch), TestContext.Current.CancellationToken);
+            Task<List<ResourceResult>> flush;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                flush = ServiceCheckpointReader.FlushAsync("api", directory.FullName, TimeSpan.FromSeconds(3));
+                await Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
+            }
+            var result = Assert.Single(await flush);
+
+            Assert.NotNull(result.Snapshot);
+            Assert.Equal("Final checkpoint not acknowledged.", result.Diagnostic);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task A_request_that_can_never_be_written_is_reported_next_to_what_was_collected()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            directory.CreateSubdirectory("flush").CreateSubdirectory("occupied");
+            var batch = new ServiceBatch(ServiceBatch.CurrentVersion, "instance", null, new StatementSnapshot([], [], [], [], []));
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "instance.json"), JsonSerializer.Serialize(batch), TestContext.Current.CancellationToken);
+
+            var results = await ServiceCheckpointReader.FlushAsync("api", directory.FullName, TimeSpan.FromSeconds(1));
+
+            Assert.Equal(2, results.Count);
+            Assert.NotNull(results[0].Snapshot);
+            Assert.NotNull(results[1].Diagnostic);
+            Assert.Empty(directory.GetFiles("*.tmp"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task A_service_built_with_another_version_says_to_rebuild_it()
     {
         var directory = Directory.CreateTempSubdirectory();

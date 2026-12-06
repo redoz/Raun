@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Raun.Coverage.Runtime;
@@ -16,7 +17,7 @@ public sealed record StatementSnapshot(IReadOnlyList<StatementMethod> Methods, I
 internal sealed record CaptureLimits(int Payloads = 100_000, int Activities = 100_000);
 
 /// <summary>What a capture has recorded so far, as counters that only grow. Two equal values mean nothing was added.</summary>
-internal readonly record struct CaptureProgress(int Payloads, long Hits, int Activities, bool Running, bool Limited, int Assemblies);
+internal readonly record struct CaptureProgress(int Payloads, long Hits, int Activities, bool Running, bool Limited, int Maps);
 
 public sealed class StatementCapture : IDisposable
 {
@@ -109,34 +110,49 @@ public sealed class StatementCapture : IDisposable
 
     private static bool[] Discarded(int length) => Discard.GetOrAdd(length, static n => new bool[n]);
 
-    internal CaptureProgress Progress() => new(Volatile.Read(ref _payloadCount), _hits.Sum(pair => (long)pair.Value.AsSpan().Count(true)),
-        _activities.Count, !_inFlight.IsEmpty, Volatile.Read(ref _limited) != 0, AppDomain.CurrentDomain.GetAssemblies().Length);
+    internal CaptureProgress Progress()
+    {
+        int maps;
+        lock (_snapshotGate)
+        {
+            InspectAssemblies();
+            maps = _maps.Count + _mapDiagnostics.Count;
+        }
+        return new(Volatile.Read(ref _payloadCount), _hits.Sum(pair => (long)pair.Value.AsSpan().Count(true)),
+            _activities.Count, !_inFlight.IsEmpty, Volatile.Read(ref _limited) != 0, maps);
+    }
+
     public StatementSnapshot Snapshot(bool requireInstrumentedModule = true)
     {
         lock (_snapshotGate) { return ReadSnapshot(requireInstrumentedModule); }
     }
 
-    private StatementSnapshot ReadSnapshot(bool requireInstrumentedModule)
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "One assembly that cannot be read must not end the capture.")]
+    private void InspectAssemblies()
     {
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic))
         {
             if (!_inspected.Add(assembly)) { continue; }
-            using var stream = assembly.GetManifestResourceStream("<DynamicAnalysisData>");
-            if (stream is null) { continue; }
-            var module = assembly.ManifestModule.ModuleVersionId;
-            if (_maps.ContainsKey(module)) { continue; }
             try
             {
+                using var stream = assembly.GetManifestResourceStream("<DynamicAnalysisData>");
+                if (stream is null) { continue; }
+                var module = assembly.ManifestModule.ModuleVersionId;
+                if (_maps.ContainsKey(module)) { continue; }
                 var sources = new Dictionary<string, string>(StringComparer.Ordinal);
                 _maps.Add(module, DynamicAnalysisMap.Read(stream, module, assembly.GetName().Name!, sources));
                 _sources.AddRange(sources.Select(s => new StatementSource(module, s.Key, s.Value)));
             }
-            catch (Exception ex) when (ex is IOException or BadImageFormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+            catch (Exception ex)
             {
                 _mapDiagnostics.Add($"{assembly.GetName().Name}: {ex.Message}");
             }
         }
+    }
 
+    private StatementSnapshot ReadSnapshot(bool requireInstrumentedModule)
+    {
+        InspectAssemblies();
         var methods = _maps.Values.SelectMany(m => m).ToList();
         var diagnostics = new List<string>(_mapDiagnostics);
         if (!_inFlight.IsEmpty) { diagnostics.Add("Activities were still running at the checkpoint; their hit sets and ancestry may be incomplete."); }
