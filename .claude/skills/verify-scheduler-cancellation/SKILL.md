@@ -46,7 +46,7 @@ The model covers this code. If your diff changes any of it, run the check.
 | `ScenarioRun.RunAsync` after `ScheduleAsync`: `scenarioWatch.CompleteAsync()`, `watchdog.Dispose()`, `RunTeardownAsync` | `ScenarioCompletes`, `WatchdogDisposed`, `TeardownStarts` |
 | `TeardownRunner.RunAsync` takes the registered cleanups from the teardown log with `TakeNew` and runs each one, and what a cleanup registers | `TeardownStarts`, `TeardownEnds` |
 
-**Sync commit: `519c2ebb`.** At that commit the models were confirmed to describe the code above. The loop was still in `ScenarioScheduler.RunAsync` then; it has moved to `ScenarioRun.cs` with the same behaviour. To see what changed since then, run `jj diff --from 519c2ebb --to @ -- src/Raun/Scheduling/CancellationWatchdog.cs src/Raun/Scheduling/ScenarioScheduler.cs src/Raun/Scheduling/ScenarioRun.cs src/Raun/Scheduling/NodeReadiness.cs src/Raun/Scheduling/TeardownRunner.cs src/Raun/ScenarioContext.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
+**Sync commit: `84fd82fd`.** At that commit the models were confirmed to describe the code above. The loop was still in `ScenarioScheduler.RunAsync` then; it has moved to `ScenarioRun.cs` with the same behaviour. To see what changed since then, run `jj diff --from 84fd82fd --to @ -- src/Raun/Scheduling/CancellationWatchdog.cs src/Raun/Scheduling/ScenarioScheduler.cs src/Raun/Scheduling/ScenarioRun.cs src/Raun/Scheduling/NodeReadiness.cs src/Raun/Scheduling/TeardownRunner.cs src/Raun/ScenarioContext.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
 
 ## Run it
 

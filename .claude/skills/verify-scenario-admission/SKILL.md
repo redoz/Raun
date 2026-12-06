@@ -35,7 +35,7 @@ The model covers this code. If your diff changes any of it, run the check.
 | `ContentionGate.Admits`: capacity 0 is unbounded, 1 is exclusive, N is pooled | `Admits` |
 | `ContentionGate.CapacityOf`, read once per token type | `capacity` |
 
-**Sync commit: `519c2ebb`.** At that commit the model was confirmed to describe the code above. To see what changed since then, run `jj diff --from 519c2ebb --to @ -- src/Raun/Scheduling/ContentionGate.cs src/Raun/Running/RunLoop.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
+**Sync commit: `84fd82fd`.** At that commit the model was confirmed to describe the code above. To see what changed since then, run `jj diff --from 84fd82fd --to @ -- src/Raun/Scheduling/ContentionGate.cs src/Raun/Running/RunLoop.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
 
 ## Run it
 
