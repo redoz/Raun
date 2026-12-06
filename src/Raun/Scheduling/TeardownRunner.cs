@@ -12,7 +12,8 @@ namespace Raun.Scheduling;
 /// directly, never through a step's cancellation source; each gets a deadline of its own, watched by
 /// a watchdog of its own.
 /// </remarks>
-internal sealed class TeardownRunner(TimeProvider timeProvider, TimeSpan cancellationGracePeriod, TimeSpan cleanupTimeout)
+internal sealed class TeardownRunner(
+    TimeProvider timeProvider, TimeSpan cancellationGracePeriod, TimeSpan cleanupTimeout, DeadlineClock? deadlineClock = null)
 {
     /// <summary>What one teardown needs from the scenario that is ending.</summary>
     /// <param name="Definition">The scenario.</param>
@@ -80,7 +81,8 @@ internal sealed class TeardownRunner(TimeProvider timeProvider, TimeSpan cancell
         var stopwatch = Stopwatch.StartNew();
         List<Exception>? errors = null;
 
-        using var cleanupWatchdog = new CancellationWatchdog(cancellationGracePeriod, CancellationToken.None, beforeTermination: beforeTermination);
+        using var cleanupWatchdog = new CancellationWatchdog(
+            cancellationGracePeriod, CancellationToken.None, deadlineClock?.Timestamp, beforeTermination, deadlineClock?.WatchdogLooked);
         ScenarioContext.SetCurrent(teardownContext);
         try
         {

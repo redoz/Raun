@@ -624,7 +624,7 @@ public sealed class ScenarioScheduler
                     new StepContext { Node = node, DisplayName = titleMessage.Text }).ConfigureAwait(false);
             }
 
-            var result = await new TeardownRunner(_timeProvider, _cancellationGracePeriod, _cleanupTimeout)
+            var result = await new TeardownRunner(_timeProvider, _cancellationGracePeriod, _cleanupTimeout, DeadlineClock)
                 .RunAsync(new TeardownRunner.Request(
                     definition, node, titleMessage, ordered, succeeded, startedAt, _simulatedTime, services,
                     messageFormatting, inputs, scenarioStartRef, beforeTermination))

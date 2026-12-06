@@ -10,9 +10,12 @@ namespace Raun.Test;
 /// <summary>Cleanup callbacks have independent deadlines, cancellation, and retained output.</summary>
 public class TeardownTimeoutTests
 {
+    private static readonly TimeSpan CleanupTimeout = TimeSpan.FromMinutes(1);
+
     [Fact]
     public async Task Timed_out_cleanup_drains_before_next_callback_and_preserves_both_contexts()
     {
+        var clock = new ManualClock();
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ScenarioContext? first = null;
@@ -36,12 +39,12 @@ public class TeardownTimeoutTests
                 using var registration = cleanup.CancellationToken.Register(() => canceled.TrySetResult());
                 cleanup.Log("first");
                 cleanup.AddAttachment("first", "kept");
+                clock.Advance(CleanupTimeout);
                 await release.Task;
                 await Task.CompletedTask.Note("first note");
             });
         });
-        var run = new ScenarioScheduler(cleanupTimeout: TimeSpan.FromMilliseconds(100),
-            cancellationGracePeriod: TimeSpan.FromSeconds(5)).RunAsync(definition);
+        var run = new ScenarioScheduler(cleanupTimeout: CleanupTimeout) { DeadlineClock = clock.Seam }.RunAsync(definition);
         try
         {
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -74,14 +77,19 @@ public class TeardownTimeoutTests
     [InlineData(true)]
     public async Task Cooperative_cleanup_timeout_fails_but_attempts_the_next_required_cleanup(bool simulated)
     {
+        var clock = new ManualClock();
         var next = false;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var definition = Definition(ctx =>
         {
             ctx.OnTeardown(Cleanup.Required, () => { next = true; return Task.CompletedTask; });
-            ctx.OnTeardown(Cleanup.Required, cleanup => release.Task.WaitAsync(cleanup.CancellationToken));
+            ctx.OnTeardown(Cleanup.Required, cleanup =>
+            {
+                clock.Advance(CleanupTimeout);
+                return release.Task.WaitAsync(cleanup.CancellationToken);
+            });
         });
-        var run = new ScenarioScheduler(cleanupTimeout: TimeSpan.FromMilliseconds(50), simulatedTime: simulated).RunAsync(definition);
+        var run = new ScenarioScheduler(cleanupTimeout: CleanupTimeout, simulatedTime: simulated) { DeadlineClock = clock.Seam }.RunAsync(definition);
         IReadOnlyList<StepResult> results;
         try { results = await run.WaitAsync(TimeSpan.FromSeconds(5)); }
         finally { release.TrySetResult(); }
@@ -103,6 +111,7 @@ public class TeardownTimeoutTests
     [Fact]
     public async Task Cleanup_cancellation_callbacks_are_drained_before_advancing()
     {
+        var clock = new ManualClock();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,12 +127,12 @@ public class TeardownTimeoutTests
                     entered.TrySetResult();
                     release.Task.GetAwaiter().GetResult();
                 });
+                clock.Advance(CleanupTimeout);
                 await entered.Task;
                 stopped.TrySetResult();
             });
         });
-        var run = new ScenarioScheduler(cleanupTimeout: TimeSpan.FromMilliseconds(50),
-            cancellationGracePeriod: TimeSpan.FromSeconds(5)).RunAsync(definition);
+        var run = new ScenarioScheduler(cleanupTimeout: CleanupTimeout) { DeadlineClock = clock.Seam }.RunAsync(definition);
         try
         {
             await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -158,6 +167,7 @@ public class TeardownTimeoutTests
     public async Task Cleanup_grace_retains_scope_and_exclusive_admission()
     {
         using var provider = new ServiceCollection().AddScoped(_ => new Scoped()).BuildServiceProvider();
+        var clock = new ManualClock();
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var successor = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -168,6 +178,7 @@ public class TeardownTimeoutTests
             ctx.OnTeardown(Cleanup.Required, async cleanup =>
             {
                 using var registration = cleanup.CancellationToken.Register(() => canceled.TrySetResult());
+                clock.Advance(CleanupTimeout);
                 await release.Task;
                 Assert.False(captured.Disposed);
             });
@@ -183,7 +194,7 @@ public class TeardownTimeoutTests
             }).Nodes,
         };
         var run = new RunLoop(() => [first, second], services: provider, maxParallelScenarios: 2,
-            cleanupTimeout: TimeSpan.FromMilliseconds(100), cancellationGracePeriod: TimeSpan.FromSeconds(5))
+            cleanupTimeout: CleanupTimeout) { DeadlineClock = clock.Seam }
             .RunAsync(null, new Sink(), CancellationToken.None).AsTask();
         try
         {
