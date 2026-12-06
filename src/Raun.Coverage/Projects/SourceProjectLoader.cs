@@ -30,17 +30,23 @@ internal sealed class SourceProjectLoadResult(
 
 internal static class SourceProjectLoader
 {
-    public static Task<SourceProjectLoadResult> LoadAsync(string solutionPath, CollectorScope scope, CancellationToken cancellationToken,
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    public static async Task<SourceProjectLoadResult> LoadAsync(string solutionPath, CollectorScope scope, CancellationToken cancellationToken,
         string? entryAssemblyPath = null, string? invocationDirectory = null, IReadOnlyCollection<string>? hostedProjectFiles = null)
     {
         WorkspaceSdk.EnsureRegistered(Path.GetDirectoryName(solutionPath)!);
-        return LoadWorkspaceAsync(solutionPath, scope, entryAssemblyPath ?? Assembly.GetEntryAssembly()?.Location, invocationDirectory, hostedProjectFiles ?? [], cancellationToken);
+        // One dotnet msbuild per project, each a second or more.
+        var reads = new ParallelReads<ProjectProperties>(Math.Min(Environment.ProcessorCount, 4), PathComparer, cancellationToken);
+        await using var reading = reads.ConfigureAwait(false);
+        return await LoadWorkspaceAsync(solutionPath, scope, entryAssemblyPath ?? Assembly.GetEntryAssembly()?.Location, invocationDirectory,
+            hostedProjectFiles ?? [], reads, cancellationToken).ConfigureAwait(false);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<SourceProjectLoadResult> LoadWorkspaceAsync(
         string solutionPath, CollectorScope scope, string? entryAssemblyPath, string? invocationDirectory,
-        IReadOnlyCollection<string> hostedProjectFiles, CancellationToken cancellationToken)
+        IReadOnlyCollection<string> hostedProjectFiles, ParallelReads<ProjectProperties> reads, CancellationToken cancellationToken)
     {
         var configuration = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         var workspace = MSBuildWorkspace.Create(new Dictionary<string, string> { ["Configuration"] = configuration });
@@ -52,13 +58,21 @@ internal static class SourceProjectLoader
             var scopeProjects = new List<ReportCoverageProject>();
             var root = FindRoot(solution, entryAssemblyPath, invocationDirectory);
             diagnostics.Add("Source scope: runtime dependencies of " + root.Name);
-            var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var comparer = PathComparer;
             var pending = new Queue<Project>();
             var visited = new Dictionary<string, Project>(comparer);
             var runtimeDirectory = string.IsNullOrEmpty(entryAssemblyPath) ? null : Path.GetDirectoryName(Path.GetFullPath(entryAssemblyPath));
-            pending.Enqueue(root);
+            void Enqueue(Project project)
+            {
+                if (project.Language == LanguageNames.CSharp)
+                {
+                    reads.Start(Path.GetFullPath(project.FilePath!), token => ReadPropertiesAsync(project, configuration, token));
+                }
+                pending.Enqueue(project);
+            }
+            Enqueue(root);
 
-            var hosted = await EnqueueHostedProjectsAsync(workspace, hostedProjectFiles, pending, diagnostics, comparer, cancellationToken).ConfigureAwait(false);
+            var hosted = await EnqueueHostedProjectsAsync(workspace, hostedProjectFiles, Enqueue, diagnostics, comparer, cancellationToken).ConfigureAwait(false);
             while (pending.TryDequeue(out var project))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -77,7 +91,7 @@ internal static class SourceProjectLoader
                 }
                 visited.Add(path, project);
                 if (project.Language != LanguageNames.CSharp) { continue; }
-                var properties = await ReadPropertiesAsync(project, configuration, cancellationToken).ConfigureAwait(false);
+                var properties = await reads.TakeAsync(path).ConfigureAwait(false);
                 var scopeProject = new ReportCoverageProject(project.AssemblyName ?? project.Name, properties.TargetFramework, project.Id == root.Id, false);
                 foreach (var reference in properties.References)
                 {
@@ -86,13 +100,13 @@ internal static class SourceProjectLoader
                         .Where(item => item?.FilePath is not null && comparer.Equals(Path.GetFullPath(item.FilePath), reference)).ToArray();
                     var candidates = current.Projects.Where(item => item.FilePath is not null
                         && comparer.Equals(Path.GetFullPath(item.FilePath), reference)).ToArray();
-                    if (RuntimeVariant(candidates, runtimeDirectory) is { } loadedAtRuntime) { pending.Enqueue(loadedAtRuntime); }
-                    else if (referenced.Length == 1) { pending.Enqueue(referenced[0]!); }
-                    else if (candidates.Length == 0) { pending.Enqueue(await workspace.OpenProjectAsync(reference, cancellationToken: cancellationToken).ConfigureAwait(false)); }
+                    if (RuntimeVariant(candidates, runtimeDirectory) is { } loadedAtRuntime) { Enqueue(loadedAtRuntime); }
+                    else if (referenced.Length == 1) { Enqueue(referenced[0]!); }
+                    else if (candidates.Length == 0) { Enqueue(await workspace.OpenProjectAsync(reference, cancellationToken: cancellationToken).ConfigureAwait(false)); }
                     else
                     {
                         // Nothing says which build runs: take the first, and say so.
-                        pending.Enqueue(candidates[0]);
+                        Enqueue(candidates[0]);
                         if (candidates.Length > 1) { diagnostics.Add(candidates[0].Name + ": chosen among " + candidates.Length + " compiled variants of " + Path.GetFileName(reference)); }
                     }
                 }
@@ -136,7 +150,7 @@ internal static class SourceProjectLoader
     }
 
     private static async Task<HashSet<string>> EnqueueHostedProjectsAsync(
-        MSBuildWorkspace workspace, IReadOnlyCollection<string> hostedProjectFiles, Queue<Project> pending, List<string> diagnostics,
+        MSBuildWorkspace workspace, IReadOnlyCollection<string> hostedProjectFiles, Action<Project> enqueue, List<string> diagnostics,
         StringComparer comparer, CancellationToken cancellationToken)
     {
         var hosted = new HashSet<string>(comparer);
@@ -153,7 +167,7 @@ internal static class SourceProjectLoader
                 : await workspace.OpenProjectAsync(hostedPath, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (variants.Length > 1) { diagnostics.Add(hostedProject.Name + ": chosen among " + variants.Length + " compiled variants of " + Path.GetFileName(hostedPath)); }
             hosted.Add(hostedPath);
-            pending.Enqueue(hostedProject);
+            enqueue(hostedProject);
             diagnostics.Add(Path.GetFileNameWithoutExtension(hostedPath) + ": hosted by the run; in scope with its runtime dependencies");
         }
 
