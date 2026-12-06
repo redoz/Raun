@@ -59,6 +59,27 @@ public sealed class CoverageEnrichmentTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_report_another_program_holds_for_a_moment_is_still_enriched(bool fromController)
+    {
+        var path = Path.Combine(_directory, "report.html");
+        var sink = new HtmlReportSink(path, TimeProvider.System, coverageRequested: true);
+        await sink.PublishAsync(new RunStarted(0));
+        await sink.PublishAsync(new RunFinished());
+        Task enrichment;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var coverage = new ReportCoverage { Status = "available" };
+            enrichment = fromController ? HtmlReportSink.EnrichFileAsync(path, coverage) : sink.SetCoverageAsync(coverage);
+            await Task.Delay(TimeSpan.FromMilliseconds(300));
+        }
+        await enrichment;
+        Assert.Contains("\"status\":\"available\"", await File.ReadAllTextAsync(path), StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
     [Fact]
     public async Task Concurrent_updates_write_complete_documents()
     {

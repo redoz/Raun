@@ -137,7 +137,7 @@ public sealed class HtmlReportSink : RunEventSink
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(coverage);
         // Spliced as bytes: a large model is neither decoded nor built up again to add one property.
-        var html = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        var html = await HtmlReportWriter.WhenUnlockedAsync(() => File.ReadAllBytesAsync(path, cancellationToken), cancellationToken).ConfigureAwait(false);
         var markerStart = html.AsSpan().IndexOf(ModelStart);
         if (markerStart < 0) { throw new InvalidDataException("The file does not contain a Raun report payload."); }
         var start = markerStart + ModelStart.Length;
