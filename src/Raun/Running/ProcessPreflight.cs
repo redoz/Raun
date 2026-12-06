@@ -21,7 +21,18 @@ public sealed class ProcessPreflight
 {
     private readonly Func<ScenarioContext, Task> preflight;
     private readonly object gate = new();
-    private Lazy<Task>? attempt;
+    private Attempt? attempt;
+
+    /// <summary>One start of the preflight, and the token of the session that made it.</summary>
+    private sealed record Attempt(Lazy<Task> Start, CancellationToken Starter)
+    {
+        // A value not yet created is a start whose first caller is just about to make it.
+        public bool Failed => Start.IsValueCreated && (Start.Value.IsFaulted || Start.Value.IsCanceled);
+    }
+
+    /// <summary>How long a cancelled session waits for the start it made to stop, so that the next
+    /// session does not start a second one beside it. Shorter than the default cancellation grace.</summary>
+    private static readonly TimeSpan UnwindBudget = TimeSpan.FromSeconds(5);
 
     /// <summary>Wraps <paramref name="preflight"/> so that every run in this process shares one start of it.</summary>
     public ProcessPreflight(Func<ScenarioContext, Task> preflight)
@@ -59,36 +70,61 @@ public sealed class ProcessPreflight
 
     /// <summary>The body of one run's preflight node: starts the preflight, waits for the start
     /// another run made, or returns at once when that start succeeded. A start that failed or was
-    /// cancelled is made again.</summary>
-    public Task RunAsync(ScenarioContext context)
+    /// cancelled is made again: by the next run, or by a run that was waiting when the run that made
+    /// it was cancelled.</summary>
+    public async Task RunAsync(ScenarioContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        Lazy<Task> current;
-        bool started;
-        lock (gate)
+        while (true)
         {
-            // A value not yet created is a start whose first caller is just about to make it.
-            started = attempt is null
-                || (attempt.IsValueCreated && (attempt.Value.IsFaulted || attempt.Value.IsCanceled));
-            if (started)
+            Attempt current;
+            bool started;
+            lock (gate)
             {
-                // Invoked outside the lock: the delegate's synchronous part may be long. Through an
-                // async method, so a preflight that throws before it returns a task still yields a
-                // faulted task. Lazy would otherwise cache the exception without ever counting as
-                // created, and every later session would rethrow it instead of retrying.
-                attempt = new Lazy<Task>(() => InvokeAsync(context));
+                started = attempt is null || attempt.Failed;
+                if (started)
+                {
+                    // Invoked outside the lock: the delegate's synchronous part may be long. Through an
+                    // async method, so a preflight that throws before it returns a task still yields a
+                    // faulted task. Lazy would otherwise cache the exception without ever counting as
+                    // created, and every later session would rethrow it instead of retrying.
+                    attempt = new Attempt(new Lazy<Task>(() => InvokeAsync(context)), context.CancellationToken);
+                }
+
+                current = attempt!;
             }
 
-            current = attempt!;
-        }
+            if (started)
+            {
+                await WaitForOwnStartAsync(current.Start.Value, context.CancellationToken).ConfigureAwait(false);
+                return;
+            }
 
-        if (!started)
-        {
             context.Log("preflight already ran in this test host; reusing it");
+            try
+            {
+                await current.Start.Value.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception) when (current.Failed && current.Starter.IsCancellationRequested && !context.CancellationToken.IsCancellationRequested)
+            {
+                context.Log("the session that was starting preflight was cancelled; starting it again");
+            }
         }
+    }
 
-        return current.Value.WaitAsync(context.CancellationToken);
+    private static async Task WaitForOwnStartAsync(Task start, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await start.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!start.IsCompleted)
+        {
+            await Task.WhenAny(start, Task.Delay(UnwindBudget, CancellationToken.None)).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private async Task InvokeAsync(ScenarioContext context) => await preflight(context).ConfigureAwait(false);

@@ -51,11 +51,11 @@ public class ProcessPreflightTests
     private static async Task<Recorder> Session(ProcessPreflight preflight)
         => await Session(preflight.RunAsync);
 
-    private static async Task<Recorder> Session(Func<ScenarioContext, Task>? preflight)
+    private static async Task<Recorder> Session(Func<ScenarioContext, Task>? preflight, CancellationToken cancellationToken = default)
     {
         var sink = new Recorder();
         await new RunLoop(() => [Scenario], preflight: preflight)
-            .RunAsync(selector: null, sink, CancellationToken.None);
+            .RunAsync(selector: null, sink, cancellationToken);
         return sink;
     }
 
@@ -149,6 +149,47 @@ public class ProcessPreflightTests
 
         Assert.Equal(1, runs);
         Assert.All(sessions, s => Assert.Equal(StepStatus.Passed, s.StatusOf("step")));
+    }
+
+    [Fact]
+    public async Task A_session_that_joined_a_start_whose_session_was_cancelled_starts_its_own()
+    {
+        using var firstSession = new CancellationTokenSource();
+        var runs = 0;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unwind = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var preflight = new ProcessPreflight(async ctx =>
+        {
+            if (Interlocked.Increment(ref runs) > 1)
+            {
+                return;
+            }
+
+            entered.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ctx.CancellationToken);
+            }
+            finally
+            {
+                await unwind.Task; // a container runtime that takes a while to stop
+            }
+        });
+
+        var first = Session(preflight.RunAsync, firstSession.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstSession.CancelAsync();
+        var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = Session(ctx => { var run = preflight.RunAsync(ctx); joined.SetResult(); return run; });
+        await joined.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(first.IsCompleted, "the cancelled session left its start running");
+        unwind.SetResult();
+
+        Assert.Equal(StepStatus.Skipped, (await first.WaitAsync(TimeSpan.FromSeconds(5))).StatusOf("preflight"));
+        var secondSession = await second.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(StepStatus.Passed, secondSession.StatusOf("preflight"));
+        Assert.Equal(StepStatus.Passed, secondSession.StatusOf("step"));
+        Assert.Equal(2, runs);
     }
 
     [Fact]
