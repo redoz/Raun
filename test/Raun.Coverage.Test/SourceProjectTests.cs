@@ -92,6 +92,40 @@ public sealed class SourceProjectTests
     }
 
     [Fact]
+    public void Tests_started_in_another_checkout_are_analysed_with_the_sources_they_were_built_from()
+    {
+        var root = Directory.CreateTempSubdirectory("raun-checkouts-").FullName;
+        try
+        {
+            var outer = Checkout(root, "clone");
+            // A worktree inside the first checkout: its output is below that solution, but not below its projects.
+            var nested = Checkout(outer, "worktree");
+            var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+
+            Assert.Equal(outer, SolutionLocator.SourceDirectory(outer, Output(outer)));
+            Assert.Equal(Path.GetDirectoryName(Output(nested)), SolutionLocator.SourceDirectory(outer, Output(nested)));
+            Assert.Equal(Path.GetDirectoryName(Output(outer)), SolutionLocator.SourceDirectory(elsewhere, Output(outer)));
+            var artifacts = Path.Combine(nested, "artifacts", "bin", "Tests", "debug", "Tests.dll");
+            Assert.Equal(Path.GetDirectoryName(artifacts), SolutionLocator.SourceDirectory(outer, artifacts));
+            // Output that only happens to lie in a solution's directory says nothing.
+            Assert.Equal(outer, SolutionLocator.SourceDirectory(outer, Path.Combine(nested, "out", "Other.dll")));
+            Assert.Equal(outer, SolutionLocator.SourceDirectory(outer, null));
+        }
+        finally { Directory.Delete(root, true); }
+
+        static string Output(string checkout) => Path.Combine(checkout, "test", "Tests", "bin", "Debug", "Tests.dll");
+        static string Checkout(string parent, string name)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
+            Directory.CreateDirectory(Path.GetDirectoryName(Output(directory))!);
+            Directory.CreateDirectory(Path.Combine(directory, "artifacts", "bin", "Tests", "debug"));
+            Directory.CreateDirectory(Path.Combine(directory, "out"));
+            File.WriteAllText(Path.Combine(directory, "All.slnx"), "<Solution><Project Path='test/Tests/Tests.csproj' /></Solution>");
+            return directory;
+        }
+    }
+
+    [Fact]
     public void Exclusion_attribute_applies_to_type_members_and_assembly()
     {
         var compilation = TestCompilation.Create("""

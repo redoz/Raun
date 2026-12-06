@@ -185,6 +185,9 @@ Register a compatible collector for the report's Coverage view.
 Use `--report-html --coverage --coverage-output-format xml`, or `--report-html --coverlet --coverlet-output-format json`.
 Without the format option the Microsoft collector writes a binary file, which Raun cannot read.
 When the run ends, Raun prints `analysing coverage...` and reads your solution. The host waits for that, for at most ten minutes.
+The solution is the one around the directory you start the tests in. If the tests were built from another one, as with
+`dotnet run --project` into another clone or worktree, it is the one around the test output.
+On Windows the Microsoft collector measures nothing when the path of the test output is longer than about 185 characters.
 If the report ends up without branch coverage, the reason is printed as a warning and shown in the Coverage view.
 To see the full errors behind such a warning, set the environment variable `RAUN_NODE_DEBUG` to a file path, or to `stderr`.
 It also traces each test node Raun publishes, so a file is easier to read.

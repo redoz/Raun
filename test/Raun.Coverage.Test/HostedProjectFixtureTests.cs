@@ -48,6 +48,21 @@ public sealed class HostedProjectFixtureTests
         Assert.DoesNotContain(analysis.Warnings, line => line.Contains("Linked", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_measured_build_that_is_not_the_one_on_disk_is_a_warning_that_names_the_directory()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var coverage = Path.Combine(fixture.Root, "coverage.xml");
+        File.WriteAllText(coverage, "<results><modules><module id='another-build' name='Linked.dll' /></modules></results>");
+
+        var analysis = await ClassifiedCoverageAnalyzer.AnalyzeWithWarningsAsync(coverage, Path.Combine(fixture.Root, "Root"), new CollectorScope(),
+            [], [], TestContext.Current.CancellationToken);
+
+        var warning = Assert.Single(analysis.Warnings);
+        Assert.StartsWith("Linked: the tests ran another build than the one in " + Path.Combine(fixture.Root, "Linked", "bin"), warning, StringComparison.Ordinal);
+        Assert.Contains(warning, analysis.Report.Diagnostics);
+    }
+
     private static IEnumerable<string> Names(SourceProjectLoadResult loaded)
         => loaded.Projects.Select(project => Path.GetFileNameWithoutExtension(project.Project.FilePath)!).Order(StringComparer.Ordinal);
 

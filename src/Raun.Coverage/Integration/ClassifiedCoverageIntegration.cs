@@ -3,6 +3,7 @@ using Microsoft.Testing.Platform.Services;
 using Raun.Reporting.Coverage;
 using Raun.Reporting.Html;
 using Raun.Coverage;
+using Raun.Coverage.Projects;
 
 namespace Raun.Mtp.Coverage;
 
@@ -33,8 +34,9 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
         {
             if (sourceConfiguration.Error is { } error) { return BoundedAnalysis.Unavailable(error); }
 
+            var sourceDirectory = SolutionLocator.SourceDirectory(invocationDirectory, System.Reflection.Assembly.GetEntryAssembly()?.Location);
             var analysis = await ClassifiedCoverageAnalyzer.AnalyzeWithWarningsAsync(
-                file.FullName, invocationDirectory, sourceConfiguration.Scope, factories, hostedProjectFiles, token).ConfigureAwait(false);
+                file.FullName, sourceDirectory, sourceConfiguration.Scope, factories, hostedProjectFiles, token).ConfigureAwait(false);
             foreach (var warning in analysis.Warnings)
             {
                 await console.WarnAsync("coverage: " + warning).ConfigureAwait(false);

@@ -76,7 +76,8 @@ public static class ClassifiedCoverageAnalyzer
             var evidence = new CoverageEvidence(matchingModules);
             if (matchingModules.Length == 0 && Observed(project))
             {
-                diagnostics.Add(project.Name + ": build/PDB identity does not match; outcomes remain unverified");
+                warnings.Add($"{project.Name}: the tests ran another build than the one in {Path.GetDirectoryName(project.OutputPath)}, so every outcome in it is unknown."
+                    + " Build it again, and start the tests from the solution they belong to.");
             }
             foreach (var branch in BranchInventoryBuilder.Build(project.Compilation, scope, cancellationToken))
             {
