@@ -7,7 +7,8 @@ public sealed class HtmlReportSourceOptions
 {
     /// <summary>The repository file-view URL, including the branch or commit. For GitHub, use
     /// <c>https://github.com/owner/repo/blob/revision/</c>. For Azure DevOps, use
-    /// <c>https://dev.azure.com/org/project/_git/repo?version=GCrevision</c>.</summary>
+    /// <c>https://dev.azure.com/org/project/_git/repo?version=GCrevision</c>. A user name or password
+    /// in the URL is left out of the links.</summary>
     public required Uri BaseUrl { get; init; }
 
     /// <summary>The local repository root used to make source paths relative. When omitted,
@@ -34,7 +35,8 @@ public sealed class HtmlReportSourceOptions
         if (root is null) { return null; }
         var relative = Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(sourceFile)).Replace('\\', '/');
         if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith("../", StringComparison.Ordinal)) { return null; }
-        var address = new UriBuilder(BaseUrl);
+        // A CI clone URL can carry a token. The report is shared, so its links never do.
+        var address = new UriBuilder(BaseUrl) { UserName = "", Password = "" };
         if (BaseUrl.AbsolutePath.Contains("/_git/", StringComparison.OrdinalIgnoreCase))
         {
             var parameters = address.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)

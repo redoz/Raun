@@ -57,6 +57,15 @@ public sealed class HtmlReportSourceOptionsTests
             options.GetUrl(Path.Combine(Root, "tests", "Booking #One.cs"), 42));
     }
 
+    [Theory]
+    [InlineData("https://ci:s3cret@github.com/org/repo/blob/main", "https://github.com/org/repo/blob/main/Test.cs#L7")]
+    [InlineData("https://org:s3cret@dev.azure.com/org/project/_git/repo?version=GCabc", "https://dev.azure.com/org/project/_git/repo?version=GCabc&path=%2FTest.cs&line=7&lineEnd=8&lineStartColumn=1&lineEndColumn=1&lineStyle=plain")]
+    public void Credentials_in_the_base_url_stay_out_of_the_links(string address, string expected)
+    {
+        var options = new HtmlReportSourceOptions { BaseUrl = new Uri(address), SourceRoot = Root };
+        Assert.Equal(expected, options.GetUrl(Path.Combine(Root, "Test.cs"), 7));
+    }
+
     [Fact]
     public void Unknown_locations_and_files_outside_the_repository_do_not_get_links()
     {
