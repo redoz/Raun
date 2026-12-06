@@ -162,7 +162,7 @@ test('the registry booking titles mark each resource mention as a reference to t
   for (const [step, references] of mentions) {
     for (const [text, resourceId] of references) {
       expect(
-        step.titleMessage?.parts.some((part) => part.text === text && part.resourceId === resourceId),
+        step.titleMessage?.parts?.some((part) => part.text === text && part.resourceId === resourceId),
         `title text ${text} is a reference to the correct resource in ${step.displayName}`,
       ).toBe(true);
     }

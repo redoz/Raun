@@ -231,6 +231,8 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
 
             ReportMessage Message(StepMessage message, string prefix = "")
             {
+                var text = prefix + message.Text;
+                if (!message.Parts.Any(part => part.Resource.HasValue)) { return new ReportMessage { Text = text }; }
                 var parts = new List<ReportMessagePart>();
                 if (prefix.Length > 0) { parts.Add(new ReportMessagePart { Text = prefix }); }
                 parts.AddRange(message.Parts.Select(part => new ReportMessagePart
@@ -240,7 +242,19 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                     Data = part.Snapshot ?? part.Data,
                     DataTruncated = part.Snapshot is null && part.DataTruncated,
                 }));
-                return new ReportMessage { Text = prefix + message.Text, Parts = parts };
+                return new ReportMessage { Text = text, Parts = parts };
+            }
+
+            // Timer-prefixed: "+1.234s ...".
+            ReportMessage LogLine(LogEntry entry) => Message(entry.Content ?? StepMessage.FromText(string.Empty),
+                "+" + entry.Elapsed.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + "s ");
+
+            IReadOnlyList<ReportMessage> Log(IReadOnlyList<LogEntry> entries)
+            {
+                var log = ReportLog.Limit(entries);
+                return log.Omitted is null
+                    ? [.. log.Beginning.Select(LogLine)]
+                    : [.. log.Beginning.Select(LogLine), new ReportMessage { Text = log.Omitted, Truncated = true }, .. log.End.Select(LogLine)];
             }
 
             var steps = new List<ReportStep>(ordered.Count);
@@ -261,8 +275,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                     DisplayName = r.DisplayName,
                     TitleMessage = Message(r.TitleMessage),
                     NoteMessages = r.NoteMessages.Select(note => Message(note)).ToList(),
-                    LogMessages = r.LogEntries.Select(e => Message(e.Content ?? StepMessage.FromText(string.Empty),
-                        "+" + e.Elapsed.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + "s ")).ToList(),
+                    LogMessages = Log(r.LogEntries),
                     Status = StatusText(r.Status),
                     OffsetMs = offset,
                     DurationMs = Ms(r.Duration),
@@ -281,8 +294,6 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                     Arms = r.Node.Arms.Count == 0 ? null : r.Node.Arms,
                     GroupId = r.Node.GroupId,
                     Notes = r.Notes,
-                    // Timer-prefixed: "+1.234s …".
-                    Logs = r.LogEntries.Select(e => e.ToString()).ToList(),
                     TraceId = r.TraceId,
                     SpanId = r.SpanId,
                     Attachments = r.Attachments

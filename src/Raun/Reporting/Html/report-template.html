@@ -324,6 +324,7 @@
   .matrix-compact .matrix-contents .scenario-drill::after{display:none}
   .step-logs{margin-top:0;margin-left:-8px;padding:8px;background:#090b0e;border-radius:3px}.step-logs>.logs{margin-top:0}
   .step-logs>.logs li{color:#d5d9e0}.step-logs>.logs li .lg-tag{color:#929baa}
+  .step-logs>.logs .log-truncated{margin:8px 0;padding:4px 0;border-block:1px dashed #929baa;color:#f0c36a}
   .step-logs>.logs .message-resource:focus-visible{outline-color:#d5d9e0}
   .step-logs>.logs .message-resource.hl{background:#d5d9e0;color:#090b0e}
   .matrix-cell.matrix-track::before,.matrix-continuation.matrix-track::before{content:"";position:absolute;width:1px;inset:0 auto 0 50%;transform:translateX(-50%);background:color-mix(in srgb,var(--resource-color) 32%,transparent);z-index:0}
@@ -2790,10 +2791,8 @@
         let b="";
         if(s.skipReason)b+='<p class="skipnote">'+esc(s.skipReason)+'</p>';
         if(s.exception)b+='<div class="sec"><h4>Exception</h4><pre class="exc">'+esc(s.exception)+'</pre></div>';
-        if((s.logMessages && s.logMessages.length) || (s.logs && s.logs.length)){
-          const logs=s.logMessages?.length ? s.logMessages.map(l=>logMessageHtml(l,sc)) : s.logs.map(logHtml);
-          b+='<div class="step-logs"><ul class="logs">'+logs.map(line=>'<li>'+line+'</li>').join('')+'</ul></div>';
-        }
+        if(s.logMessages?.length)b+='<div class="step-logs"><ul class="logs">'+s.logMessages.map(line=>line.truncated
+          ? '<li class="log-truncated">'+esc(line.text)+'</li>' : '<li>'+logMessageHtml(line,sc)+'</li>').join('')+'</ul></div>';
         if(s.traceId)b+='<details class="step-trace"><summary>Trace</summary><pre class="att-body">'+esc(s.traceId)+(s.spanId ? '\nSpan '+esc(s.spanId) : '')+'</pre></details>';
         const attachments=s.attachments?.length ? '<div class="sec">'+s.attachments.map(a=>'<details class="att"><summary><span class="an">'+esc(a.name)+'</span><span class="asz">'+attSize(a.value)+'</span></summary><pre class="att-body">'+esc(a.value)+'</pre></details>').join('')+'</div>' : '';
         const hasBody=Boolean(b || attachments),initialKind=hasBody && s.status==='failed' ? (b ? 'logs' : 'attachments') : '';

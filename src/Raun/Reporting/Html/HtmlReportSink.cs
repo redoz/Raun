@@ -1,6 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Encodings.Web;
-using System.Text.Json.Nodes;
 using Raun.Reporting.Coverage;
 using Raun.Reporting;
 
@@ -17,9 +17,6 @@ namespace Raun.Reporting.Html;
 /// </summary>
 public sealed class HtmlReportSink : RunEventSink
 {
-    private const string JsonToken = "/*__RAUN_REPORT_JSON__*/";
-    private const string ResourceName = "Raun.Reporting.Html.report-template.html";
-
     private static readonly JsonSerializerOptions SerializerOptions =
         new()
         {
@@ -119,18 +116,44 @@ public sealed class HtmlReportSink : RunEventSink
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(coverage);
-        var html = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
-        const string marker = "<script id=\"model\" type=\"application/json\">";
-        var markerStart = html.IndexOf(marker, StringComparison.Ordinal);
+        // Spliced as bytes: a large model is neither decoded nor built up again to add one property.
+        var html = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        var markerStart = html.AsSpan().IndexOf(ModelStart);
         if (markerStart < 0) { throw new InvalidDataException("The file does not contain a Raun report payload."); }
-        var start = markerStart + marker.Length;
-        var end = html.IndexOf("</script>", start, StringComparison.Ordinal);
-        if (end < 0) { throw new InvalidDataException("The Raun report payload is incomplete."); }
-        var payload = JsonNode.Parse(html.Substring(start, end - start)) as JsonObject
-            ?? throw new InvalidDataException("The Raun report payload must be an object.");
-        payload["coverage"] = JsonSerializer.SerializeToNode(coverage, SerializerOptions);
-        var enriched = string.Concat(html.AsSpan(0, start), EscapeEmbeddedJson(payload.ToJsonString(SerializerOptions)), html.AsSpan(end));
-        await HtmlReportWriter.WriteAsync(path, enriched, cancellationToken).ConfigureAwait(false);
+        var start = markerStart + ModelStart.Length;
+        var length = html.AsSpan(start).IndexOf("</script>"u8);
+        if (length < 0) { throw new InvalidDataException("The Raun report payload is incomplete."); }
+        using var payload = JsonDocument.Parse(html.AsMemory(start, length));
+        if (payload.RootElement.ValueKind != JsonValueKind.Object) { throw new InvalidDataException("The Raun report payload must be an object."); }
+        await HtmlReportWriter.WriteAsync(path, async stream =>
+        {
+            await stream.WriteAsync(html.AsMemory(0, start), cancellationToken).ConfigureAwait(false);
+            var json = new EmbeddedJsonStream(stream);
+            await using (json.ConfigureAwait(false))
+            {
+                WriteOtherProperties(json, payload.RootElement);
+                await JsonSerializer.SerializeAsync(json, coverage, SerializerOptions, cancellationToken).ConfigureAwait(false);
+                await json.WriteAsync("}"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+            }
+            await stream.WriteAsync(html.AsMemory(start + length), cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    private static ReadOnlySpan<byte> ModelStart => "<script id=\"model\" type=\"application/json\">"u8;
+
+    /// <summary>Opens the object, copies every property but the coverage, and names the coverage to come.</summary>
+    private static void WriteOtherProperties(Stream json, JsonElement model)
+    {
+        json.Write("{"u8);
+        foreach (var property in model.EnumerateObject().Where(property => !property.NameEquals("coverage"u8)))
+        {
+            json.Write("\""u8);
+            json.Write(JsonMarshal.GetRawUtf8PropertyName(property));
+            json.Write("\":"u8);
+            json.Write(JsonMarshal.GetRawUtf8Value(property.Value));
+            json.Write(","u8);
+        }
+        json.Write("\"coverage\":"u8);
     }
 
     private Task QueueWrite(CancellationToken cancellationToken)
@@ -146,25 +169,21 @@ public sealed class HtmlReportSink : RunEventSink
         try
         {
             await previous.ConfigureAwait(false);
-            var json = EscapeEmbeddedJson(JsonSerializer.Serialize(model, SerializerOptions));
-            var html = LoadTemplate().Replace(JsonToken, json, StringComparison.Ordinal);
-            await HtmlReportWriter.WriteAsync(_path, html, cancellationToken).ConfigureAwait(false);
+            await HtmlReportWriter.WriteAsync(_path, async stream =>
+            {
+                await stream.WriteAsync(HtmlReportTemplate.BeforeModel, cancellationToken).ConfigureAwait(false);
+                var json = new EmbeddedJsonStream(stream);
+                await using (json.ConfigureAwait(false))
+                {
+                    await JsonSerializer.SerializeAsync(json, model, SerializerOptions, cancellationToken).ConfigureAwait(false);
+                }
+                await stream.WriteAsync(HtmlReportTemplate.AfterModel, cancellationToken).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         finally
         {
             // The queue baton always completes, so a failed write cannot poison a later update.
             completion.TrySetResult();
         }
-    }
-
-    // Unicode stays readable; only HTML markup needs escaping at the script boundary.
-    private static string EscapeEmbeddedJson(string json) => json.Replace("<", "\\u003C", StringComparison.Ordinal);
-
-    private static string LoadTemplate()
-    {
-        using var stream = typeof(HtmlReportSink).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException($"Embedded report template '{ResourceName}' not found.");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
     }
 }

@@ -89,7 +89,6 @@ internal sealed record ReportStep
     public IReadOnlyList<string>? Arms { get; init; }
     public string? GroupId { get; init; }
     public IReadOnlyList<string> Notes { get; init; } = [];
-    public required IReadOnlyList<string> Logs { get; init; }
     public required IReadOnlyList<ReportEffect> Effects { get; init; }
     public string? Exception { get; init; }
     public string? SkipReason { get; init; }
@@ -111,14 +110,24 @@ internal sealed record ReportTag(string Key, string Value);
 internal sealed record ReportMessage
 {
     public required string Text { get; init; }
-    public required IReadOnlyList<ReportMessagePart> Parts { get; init; }
+
+    /// <summary>The text in pieces; null (and left out of the JSON) when no piece names a resource.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReportMessagePart>? Parts { get; init; }
+
+    /// <summary>Set on the line that stands for the part of a log the report leaves out.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Truncated { get; init; }
 }
 
 internal sealed record ReportMessagePart
 {
     public required string Text { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ResourceId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Data { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DataTruncated { get; init; }
 }
 

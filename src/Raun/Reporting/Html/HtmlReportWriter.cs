@@ -2,7 +2,8 @@ namespace Raun.Reporting.Html;
 
 internal static class HtmlReportWriter
 {
-    public static async Task WriteAsync(string path, string html, CancellationToken cancellationToken)
+    /// <summary>Streams a document to a temporary file, then puts it in place of <paramref name="path"/> in one step.</summary>
+    public static async Task WriteAsync(string path, Func<Stream, Task> write)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
@@ -12,7 +13,11 @@ internal static class HtmlReportWriter
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await File.WriteAllTextAsync(temporary, html, cancellationToken).ConfigureAwait(false);
+            var stream = File.Create(temporary, 64 * 1024);
+            await using (stream.ConfigureAwait(false))
+            {
+                await write(stream).ConfigureAwait(false);
+            }
             if (File.Exists(path))
             {
                 File.Replace(temporary, path, null);

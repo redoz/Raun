@@ -71,7 +71,7 @@ public sealed class ResourcePresentationTests
         Assert.Equal("Appointment", resource.Type);
         Assert.Equal(typeof(Appointment).FullName, resource.QualifiedType);
         var reportStep = Assert.Single(report.Steps);
-        using var firstLog = JsonDocument.Parse(Assert.IsType<string>(Assert.Single(reportStep.LogMessages[0].Parts, part => part.ResourceId is not null).Data));
+        using var firstLog = JsonDocument.Parse(Assert.IsType<string>(Assert.Single(reportStep.LogMessages[0].Parts!, part => part.ResourceId is not null).Data));
         Assert.Equal("first", firstLog.RootElement.GetProperty("State").GetString());
         using var reportEffect = JsonDocument.Parse(Assert.IsType<string>(Assert.Single(reportStep.Effects).Data));
         Assert.Equal("second", reportEffect.RootElement.GetProperty("State").GetString());

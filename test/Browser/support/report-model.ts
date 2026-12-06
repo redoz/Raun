@@ -119,7 +119,6 @@ export interface ReportStep {
   arms?: string[];
   groupId: string | null;
   notes: string[];
-  logs: string[];
   effects: ReportEffect[];
   exception: string | null;
   skipReason: string | null;
@@ -149,14 +148,17 @@ export interface ReportTag {
 
 export interface ReportMessage {
   text: string;
-  parts: ReportMessagePart[];
+  /** The text in pieces; left out when no piece names a resource. */
+  parts?: ReportMessagePart[];
+  /** Set on the log line that stands for the lines the report leaves out. */
+  truncated?: boolean;
 }
 
 export interface ReportMessagePart {
   text: string;
-  resourceId: string | null;
-  data: string | null;
-  dataTruncated: boolean;
+  resourceId?: string;
+  data?: string;
+  dataTruncated?: boolean;
 }
 
 export interface ReportAttachment {

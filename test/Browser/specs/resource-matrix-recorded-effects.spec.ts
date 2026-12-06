@@ -273,12 +273,11 @@ function differingTitleSnapshotFixture(model: ReportModel): { model: ReportModel
   editStep.titleMessage = {
     text: editStep.displayName,
     parts: [
-      { text: 'Given ', resourceId: null, data: null, dataTruncated: false },
+      { text: 'Given ' },
       {
         text: 'the patient',
-        resourceId: captured.resourceId,
+        resourceId: captured.resourceId ?? undefined,
         data: '{"City":"before-edit-title-fixture"}',
-        dataTruncated: false,
       },
     ],
   };
@@ -297,7 +296,7 @@ function repeatedReadFixture(model: ReportModel): { model: ReportModel; step: Re
     'an ordinary step with effects',
   );
   const seed = defined(step.effects[0], 'an effect of that step');
-  Object.assign(step, { logs: [], logMessages: [], notes: [], noteMessages: [], attachments: [], traceId: null });
+  Object.assign(step, { logMessages: [], notes: [], noteMessages: [], attachments: [], traceId: null });
   step.effects = [
     { ...seed, effect: 'Read', data: '{"Version":1}', offsetMs: step.offsetMs + 10 },
     { ...seed, effect: 'Read', data: '{"Version":2}', offsetMs: step.offsetMs + 20 },

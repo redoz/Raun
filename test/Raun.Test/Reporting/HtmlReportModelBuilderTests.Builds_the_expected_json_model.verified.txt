@@ -23,15 +23,7 @@
           "Phase": "Given",
           "DisplayName": "Given patient Jane exists",
           "TitleMessage": {
-            "Text": "Given patient Jane exists",
-            "Parts": [
-              {
-                "Text": "Given patient Jane exists",
-                "ResourceId": null,
-                "Data": null,
-                "DataTruncated": false
-              }
-            ]
+            "Text": "Given patient Jane exists"
           },
           "NoteMessages": [],
           "LogMessages": [],
@@ -42,7 +34,6 @@
           "DependsOn": [],
           "GroupId": null,
           "Notes": [],
-          "Logs": [],
           "Effects": [
             {
               "ResourceId": "r0-0",
@@ -66,15 +57,7 @@
           "Phase": "Given",
           "DisplayName": "Given an available slot exists",
           "TitleMessage": {
-            "Text": "Given an available slot exists",
-            "Parts": [
-              {
-                "Text": "Given an available slot exists",
-                "ResourceId": null,
-                "Data": null,
-                "DataTruncated": false
-              }
-            ]
+            "Text": "Given an available slot exists"
           },
           "NoteMessages": [],
           "LogMessages": [],
@@ -85,7 +68,6 @@
           "DependsOn": [],
           "GroupId": null,
           "Notes": [],
-          "Logs": [],
           "Effects": [],
           "Exception": null,
           "SkipReason": null,
@@ -100,15 +82,7 @@
           "Phase": "When",
           "DisplayName": "When creating an appointment",
           "TitleMessage": {
-            "Text": "When creating an appointment",
-            "Parts": [
-              {
-                "Text": "When creating an appointment",
-                "ResourceId": null,
-                "Data": null,
-                "DataTruncated": false
-              }
-            ]
+            "Text": "When creating an appointment"
           },
           "NoteMessages": [],
           "LogMessages": [],
@@ -122,7 +96,6 @@
           ],
           "GroupId": null,
           "Notes": [],
-          "Logs": [],
           "Effects": [],
           "Exception": null,
           "SkipReason": null,

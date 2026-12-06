@@ -41,7 +41,7 @@ export interface StepOptions extends Partial<ReportStep> {
 
 /**
  * A step built on a real passed step of the sample. Any other ReportStep field in `options`
- * (status, skipReason, logs, notes, attachments, phase, isValueMerge, exception, ...) is set as is.
+ * (status, skipReason, logMessages, notes, attachments, phase, isValueMerge, exception, ...) is set as is.
  */
 export function buildStep(sample: ReportModel, options: StepOptions): ReportStep {
   const { index, name, startMs = 0, durationMs = 0, after = [], inside = [], arms, ...fields } = options;
@@ -52,13 +52,12 @@ export function buildStep(sample: ReportModel, options: StepOptions): ReportStep
     index,
     stepId: `flow-${index}`,
     displayName: name,
-    titleMessage: { text: name, parts: [{ text: name, resourceId: null, data: null, dataTruncated: false }] },
+    titleMessage: { text: name },
     offsetMs: startMs,
     durationMs,
     dependsOn: after,
     guards: inside,
     arms,
-    logs: [],
     logMessages: [],
     notes: [],
     noteMessages: [],

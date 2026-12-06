@@ -322,8 +322,58 @@ public class HtmlReportModelBuilderTests
         });
         var step = Assert.Single(Assert.Single(builder.Build("2026-10-13T00:00:00Z").Scenarios).Steps);
         Assert.Equal(["Why <this> matters", "A second explanation"], step.Notes);
-        Assert.Equal(["+0.000s A log line"], step.Logs);
+        Assert.Equal(["+0.000s A log line"], step.LogMessages.Select(line => line.Text));
         Assert.Contains("Notes", JsonSerializer.Serialize(step, JsonOptions), StringComparison.Ordinal);
+    }
+
+    private static ReportStep StepWithLogs(params string[] logs)
+    {
+        var node = Node(0, "a", "When", "a");
+        var definition = Def(node);
+        var builder = new HtmlReportModelBuilder();
+        builder.OnScenarioStarted(definition);
+        builder.OnStepFinished(definition, Result(node, T0, 1, logs: logs));
+        return Assert.Single(Assert.Single(builder.Build("x").Scenarios).Steps);
+    }
+
+    [Fact]
+    public void A_plain_log_line_is_written_once()
+    {
+        var json = JsonSerializer.Serialize(StepWithLogs("only once"));
+        Assert.Equal(2, json.Split("only once").Length);
+        Assert.Contains("\"LogMessages\":[{\"Text\":\"\\u002B0.000s only once\"}]", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_ordinary_long_log_is_kept_whole()
+    {
+        var logs = Enumerable.Range(0, 3_000).Select(i => $"line {i} " + new string('x', 100)).ToArray();
+        Assert.Equal(logs.Select(line => "+0.000s " + line), StepWithLogs(logs).LogMessages.Select(line => line.Text));
+    }
+
+    [Fact]
+    public void A_runaway_log_keeps_its_beginning_and_end_around_a_marker()
+    {
+        var logs = Enumerable.Range(0, 100_000).Select(i => $"line {i} " + new string('x', 100)).ToArray();
+        var lines = StepWithLogs(logs).LogMessages;
+        Assert.Equal("+0.000s " + logs[0], lines[0].Text);
+        Assert.Equal("+0.000s " + logs[^1], lines[^1].Text);
+        var marker = Assert.Single(lines, line => line.Truncated);
+        Assert.InRange(lines.Sum(line => line.Text.Length), 400_000, 600_000);
+        // The marker counts every line that is not there, in full or in part.
+        Assert.Contains($"{(100_000 - (lines.Count - 1)).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} log lines", marker.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_runaway_log_line_keeps_its_beginning_and_end()
+    {
+        var lines = StepWithLogs("first" + new string('x', 3_000_000) + "last").LogMessages;
+        Assert.Equal(3, lines.Count);
+        Assert.StartsWith("+0.000s firstx", lines[0].Text, StringComparison.Ordinal);
+        Assert.True(lines[1].Truncated);
+        Assert.Contains("characters left out of this report", lines[1].Text, StringComparison.Ordinal);
+        Assert.EndsWith("xlast", lines[2].Text, StringComparison.Ordinal);
+        Assert.InRange(lines.Sum(line => line.Text.Length), 400_000, 600_000);
     }
 
     [Fact]

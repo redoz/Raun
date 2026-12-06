@@ -77,7 +77,7 @@ const readableBranches = (sample: ReportModel): ReportScenario =>
         startMs: 0,
         durationMs: 100,
         arms: ['if', 'else'],
-        logs: ['Evaluated the priority condition'],
+        logMessages: [{ text: 'Evaluated the priority condition' }],
       },
       { index: 1, name: 'When booking urgently', startMs: 100, durationMs: 100, after: [0], inside: [inArm(0, 0)] },
       { index: 2, name: 'When booking normally', after: [0], inside: [inArm(0, 1)], ...notTaken('else') },
@@ -160,7 +160,7 @@ const stepWithEvidence = (sample: ReportModel): ReportScenario =>
         notes: [
           'A long note belongs to the step summary and wraps onto more than one line when the available width is narrow.\nA second line remains part of the same summary.',
         ],
-        logs: ['Detailed evidence stays outside the timing background.'],
+        logMessages: [{ text: 'Detailed evidence stays outside the timing background.' }],
         attachments: [{ name: 'response.txt', value: 'A captured response' }],
       },
       { index: 1, name: 'Then the patient is ready', startMs: 100, durationMs: 50, after: [0] },
@@ -172,7 +172,7 @@ const stepWithEvidence = (sample: ReportModel): ReportScenario =>
         after: [1],
         isLifecycle: true,
         notes: ['Cleanup completed'],
-        logs: ['Disposed world'],
+        logMessages: [{ text: 'Disposed world' }],
       },
     ],
   });
@@ -214,7 +214,7 @@ function resourceIdOf(scenario: ReportScenario, type: string): string | null {
 
 /** Whether `step` is a passed step inside a branch that has logs. */
 const isBranchStepWithLogs = (step: ReportStep): boolean =>
-  (step.guards?.length ?? 0) > 0 && step.status === 'passed' && step.logs.length > 0;
+  (step.guards?.length ?? 0) > 0 && step.status === 'passed' && step.logMessages.length > 0;
 
 /** The first step of `scenario` matching `predicate`; throws (naming `what`) when there is none. */
 function stepWhere(scenario: ReportScenario, what: string, predicate: (step: ReportStep) => boolean): ReportStep {
@@ -729,7 +729,7 @@ test('following a prerequisite to a lifecycle step with logs opens its logs', as
 /** The real parallel-arrange scenario, with a log on its Setup step. */
 function withSetupLogs(sample: ReportModel): ReportScenario {
   const scenario = structuredClone(scenarioNamed(sample, SAMPLE.parallelArrange));
-  Object.assign(setupStepIn(scenario), { logs: ['World ready'], logMessages: [] });
+  Object.assign(setupStepIn(scenario), { logMessages: [{ text: 'World ready' }] });
   return scenario;
 }
 
