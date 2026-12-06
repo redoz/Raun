@@ -2,49 +2,117 @@ name: Dependabot lock files
 
 # Dependabot rewrites packages.lock.json files by hand instead of running a restore, so it misses
 # some transitive project entries, and CI's --locked-mode restore fails.
+#
+# A pull_request run takes this file, and the actions it names, from the pull request. The jobs that
+# can write therefore use no actions at all: a pull request that bumps an action has nowhere to get
+# its new code run with a write token before someone reviews it. Keep it that way.
 on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: write
-  actions: write
+permissions: {}
+
+concurrency:
+  group: dependabot-locks-${{ github.head_ref }}
+  cancel-in-progress: true
 
 jobs:
-  refresh:
-    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+  regenerate:
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/nuget/')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.restore.outputs.commit }}
+      changed: ${{ steps.restore.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.head_ref }}
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The SDK global.json pins (.NET 11) builds both targets; net10.0 tests need the 10 runtime.
-          # Exact version: the 10.0.x channel link redirects to a retired download origin (HTTP 409).
-          global-json-file: global.json
-          dotnet-version: 10.0.403
+      - uses: ./.github/actions/setup-dotnet
 
       - name: Regenerate lock files
+        id: restore
         run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           dotnet restore Raun.slnx
           dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj
-
-      - name: Push and re-run CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref }}
-        run: |
-          if git diff --quiet; then
+          if git diff --quiet -- '*packages.lock.json'; then
             echo "Lock files already consistent."
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
-            # [skip ci]: the push would otherwise start approval-gated pull_request runs; CI runs
-            # once below instead. workflow_dispatch ignores [skip ci].
-            git commit -am "build: regenerate lock files after the dependency bump [skip ci]"
-            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-          # CI skips Dependabot's own pull_request runs, so this is the PR's one CI run.
-          gh workflow run ci.yml --ref "$BRANCH"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.restore.outputs.changed == 'true'
+        with:
+          name: lock-files
+          path: '**/packages.lock.json'
+          if-no-files-found: error
+          retention-days: 1
+
+  # The artifact comes from a job that ran the pull request's packages and actions, so it is data:
+  # only the content of lock files the branch already has is taken from it.
+  commit:
+    needs: regenerate
+    if: needs.regenerate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # gh run download
+      contents: write
+    steps:
+      - name: Commit the regenerated lock files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+          COMMIT: ${{ needs.regenerate.outputs.commit }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name lock-files --dir "$RUNNER_TEMP/lock-files"
+          git init --quiet .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config credential.helper '!gh auth git-credential'
+          git fetch --quiet --depth 1 origin "$COMMIT"
+          git checkout --quiet --detach FETCH_HEAD
+          git ls-files -z -- 'packages.lock.json' '*/packages.lock.json' | while IFS= read -r -d '' file; do
+            new="$RUNNER_TEMP/lock-files/$file"
+            if [[ -f "$new" && ! -L "$new" && ! -L "$file" ]] && jq empty "$new"; then
+              cp --no-preserve=mode "$new" "$file"
+            fi
+          done
+          if git diff --quiet; then
+            echo "::error::The artifact changed no lock file."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          # [skip ci]: the push would otherwise start approval-gated pull_request runs; CI runs
+          # once below instead. workflow_dispatch ignores [skip ci].
+          git commit --quiet -am "build: regenerate lock files after the dependency bump [skip ci]"
+          # Not forced: if Dependabot has moved the branch since, its own run takes over.
+          git push origin "HEAD:refs/heads/$BRANCH"
+
+  # CI skips Dependabot's own NuGet pull_request runs, so this is the PR's one CI run.
+  ci:
+    needs: [regenerate, commit]
+    if: >-
+      !cancelled() && needs.regenerate.result == 'success' &&
+      (needs.commit.result == 'success' || needs.commit.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Run CI on the branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+        run: gh workflow run ci.yml --ref "$BRANCH"
