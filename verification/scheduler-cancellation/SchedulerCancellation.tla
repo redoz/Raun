@@ -9,7 +9,7 @@
 (*   src/Raun/Scheduling/CancellationWatchdog.cs                           *)
 (*     Supervise, TimeOutStepsWhoseDeadlinePassedBeforeTheScenarios,       *)
 (*     Expire, Operation.RequestCancellation, Operation.CompleteAsync      *)
-(*   src/Raun/Scheduling/ScenarioScheduler.cs                              *)
+(*   src/Raun/Scheduling/ScenarioRun.cs                                    *)
 (*     RunAsync and its hostRegistration, RunNodeAsync, ApplyFinishedAsync *)
 (*                                                                         *)
 (* One action = one span the code runs under the watchdog's gate, or one   *)

@@ -198,16 +198,9 @@ internal sealed class TeardownRunner(
 
             // A simulated timeline is made of what steps declare; a cleanup declares nothing.
             Duration = simulatedTime ? TimeSpan.Zero : stopwatch.Elapsed,
-            TraceId = teardownActivity?.TraceId.ToString(),
-            SpanId = teardownActivity?.SpanId.ToString(),
-            NoteMessages = teardownContext.NoteMessages,
-            LogEntries = teardownContext.LogEntries,
-            Attachments = teardownContext.Attachments,
-            Effects = teardownContext.Resources.Effects,
-            Links = teardownContext.Resources.Links,
             Exception = errors is null
                 ? null
                 : new AggregateException($"{errors.Count} teardown action(s) failed.", errors),
-        };
+        }.WithOutputOf(teardownContext);
     }
 }

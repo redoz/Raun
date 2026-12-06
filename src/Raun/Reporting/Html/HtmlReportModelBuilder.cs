@@ -196,25 +196,18 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
             {
                 // What the step recorded until now is what says why it hangs.
                 var step = context.Running?.Invoke();
-                var recorded = step?.Context;
                 var startedAt = step?.StartedAt ?? announcedAt;
-                _results.Add(new StepResult
+                var result = new StepResult
                 {
                     Node = context.Node,
                     TitleMessage = StepMessage.FromText(context.DisplayName),
                     Status = StepStatus.Failed,
                     StartedAt = startedAt,
                     Duration = at > startedAt ? at - startedAt : TimeSpan.Zero, // a simulated start can lie ahead of the clock
-                    NoteMessages = recorded?.NoteMessages ?? [],
-                    LogEntries = recorded?.LogEntries ?? [],
-                    Attachments = recorded?.Attachments ?? new Dictionary<string, string>(),
-                    Effects = recorded?.Resources.Effects ?? [],
-                    Links = recorded?.Resources.Links ?? [],
-                    TraceId = recorded?.Activity?.TraceId.ToString(),
-                    SpanId = recorded?.Activity?.SpanId.ToString(),
                     Exception = new InvalidOperationException(
                         $"Step '{context.DisplayName}' did not finish: it was still running when the test host was terminated."),
-                });
+                };
+                _results.Add(step is null ? result : result.WithOutputOf(step.Context));
             }
 
             _running.Clear();

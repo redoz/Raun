@@ -1,6 +1,6 @@
 ---
 name: verify-scheduler-cancellation
-description: Model-check how Raun's scheduler decides why a running step stopped (the run was cancelled, the scenario timed out or the step timed out), and that teardown waits for every step body and runs every cleanup. Use when a change touches src/Raun/Scheduling/CancellationWatchdog.cs, TeardownRunner.cs, or the cancellation, timeout, loop or teardown parts of ScenarioScheduler (RunAsync, ScheduleAsync, RunNodeAsync, ApplyFinishedAsync), or when a cancellation, timeout or teardown test flakes.
+description: Model-check how Raun's scheduler decides why a running step stopped (the run was cancelled, the scenario timed out or the step timed out), and that teardown waits for every step body and runs every cleanup. Use when a change touches src/Raun/Scheduling/CancellationWatchdog.cs, TeardownRunner.cs, or the cancellation, timeout, loop or teardown parts of ScenarioRun.cs (RunAsync, ScheduleAsync, RunNodeAsync, ApplyFinishedAsync), or when a cancellation, timeout or teardown test flakes.
 ---
 
 # Verify scheduler cancellation
@@ -35,18 +35,18 @@ The model covers this code. If your diff changes any of it, run the check.
 | `CancellationWatchdog.Expire` on the scenario, then on each other operation | `ExpireScenario`, `ExpireStep` |
 | `Operation.RequestCancellation`, including the scenario's cascade | `CancelStep`, `CancelScenario` |
 | `Operation.CompleteAsync`, its two locks | `CompleteMarks`, `CompleteFinishes` |
-| `ScenarioScheduler.RunAsync`: `hostRegistration`, which is `cancellationToken.Register(() => scenarioWatch.RequestCancellation())` | `HostCancels`, `HostCallbackRuns` |
-| `ScenarioScheduler.RunNodeAsync`: `operationWatch.CompleteAsync` in the inner `finally`, the checks after the body returns, and the `catch (OperationCanceledException) when (...)` filter | `BodyReturns`, `BodyThrowsOnCancel`, `Classify` |
-| `ScenarioScheduler.ApplyFinishedAsync`: `scenarioWatch.TimedOut && outcome.Canceled && !outcome.StepTimedOut` | `Apply`, `Applied0`, `NextApplied` |
-| `ScenarioScheduler.ScheduleAsync`: `var cancelled = scenarioToken.IsCancellationRequested`, then `timedOut \|= scenarioWatch.TimedOut` | `ReadsCancelled`, `ReadsTimedOut` |
-| `ScheduleAsync` step 1, the skips: when cancelled, only once `running.Count == 0`, with `TimedOutSkipReason` or `CanceledSkipReason`; otherwise a failed or skipped dependency. `deadlineOpen` and `AnswerForTheDeadlineAsync`: a deadline no step failed for yet fails the step that would have run next | `Skips`, `DependencySkips` |
-| `ScheduleAsync` step 2, the launch under `if (!cancelled)`, and the launched step's run | `Launches`, `NextRuns` |
-| `ScheduleAsync` step 3: with nothing running, go round again or leave the loop; otherwise `Task.WhenAny(running.Keys)` | `NothingToWaitFor`, `ReadsCancelled`, `Applied0`, `NextApplied` |
+| `ScenarioRun.RunAsync`: `hostRegistration`, which is `_hostToken.Register(() => scenarioWatch.RequestCancellation())` | `HostCancels`, `HostCallbackRuns` |
+| `ScenarioRun.RunNodeAsync`: `operationWatch.CompleteAsync` in the inner `finally`, the checks after the body returns, and the `catch (OperationCanceledException) when (...)` filter | `BodyReturns`, `BodyThrowsOnCancel`, `Classify` |
+| `ScenarioRun.ApplyFinishedAsync`: `scenarioWatch.TimedOut && outcome.Canceled && !outcome.StepTimedOut` | `Apply`, `Applied0`, `NextApplied` |
+| `ScenarioRun.ScheduleAsync`: `var cancelled = supervision.Token.IsCancellationRequested`, then `_timedOut \|= supervision.Scenario.TimedOut` | `ReadsCancelled`, `ReadsTimedOut` |
+| `ScheduleAsync` step 1, `ResolveAsync`: when cancelled, only once `_running.Count == 0`, with `TimedOutSkipReason` or `CanceledSkipReason`; otherwise a failed or skipped dependency, which `NodeReadiness.Of` finds. `deadlineOpen` and `AnswerForTheDeadlineAsync`: a deadline no step failed for yet fails the step that would have run next | `Skips`, `DependencySkips` |
+| `ScheduleAsync` step 2, `LaunchAsync` under `if (!cancelled)`, and the launched step's run | `Launches`, `NextRuns` |
+| `ScheduleAsync` step 3: with nothing running, go round again or leave the loop; otherwise `ApplyNextFinishedAsync`, which waits with `Task.WhenAny(_running.Keys)` | `NothingToWaitFor`, `ReadsCancelled`, `Applied0`, `NextApplied` |
 | `ScenarioContext.OnTeardown` called from a running body | `Registers` |
-| `ScenarioScheduler.RunAsync` after `ScheduleAsync`: `scenarioWatch.CompleteAsync()`, `watchdog.Dispose()`, `RunTeardownAsync` | `ScenarioCompletes`, `WatchdogDisposed`, `TeardownStarts` |
+| `ScenarioRun.RunAsync` after `ScheduleAsync`: `scenarioWatch.CompleteAsync()`, `watchdog.Dispose()`, `RunTeardownAsync` | `ScenarioCompletes`, `WatchdogDisposed`, `TeardownStarts` |
 | `TeardownRunner.RunAsync` takes the registered cleanups from the teardown log with `TakeNew` and runs each one, and what a cleanup registers | `TeardownStarts`, `TeardownEnds` |
 
-**Sync commit: `c1b65889`.** At that commit the models were confirmed to describe the code above. To see what changed since then, run `jj diff --from c1b65889 --to @ -- src/Raun/Scheduling/CancellationWatchdog.cs src/Raun/Scheduling/ScenarioScheduler.cs src/Raun/Scheduling/TeardownRunner.cs src/Raun/ScenarioContext.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
+**Sync commit: `519c2ebb`.** At that commit the models were confirmed to describe the code above. The loop was still in `ScenarioScheduler.RunAsync` then; it has moved to `ScenarioRun.cs` with the same behaviour. To see what changed since then, run `jj diff --from 519c2ebb --to @ -- src/Raun/Scheduling/CancellationWatchdog.cs src/Raun/Scheduling/ScenarioScheduler.cs src/Raun/Scheduling/ScenarioRun.cs src/Raun/Scheduling/NodeReadiness.cs src/Raun/Scheduling/TeardownRunner.cs src/Raun/ScenarioContext.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
 
 ## Run it
 

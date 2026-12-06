@@ -6,7 +6,7 @@
 (* first, a cleanup the body may register while it runs, and the end of    *)
 (* RunAsync, where teardown runs and the scenario lets go of its scope.    *)
 (*                                                                         *)
-(*   src/Raun/Scheduling/ScenarioScheduler.cs                              *)
+(*   src/Raun/Scheduling/ScenarioRun.cs                                    *)
 (*     RunAsync after ScheduleAsync: scenarioWatch.CompleteAsync,          *)
 (*       watchdog.Dispose, RunTeardownAsync                                *)
 (*     ScheduleAsync: the pass's cancelled and timedOut readings, the      *)

@@ -24,7 +24,7 @@ The model covers this code. If your diff changes any of it, run the check.
 
 | Code | Model action or operator |
 |---|---|
-| `RunLoop.LaunchAsync`, the inner `while (i < pending.Count && running.Count < maxParallelScenarios)` | `Refused`, `Launched`, `LoopEnds` |
+| `RunLoop.LaunchAsync`, the inner `while (i < pending.Count && running.Count < MaxParallelScenarios)` | `Refused`, `Launched`, `LoopEnds` |
 | `LaunchAsync`: `refusedBy is not null` then `i++` | `Refused` |
 | `LaunchAsync`: `pending.RemoveAt(i)` and `RunOneAsync` | `Launched` |
 | `LaunchAsync`: `if (running.Count == 0) break;` | `LoopEnds` |
@@ -35,7 +35,7 @@ The model covers this code. If your diff changes any of it, run the check.
 | `ContentionGate.Admits`: capacity 0 is unbounded, 1 is exclusive, N is pooled | `Admits` |
 | `ContentionGate.CapacityOf`, read once per token type | `capacity` |
 
-**Sync commit: `c1b65889`.** At that commit the model was confirmed to describe the code above. To see what changed since then, run `jj diff --from c1b65889 --to @ -- src/Raun/Scheduling/ContentionGate.cs src/Raun/Running/RunLoop.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
+**Sync commit: `519c2ebb`.** At that commit the model was confirmed to describe the code above. To see what changed since then, run `jj diff --from 519c2ebb --to @ -- src/Raun/Scheduling/ContentionGate.cs src/Raun/Running/RunLoop.cs`. Move the sync commit forward only after you have read the covered code at the new commit and confirmed that every row above still matches it.
 
 ## Run it
 
@@ -91,7 +91,7 @@ Each rule was seen to break on a scratch copy of the model:
 - `ExclusiveRunsAlone` breaks when `Admits` lets an exclusive use in while shared users hold the token. Make the exclusive branch `TRUE`.
 - `CapacityHolds` breaks when a pool admits one shared user too many. Use `<=` for `<` in `Admits`.
 - `GateMatchesRunning` breaks when the loop does not call `gate.Release`. Leave `held` unchanged in `Released`.
-- `ParallelismHolds` breaks when `Launched` ignores `running.Count < maxParallelScenarios`.
+- `ParallelismHolds` breaks when `Launched` ignores `running.Count < MaxParallelScenarios`.
 - `EndsOnlyWhenAllRan` breaks when the outer loop does not start again at the first pending scenario. Keep `i` in `Released` in place of `i' = 1`.
 - `EveryScenarioRuns` breaks when a refusal does not move on with `i++`. Make `Refused` keep `i`. TLC finds the loop trying the same refused scenario forever.
 

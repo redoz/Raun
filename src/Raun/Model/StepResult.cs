@@ -1,7 +1,9 @@
 namespace Raun.Model;
 
 /// <summary>The outcome of running (or skipping) a single scenario step.</summary>
-public sealed class StepResult
+/// <remarks>A record, so that a changed copy is made with <c>with</c> and keeps every property. Two
+/// results are equal only when they are the same one.</remarks>
+public sealed record StepResult
 {
     private StepMessage? _titleMessage;
 
@@ -90,4 +92,25 @@ public sealed class StepResult
 
     /// <summary>Span id of the step's span, when one was recorded; otherwise null.</summary>
     public string? SpanId { get; init; }
+
+    /// <summary>This result with everything the step recorded through <paramref name="context"/>.</summary>
+    internal StepResult WithOutputOf(ScenarioContext context) => this with
+    {
+        NoteMessages = context.NoteMessages,
+        LogEntries = context.LogEntries,
+        Attachments = context.Attachments,
+        Effects = context.Resources.Effects,
+        Links = context.Resources.Links,
+        TraceId = context.Activity?.TraceId.ToString(),
+        SpanId = context.Activity?.SpanId.ToString(),
+    };
+
+    /// <inheritdoc/>
+    public bool Equals(StepResult? other) => ReferenceEquals(this, other);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{DisplayName}: {Status}";
 }
