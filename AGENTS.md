@@ -50,7 +50,7 @@ dotnet run --project samples/AspireAppointments/AspireAppointments.Tests/AspireA
 - Add new analyzer rules to `src/Raun.Generator/AnalyzerReleases.Unshipped.md`. Rule RS2000 reports
   a rule missing from that file.
 - The report's tests are TypeScript in `test/Browser`, and its README says how to run them. `npm run lint` must pass.
-  It runs Prettier, ESLint and a strict `tsc` type-check. `support/report-model.ts` types the report JSON, and a spec
+  It runs Prettier, ESLint and a strict `tsc` type-check, and it lints the report's own script in `src/Raun/Reporting/Html/script`. `support/report-model.ts` types the report JSON, and a spec
   checks it against a real report, so a change to `HtmlReportModel` means updating that file. ESLint caps function
   length, statement count, nesting and complexity. It also forbids conditionals around assertions, unawaited
   promises and fixed waits. Do not silence a rule or cast to `any`: split the test into named helpers. A reader

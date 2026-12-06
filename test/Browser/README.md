@@ -1,12 +1,17 @@
 # Report JavaScript tests
 
-Tests for the self-contained HTML report (`src/Raun/Reporting/Html/report-template.html`). The tools
-here are for development only; the shipped report has no JavaScript dependencies.
+Tests for the self-contained HTML report. The tools here are for development only; the shipped report
+has no JavaScript dependencies, and building Raun needs none of this.
+
+The report's markup and CSS are in `src/Raun/Reporting/Html/report-template.html`. Its script is in the
+`script` folder beside it: plain files that share one scope, joined in the order the template lists them.
+All of them only declare functions and constants, except the last, `start.js`, which builds the page. A new
+file needs its own `/*__RAUN_SCRIPT__ name.js */` line in the template.
 
 | Folder     | What                                                                                                  | Runs with                           |
 | ---------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `specs/`   | Browser tests: the real report in headless Chromium, filled with the AppointmentTests sample's data   | `npm test` (Playwright Test)        |
-| `unit/`    | Unit tests (`*.test.ts`): slices of the template's script run in Node against a small fake DOM        | `npm run test:unit` (`node --test`) |
+| `unit/`    | Unit tests (`*.test.ts`): the report's script files run in Node against a small fake DOM              | `npm run test:unit` (`node --test`) |
 | `support/` | Shared pieces of the browser tests: fixtures, report page objects, layout measuring, fixture builders |                                     |
 | `tools/`   | `report-perf.ts`, a load-time profiler; it measures, it does not assert                               | `node tools/report-perf.ts`         |
 
@@ -54,9 +59,20 @@ Environment:
 - `RAUN_ASPIRE_REPORT`: selects the Aspire statement-coverage suite instead. Point it at the
   trace report produced with `--coverage` and run `npm test`. For a statements-only report
   (including the container run), use `npm test -- --grep-invert 'classified paths'`.
-- `RAUN_REPORT_TEMPLATE`: use another template instead of the one in `src/`. To check that a test
-  can fail, break a copy of the template and point this at it.
+- `RAUN_REPORT_TEMPLATE`: use another template instead of the one in `src/`, to check that a test can
+  fail. See below.
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE`: use an existing Chromium instead of Playwright's download.
+
+## Breaking a copy to see a test fail
+
+Copy the template, and break the CSS or markup there. To break the script, also copy the file you want to
+break into a `script` folder next to your template; every other file still comes from `src/`:
+
+    mkdir -p /tmp/broken/script
+    cp ../../src/Raun/Reporting/Html/report-template.html /tmp/broken/
+    cp ../../src/Raun/Reporting/Html/script/matrix.js /tmp/broken/script/
+    # break /tmp/broken/script/matrix.js, then:
+    RAUN_REPORT_TEMPLATE=/tmp/broken/report-template.html npx playwright test specs/resource-matrix-layout.spec.ts
 
 ## Profiling load time
 
@@ -83,7 +99,8 @@ These tests are only worth having if a pass means the report works. So:
 - **Show that a new check can fail.** Break a copy of the template, point `RAUN_REPORT_TEMPLATE` at
   it, and watch the check fail before trusting it.
 
-`npm run lint` runs in CI and enforces most of this. Prettier owns the layout. ESLint limits function
+`npm run lint` runs in CI and enforces most of this. It also checks the report's own script, with TypeScript
+(`tsconfig.report.json`) and ESLint (`eslint.report.config.js`), but not its layout or function size. Prettier owns the layout. ESLint limits function
 length (60 lines), statements (25), nesting depth (3) and complexity (10), and its Playwright rules
 reject conditionals in tests, unawaited assertions, fixed waits, and skipped or focused tests. When a
 test grows past a limit, name its parts as helpers instead of silencing the rule. Name each test as a
