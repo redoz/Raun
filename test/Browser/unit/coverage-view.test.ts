@@ -200,7 +200,7 @@ test('gutter distinguishes mixed, executed, missed and unmeasured lines', () => 
   );
 });
 
-test('a condition observed only true has a split gutter even though its statement ran', () => {
+test('a condition observed only true has a partial gutter mark even though its statement ran', () => {
   const fixture = source({
     path: 'A.cs',
     startLine: 1,

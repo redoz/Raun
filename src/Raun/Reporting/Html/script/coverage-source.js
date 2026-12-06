@@ -149,7 +149,7 @@ function buildCoverageSource(sources, selection, findStatements, traceOnly=false
   const bindPopover=statementPopover(panel);
   if(!hunkLabel){
     panel.appendChild(coverageText("h3","coverage-family",traceOnly ? "Source" : "Branch source snippets"));
-    panel.appendChild(coverageText("p","coverage-caption","Underlines: green = executed, red = missed. A split green/red gutter mark indicates mixed or partial coverage. Hover for details."));
+    panel.appendChild(coverageText("p","coverage-caption","Underlines: green = executed, red = missed. An amber gutter mark indicates mixed or partial coverage. Hover for details."));
   }
   if (!sources.length){panel.appendChild(coverageText("p","coverage-caption","Source was not captured for this method."));return panel;}
   for (const source of sources){

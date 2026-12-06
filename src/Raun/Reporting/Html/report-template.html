@@ -421,8 +421,8 @@
   .coverage-source-number{position:sticky;left:0;min-width:50px;padding:0 12px;text-align:right;color:var(--muted);background:var(--surface);user-select:none;box-sizing:border-box}
   .coverage-source-line[data-execution=executed]{--gutter:var(--pass)}
   .coverage-source-line[data-execution=missed],.coverage-source-missed{--gutter:var(--fail)}
-  .coverage-source-line[data-execution=mixed],.coverage-source-number[data-partial-range]{--gutter:var(--pass);--gutter-bottom:var(--fail)}
-  .coverage-source-number{background-image:linear-gradient(135deg,var(--gutter,transparent) 50%,var(--gutter-bottom,var(--gutter,transparent)) 50%);background-size:3px 100%;background-repeat:no-repeat}
+  .coverage-source-line[data-execution=mixed],.coverage-source-number[data-partial-range]{--gutter:var(--skip)}
+  .coverage-source-number{box-shadow:inset 3px 0 var(--gutter,transparent)}
   .coverage-source-number[data-partial-range]{cursor:help}
   .coverage-execution-executed,.coverage-execution-missed{text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:1px}
   .coverage-execution-executed{text-decoration-color:var(--pass)}
