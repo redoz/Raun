@@ -656,6 +656,7 @@ public sealed class ScenarioScheduler
         async Task ApplyFinishedAsync(Task<NodeOutcome> task, int i)
         {
             var outcome = await task.ConfigureAwait(false); // RunNodeAsync never throws
+            using var activity = outcome.Activity;
             if (scenarioWatch.TimedOut && outcome.Canceled && !outcome.StepTimedOut)
             {
                 timedOut = true;
@@ -665,10 +666,11 @@ public sealed class ScenarioScheduler
                     // again, for the steps behind it to be judged as if it had not started.
                     status[i] = StepStatus.Pending;
                     pending.Add(i);
+                    activity?.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, "skipped");
                     return;
                 }
 
-                await ApplyTimedOutAsync(i, scenarioTimeout!.Value).ConfigureAwait(false);
+                await ApplyTimedOutAsync(i, scenarioTimeout!.Value, outcome.Thrown, activity).ConfigureAwait(false);
                 return;
             }
 
@@ -724,6 +726,7 @@ public sealed class ScenarioScheduler
                 simFinishOffset![i] = simStartOffset![i] + result.Duration;
             }
 
+            RecordOutcome(activity, result);
             results[i] = result;
             if (observer is not null)
             {
@@ -733,7 +736,7 @@ public sealed class ScenarioScheduler
 
         // Reports a step the scenario timeout cut short. Failed, not skipped: the scenario ran out of
         // time while this step held it, and a run that times out has to come back red.
-        async Task ApplyTimedOutAsync(int i, TimeSpan timeout)
+        async Task ApplyTimedOutAsync(int i, TimeSpan timeout, Exception? thrown, Activity? activity)
         {
             var node = nodes[i];
             var titleMessage = titleMessages[i]!;
@@ -765,9 +768,10 @@ public sealed class ScenarioScheduler
                 SpanId = context?.Activity?.SpanId.ToString(),
                 TimedOut = true,
                 Exception = new TimeoutException(
-                    $"Scenario '{definition.DisplayName}' exceeded its timeout of {timeout} while running step '{name}'."),
+                    $"Scenario '{definition.DisplayName}' exceeded its timeout of {timeout} while running step '{name}'.", thrown),
             };
 
+            RecordOutcome(activity, result);
             results[i] = result;
             if (observer is not null)
             {
@@ -1010,7 +1014,8 @@ public sealed class ScenarioScheduler
         // The step's span: a child of whatever is ambient (the scenario span when the run loop started
         // one), and Activity.Current for the body, so outgoing HTTP carries its traceparent. Null when
         // nothing listens. Real time, not the simulated clock — a trace viewer wants wall time.
-        using var activity = StartStepActivity(definition, node, displayName);
+        // Stopped by ApplyFinishedAsync, which knows how the step ended.
+        var activity = StartStepActivity(definition, node, displayName);
         context.AttachActivity(activity);
 
         // Leave the scheduler's loop before anything the scenario wrote runs. An async method runs on
@@ -1027,6 +1032,7 @@ public sealed class ScenarioScheduler
         // to the scheduler loop or to a sibling step.
         ScenarioContext.SetCurrent(context);
 
+        var returned = false;
         try
         {
             Exception? preparationFailure = null;
@@ -1065,6 +1071,7 @@ public sealed class ScenarioScheduler
             {
                 stepCts.Token.ThrowIfCancellationRequested();
                 output = await node.Invoke!(inputs, context).ConfigureAwait(false); // Validate: every kind that runs has one
+                returned = true;
             }
             finally
             {
@@ -1080,7 +1087,6 @@ public sealed class ScenarioScheduler
             }
 
             stopwatch.Stop();
-            activity?.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, "pass");
             titleMessage = context.ArgumentTitleMessage ?? titleMessage;
             var completedTitle = StepNotes.FormatCompletedTitle(node, titleMessage, output, messageFormatting, FormatterFailed);
             return new NodeOutcome(
@@ -1099,13 +1105,12 @@ public sealed class ScenarioScheduler
                     TraceId = activity?.TraceId.ToString(),
                     SpanId = activity?.SpanId.ToString(),
                 },
-                output, operationWatch.CancellationStarted, operationWatch.TimedOut);
+                output, operationWatch.CancellationStarted, operationWatch.TimedOut, Thrown: null, activity);
         }
-        catch (OperationCanceledException) when (scenarioToken.IsCancellationRequested && !operationWatch.TimedOut)
+        catch (OperationCanceledException ex) when (scenarioToken.IsCancellationRequested && !operationWatch.TimedOut)
         {
             stopwatch.Stop();
-            activity?.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, "skipped");
-            return Outcome(StepStatus.Skipped);
+            return Outcome(StepStatus.Skipped, thrown: returned ? null : ex);
         }
         catch (Exception ex)
         {
@@ -1114,22 +1119,16 @@ public sealed class ScenarioScheduler
                 ex = new TimeoutException($"Step '{displayName}' exceeded its timeout of {node.Timeout}.", ex);
             }
             stopwatch.Stop();
-            if (activity is not null)
-            {
-                activity.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, "fail");
-                activity.SetStatus(ActivityStatusCode.Error, ex.Message);
-                activity.AddException(ex);
-            }
-
-            return Outcome(StepStatus.Failed, exception: ex);
+            return Outcome(StepStatus.Failed, thrown: ex);
         }
 
         finally
         {
+            activity?.SetEndTime(DateTime.UtcNow);
             await operationWatch.CompleteAsync().ConfigureAwait(false);
         }
 
-        NodeOutcome Outcome(StepStatus statusValue, Exception? exception = null)
+        NodeOutcome Outcome(StepStatus statusValue, Exception? thrown)
             => new(
                 new StepResult
                 {
@@ -1138,7 +1137,7 @@ public sealed class ScenarioScheduler
                     Status = statusValue,
                     StartedAt = startedAt,
                     Duration = Elapsed(),
-                    Exception = exception,
+                    Exception = statusValue == StepStatus.Failed ? thrown : null,
                     TimedOut = statusValue == StepStatus.Failed && operationWatch.TimedOut,
                     SkipReason = statusValue == StepStatus.Skipped ? CanceledSkipReason : null,
                     SkipCause = statusValue == StepStatus.Skipped ? SkipCause.Canceled : null,
@@ -1150,7 +1149,7 @@ public sealed class ScenarioScheduler
                     TraceId = activity?.TraceId.ToString(),
                     SpanId = activity?.SpanId.ToString(),
                 },
-                null, operationWatch.CancellationStarted, operationWatch.TimedOut);
+                null, operationWatch.CancellationStarted, operationWatch.TimedOut, thrown, activity);
     }
 
     /// <summary>Starts a step's span with its identity tags, or returns null when nothing listens.</summary>
@@ -1222,7 +1221,35 @@ public sealed class ScenarioScheduler
         }
     }
 
-    private readonly record struct NodeOutcome(StepResult Result, object? Output, bool Canceled = false, bool StepTimedOut = false);
+    /// <param name="Result">The result as the step itself ended; the scheduler may still overrule it.</param>
+    /// <param name="Output">What a passed step returned.</param>
+    /// <param name="Canceled">Whether the step was asked to stop.</param>
+    /// <param name="StepTimedOut">Whether that was for its own timeout.</param>
+    /// <param name="Thrown">What ended the step, also when it was cancelled; null when it returned.</param>
+    /// <param name="Activity">The step's span, ended but not stopped: it is stopped with the final result.</param>
+    private readonly record struct NodeOutcome(
+        StepResult Result, object? Output, bool Canceled, bool StepTimedOut, Exception? Thrown, Activity? Activity);
+
+    /// <summary>Puts a step's final result on its span, so a trace says what the run says.</summary>
+    private static void RecordOutcome(Activity? activity, StepResult result)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, result.Status switch
+        {
+            StepStatus.Passed => "pass",
+            StepStatus.Failed => "fail",
+            _ => "skipped",
+        });
+        if (result is { Status: StepStatus.Failed, Exception: { } exception })
+        {
+            activity.SetStatus(ActivityStatusCode.Error, exception.Message);
+            activity.AddException(exception);
+        }
+    }
 
     // Prepared nodes can yield during starting callbacks. Serialize starts and finishes together,
     // preserving IStepObserver's contract without holding any scenario-global execution lock.

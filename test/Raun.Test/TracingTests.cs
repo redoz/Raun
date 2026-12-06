@@ -171,6 +171,101 @@ public class TracingTests
         Assert.Contains(exception.Tags, t => t.Key == "exception.message" && (string?)t.Value == "boom");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_step_the_scenario_timeout_cut_short_keeps_what_it_threw_and_fails_on_its_span(bool cooperative)
+    {
+        var id = NewId();
+        var clock = new ManualClock();
+        using var capture = new Capture(id);
+        var thrown = new InvalidOperationException("the connection was half open");
+        var step = Node(0, async (_, ctx) =>
+        {
+            clock.Advance(TimeSpan.FromHours(1));
+            try
+            {
+                await Task.Delay(Generous, ctx.CancellationToken);
+            }
+            catch (OperationCanceledException) when (!cooperative)
+            {
+                throw thrown;
+            }
+
+            return null;
+        });
+        var def = new ScenarioDefinition
+        {
+            ScenarioId = id, DisplayName = id, MethodName = id, Namespace = "", TypeName = "", Timeout = TimeSpan.FromMinutes(1), Nodes = [step],
+        };
+
+        var results = await WithTimeout(new ScenarioScheduler { DeadlineClock = clock.Seam }.RunAsync(def));
+
+        var timeout = Assert.IsType<TimeoutException>(results[0].Exception);
+        if (cooperative) { Assert.IsAssignableFrom<OperationCanceledException>(timeout.InnerException); }
+        else { Assert.Same(thrown, timeout.InnerException); }
+        var span = Assert.Single(capture.Spans);
+        Assert.Equal("fail", span.GetTagItem(RaunTelemetry.Attributes.TestCaseResultStatus));
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal(timeout.Message, span.StatusDescription);
+        Assert.Single(span.Events, e => e.Name == "exception");
+    }
+
+    [Fact]
+    public async Task A_branch_selector_that_throws_fails_the_span_of_its_step()
+    {
+        var id = NewId();
+        using var capture = new Capture(id);
+        var def = Def(id, new ScenarioNode
+        {
+            Index = 0, StepId = "step-0", Phase = "When", OperationName = "Decide", DisplayNameTemplate = "decide", DependsOn = [],
+            Arms = ["if"], SelectArm = _ => throw new InvalidOperationException("no such arm"), Invoke = (_, _) => Task.FromResult<object?>(null),
+        });
+
+        var results = await WithTimeout(new ScenarioScheduler().RunAsync(def));
+
+        Assert.Equal(StepStatus.Failed, results[0].Status);
+        var span = Assert.Single(capture.Spans);
+        Assert.Equal("fail", span.GetTagItem(RaunTelemetry.Attributes.TestCaseResultStatus));
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+    }
+
+    [Fact]
+    public async Task A_span_ends_with_its_step_and_not_when_the_scheduler_hears_of_it()
+    {
+        // The observer holds the loop while the second step is already done.
+        var id = NewId();
+        using var capture = new Capture(id);
+        var secondDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var def = Def(id,
+            Node(0, (_, _) => Task.FromResult<object?>(null)),
+            Node(1, (_, _) => { secondDone.SetResult(); return Task.FromResult<object?>(null); }));
+
+        var observer = new SlowToHear(secondDone.Task);
+        await WithTimeout(new ScenarioScheduler().RunAsync(def, observer: observer));
+
+        Assert.Equal(2, capture.Spans.Count);
+        Assert.All(capture.Spans, span => Assert.True(span.StartTimeUtc + span.Duration < observer.HeardFirstAt));
+    }
+
+    private sealed class SlowToHear(Task ready) : IStepObserver
+    {
+        /// <summary>When the observer let the loop go on after the first step it heard of.</summary>
+        public DateTime HeardFirstAt { get; private set; }
+
+        public Task OnStepStartingAsync(StepContext context) => Task.CompletedTask;
+
+        public async Task OnStepFinishedAsync(StepResult result)
+        {
+            await ready;
+            if (HeardFirstAt == default)
+            {
+                await Task.Delay(500);
+                HeardFirstAt = DateTime.UtcNow;
+            }
+        }
+    }
+
     [Fact]
     public async Task Log_lines_and_resource_effects_become_span_events_in_order()
     {
