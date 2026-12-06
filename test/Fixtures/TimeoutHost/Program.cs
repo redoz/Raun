@@ -5,6 +5,11 @@ using Raun.Scheduling;
 using TimeoutHost;
 
 var mode = args[0];
+if (mode == "early-listener")
+{
+    await EarlyListener.RunAsync();
+    return;
+}
 if (await RunModes.TryRunAsync(mode, args[1..]))
 {
     Console.WriteLine("COMPLETED");

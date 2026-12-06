@@ -20,7 +20,7 @@ public sealed class ReturnTitleRuntimeTests
         var output = new Seed("returned", "original");
         using var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == RaunTelemetry.Source.Name,
+            ShouldListenTo = source => source.Name == RaunTelemetry.SourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
         };
         ActivitySource.AddActivityListener(listener);

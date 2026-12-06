@@ -23,8 +23,47 @@ public static class RaunTelemetry
     /// <summary>The <see cref="ActivitySource"/> name to subscribe to.</summary>
     public const string SourceName = "Raun";
 
-    /// <summary>The source every Raun span comes from.</summary>
-    public static ActivitySource Source { get; } = new(SourceName, Version());
+    private static readonly object Gate = new();
+    private static volatile ActivitySource? source;
+
+    [ThreadStatic]
+    private static bool creating;
+
+    /// <summary>The source every Raun span comes from. A listener recognises it by
+    /// <see cref="SourceName"/>: its <see cref="ActivityListener.ShouldListenTo"/> is asked while the
+    /// source is being created, when there is nothing to return here yet.</summary>
+    /// <exception cref="InvalidOperationException">Read by a listener while the source is being created.</exception>
+    public static ActivitySource Source => source ?? CreateSource();
+
+    // Not a static initializer: creating the source calls every listener in the process, and .NET
+    // remembers an initializer that threw, so one bad listener would fail every scenario from then on.
+    private static ActivitySource CreateSource()
+    {
+        if (creating)
+        {
+            throw new InvalidOperationException(
+                "An ActivityListener read RaunTelemetry.Source in ShouldListenTo while that source was being created. "
+                + "Compare the source's name with RaunTelemetry.SourceName instead.");
+        }
+
+        lock (Gate)
+        {
+            if (source is null)
+            {
+                creating = true;
+                try
+                {
+                    source = new ActivitySource(SourceName, Version());
+                }
+                finally
+                {
+                    creating = false;
+                }
+            }
+
+            return source!;
+        }
+    }
 
     /// <summary>Attribute names. Test-related ones follow the OpenTelemetry semantic conventions.</summary>
     public static class Attributes

@@ -38,6 +38,17 @@ public class TimeoutProcessTests
     }
 
     [Fact]
+    public async Task A_listener_that_reads_the_source_too_early_is_told_so_and_fails_no_later_scenario()
+    {
+        // The failure used to stay for the life of the process: every later scenario failed too.
+        var result = await TimeoutHostProcess.RunAsync("early-listener");
+
+        Assert.Contains("WITH_LISTENER:InvalidOperationException:", result.Output, StringComparison.Ordinal);
+        Assert.Contains("RaunTelemetry.SourceName", result.Output, StringComparison.Ordinal);
+        Assert.Contains("WITHOUT_LISTENER:Passed", result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Hard_termination_bypasses_blocked_managed_shutdown()
     {
         var result = await TimeoutHostProcess.RunAsync("process-exit");
