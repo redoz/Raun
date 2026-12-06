@@ -1,7 +1,7 @@
 <Project>
 
   <!-- Set this before SDK targets determine whether an external .pdb should be packed. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Raun' or '$(MSBuildProjectName)' == 'Raun.Mtp' or '$(MSBuildProjectName)' == 'Raun.Aspire' or '$(MSBuildProjectName)' == 'Raun.Coverage'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Raun' or '$(MSBuildProjectName)' == 'Raun.Mtp' or '$(MSBuildProjectName)' == 'Raun.Aspire' or '$(MSBuildProjectName)' == 'Raun.Coverage' or '$(MSBuildProjectName)' == 'Raun.Coverage.Runtime'">
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 

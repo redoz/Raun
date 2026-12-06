@@ -4,12 +4,128 @@ using System.Xml;
 using Raun.Coverage.Inventory;
 using Raun.Coverage.MicrosoftXml;
 using Raun.Coverage.Projects;
+using Raun.Reporting.Coverage;
 using Xunit;
 
 namespace Raun.Coverage.Test;
 
 public sealed class CoverageResolverTests
 {
+    [Theory]
+    [InlineData("yes", "yes", (int)EvidenceStatus.Complete, null)]
+    [InlineData("yes", "no", (int)EvidenceStatus.Incomplete, "rhs-entered")]
+    [InlineData("no", "yes", (int)EvidenceStatus.Incomplete, "rhs-bypassed")]
+    [InlineData("no", "no", (int)EvidenceStatus.NotReached, null)]
+    public void Standalone_short_circuit_uses_direct_edge_pair(string entered, string bypassed, int expected, string? reason)
+    {
+        var branch = Decision("class C { bool M(bool a, bool b) => a || b; }");
+        var binary = (Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax)branch.Syntax;
+        var span = binary.OperatorToken.GetLocation().GetLineSpan();
+        var mid = new Microsoft.CodeAnalysis.Text.LinePosition(span.StartLinePosition.Line, span.StartLinePosition.Character + 1);
+        var edges = Read(Xml(branch, (new(span.Path, span.StartLinePosition, mid), entered), (new(span.Path, mid, span.EndLinePosition), bypassed)))
+            .Modules[0].Ranges.Select(r => r with { Source = r.Source with { Path = r.Source.Path + ".raun-edges" } });
+        var module = Read(Xml(branch, "partial")).Modules[0];
+        var observations = new CoverageObservations([module with { Ranges = [.. module.Ranges, .. edges] }]);
+        var status = CoverageResolver.Resolve(branch, observations);
+        Assert.Equal((EvidenceStatus)expected, status);
+        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        Assert.Equal(reason, Assert.Single(source.Branches).Reason);
+        Assert.Contains(source.Execution, r => source.Text.Substring(r.Start, r.Length) == "b" && r.State == (entered == "yes" ? "executed" : "missed"));
+    }
+
+    [Theory]
+    [InlineData("&&", "yes", "no", true, true)]
+    [InlineData("||", "no", "yes", true, true)]
+    [InlineData("&&", "no", "yes", false, false)]
+    [InlineData("||", "yes", "no", false, false)]
+    [InlineData("&&", "yes", "yes", true, false)]
+    public void Ternary_arm_evidence_establishes_only_required_operands(string op, string yes, string no, bool rightRan, bool bypassExcluded)
+    {
+        var compilation = TestCompilation.Create($"class C {{ int M(bool a, bool b) => (a {op} b) ? 1 : 2; }}");
+        var branches = BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken);
+        var condition = Assert.Single(branches, b => b.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax);
+        var ternary = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)Assert.Single(branches, b => b != condition).Syntax;
+        var observations = Read(Xml(condition, (condition.Syntax.GetLocation().GetLineSpan(), "partial"),
+            (ternary.WhenTrue.GetLocation().GetLineSpan(), yes), (ternary.WhenFalse.GetLocation().GetLineSpan(), no)));
+        var status = CoverageResolver.Resolve(condition, observations);
+        Assert.Equal(bypassExcluded, status == EvidenceStatus.Incomplete);
+        var source = Assert.Single(CoverageSourceBuilder.Build([(condition, BranchCategory.Logic, status)], observations));
+        var executed = source.Execution.Where(item => item.State == "executed").Select(item => source.Text.Substring(item.Start, item.Length)).ToArray();
+        Assert.Contains("a", executed);
+        Assert.Equal(rightRan, executed.Contains("b", StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("yes", "yes", (int)EvidenceStatus.Complete, null)]
+    [InlineData("no", "yes", (int)EvidenceStatus.Incomplete, "condition-false")]
+    [InlineData("yes", "no", (int)EvidenceStatus.Incomplete, "condition-true")]
+    public void Implicit_else_is_measured_only_by_verified_edge_pairs(string taken, string bypassed, int expected, string? reason)
+    {
+        var branch = Decision("class C { int M(bool b) { if (b) System.Console.WriteLine(1); return 2; } }");
+        var location = branch.Syntax.GetLocation().GetLineSpan();
+        var start = location.StartLinePosition;
+        var middle = new Microsoft.CodeAnalysis.Text.LinePosition(start.Line, start.Character + 1);
+        var end = new Microsoft.CodeAnalysis.Text.LinePosition(start.Line, start.Character + 2);
+        var markers = branch with { Outcomes = [new(location.Path, start, middle), new(location.Path, middle, end)] };
+        var original = Read(Xml(branch, "yes"));
+        var edgeRanges = Read(Xml(markers, taken, bypassed)).Modules[0].Ranges
+            .Select(r => r with { Source = r.Source with { Path = r.Source.Path + ".raun-edges" } }).ToArray();
+        CoverageObservations With(IEnumerable<CoverageRange> extra) => new([original.Modules[0] with { Ranges = [..original.Modules[0].Ranges, ..extra] }]);
+        Assert.Equal((EvidenceStatus)expected, CoverageResolver.Resolve(branch, With(edgeRanges)));
+        Assert.Equal(reason, Assert.Single(Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, (EvidenceStatus)expected)], With(edgeRanges))).Branches).Reason);
+        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, With(edgeRanges.Take(1))));
+        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, With(edgeRanges.Select(r => r with { Source = r.Source with { Checksum = "wrong" } }))));
+    }
+
+    [Theory]
+    [InlineData("no", "no", "no", (int)EvidenceStatus.NotReached)]
+    [InlineData("yes", "yes", "no", (int)EvidenceStatus.Incomplete)]
+    [InlineData("yes", "yes", "yes", (int)EvidenceStatus.Complete)]
+    [InlineData("yes", "partial", "yes", (int)EvidenceStatus.Unknown)]
+    public void Switch_expression_requires_independent_evidence_for_every_arm(string first, string second, string last, int expected)
+    {
+        var compilation = TestCompilation.Create("class C { int M(int i) => i switch { 0 => 10, 1 => 20, _ => 30 }; }");
+        var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
+        var expression = (Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax)branch.Syntax;
+        var probes = branch with { Outcomes = [.. expression.Arms.Select(a => a.Expression.GetLocation().GetLineSpan())] };
+        Assert.Equal((EvidenceStatus)expected, CoverageResolver.Resolve(branch, Read(Xml(probes, first, second, last))));
+    }
+
+    [Theory]
+    [InlineData("yes", "yes", (int)EvidenceStatus.Complete)]
+    [InlineData("no", "yes", (int)EvidenceStatus.Incomplete)]
+    public void Separate_ternary_arm_ranges_measure_outcomes(string left, string right, int expected)
+    {
+        var compilation = TestCompilation.Create("class C { int M(bool b) => b ? 11 : 22; }");
+        var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
+        var expression = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)branch.Syntax;
+        var probes = branch with { Outcomes = [expression.WhenTrue.GetLocation().GetLineSpan(), expression.WhenFalse.GetLocation().GetLineSpan()] };
+        var observations = Read(Xml(probes, left, right));
+        var status = CoverageResolver.Resolve(branch, observations);
+        Assert.Equal((EvidenceStatus)expected, status);
+        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        Assert.Equal(left == "yes" ? null : "condition-false", Assert.Single(source.Branches).Reason);
+        Assert.Collection(Assert.Single(source.Branches).Parts,
+            condition => Assert.Equal(left == "yes" ? "Both true and false" : "False only", condition.Judgment),
+            yes => Assert.Equal(left == "yes" ? "Taken" : "Not taken", yes.Judgment),
+            no => Assert.Equal("Taken", no.Judgment));
+    }
+
+    [Fact]
+    public void Mixed_initializer_and_missed_lambda_do_not_decide_ternary_outcomes()
+    {
+        var branch = Decision("class C { object M(bool b) => b ? null : new System.Func<int>(() => 42); }");
+        var conditional = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)branch.Syntax;
+        var callback = Assert.Single(conditional.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax>());
+        var observations = Read(Xml(branch, (conditional.GetLocation().GetLineSpan(), "partial"), (callback.Body.GetLocation().GetLineSpan(), "no")));
+        var status = CoverageResolver.Resolve(branch, observations);
+        Assert.Equal("unknown", CoverageOutcome.Of(status).Outcome);
+        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        var part = Assert.Single(source.Branches).Parts.Single(p => p.Label == "False arm");
+        Assert.Equal("Not measured", part.Judgment);
+        Assert.DoesNotContain(part.Ranges, range => source.Text.Substring(range.Start, range.Length).Contains("42", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Both_explicit_arms_require_positive_evidence()
     {

@@ -164,6 +164,16 @@ const stepWithEvidence = (sample: ReportModel): ReportScenario =>
         attachments: [{ name: 'response.txt', value: 'A captured response' }],
       },
       { index: 1, name: 'Then the patient is ready', startMs: 100, durationMs: 50, after: [0] },
+      {
+        index: 2,
+        name: 'Teardown',
+        startMs: 150,
+        durationMs: 3.9,
+        after: [1],
+        isLifecycle: true,
+        notes: ['Cleanup completed'],
+        logs: ['Disposed world'],
+      },
     ],
   });
 
@@ -627,6 +637,52 @@ test('Escape in an open prerequisite list returns focus to the timing disclosure
   await expect(first.locator('.step-gantt'), 'Escape returns focus to the timing disclosure').toBeFocused();
 });
 
+test('collapsed steps keep their status, duration, bar and lifecycle guides', async ({ openReport, sample, page }) => {
+  const scenario = scenarioNamed(sample, SAMPLE.parallelArrange);
+  await showScenario(openReport, sample, scenario);
+  const first = stepWhere(scenario, 'first ordinary step', (step) => !step.isLifecycle);
+  const teardown = stepWhere(scenario, 'Teardown', (step) => step.displayName === 'Teardown');
+  for (const step of [first, setupStepIn(scenario), teardown]) {
+    const row = stepRow(page, step.stepId);
+    await expect(row).not.toContainClass('open');
+    await expect(row.locator('.scenario-status')).toBeVisible();
+    await expect(row.locator('.step-gantt .step-duration')).toHaveText(/\d/);
+    await expect(row.locator('.gantt-bar')).toBeVisible();
+  }
+  await expect(
+    page.locator(`[data-join-step="${first.stepId}"] [data-source-step="${setupStepIn(scenario).stepId}"]`).first(),
+  ).toBeAttached();
+  await expect(
+    page.locator(`[data-join-step="${teardown.stepId}"] [data-source-step="${teardown.stepId}"]`).first(),
+  ).toBeAttached();
+});
+
+test('notes keep the evidence icon and duration centered on ordinary and lifecycle rows', async ({
+  openReport,
+  sample,
+  page,
+}) => {
+  await showScenario(openReport, sample, stepWithEvidence(sample));
+  for (const width of [1200, 560]) {
+    await page.setViewportSize({ width, height: 1100 });
+    for (const id of ['flow-0', 'flow-2']) {
+      const row = stepRow(page, id);
+      const offsets = await row.evaluate((node) => {
+        const center = (el: Element) => {
+          const box = el.getBoundingClientRect();
+          return box.top + box.height / 2;
+        };
+        return ['.step-logs-toggle svg', '.step-duration'].map((selector) => {
+          const item = node.querySelector(selector);
+          if (!item) throw new Error(`missing ${selector}`);
+          return center(item) - center(node);
+        });
+      });
+      expect(Math.max(...offsets.map(Math.abs))).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
 test('following a prerequisite to Setup reveals the lifecycle row and focuses its timing', async ({
   openReport,
   sample,
@@ -713,7 +769,10 @@ test('sync markers sit mid-row on their timing band, which a note makes taller t
     await nextFrames(page);
 
     const offsets = await markerOffsetsFromRowMiddle(page);
-    expect(offsets, `both markers of the join from step 0 are drawn (at ${width}px)`).toHaveLength(2);
+    expect(
+      offsets.map((marker) => marker.step),
+      `both ends of both joins are drawn (at ${width}px)`,
+    ).toEqual(['flow-0', 'flow-1', 'flow-1', 'flow-2']);
     for (const { step, offset } of offsets) {
       expectNear(offset, 0, { within: 1 }, `Sync marker is centred on its row at width ${width}: ${step ?? '?'}`);
     }
@@ -1144,8 +1203,8 @@ test('a collection fan-in has one merge guide, and Setup dependencies get none',
   await expect(joinOf(page, bulk.importer), 'A collection fan-in has one merge guide').toHaveCount(1);
   await expect(
     page.locator('.gantt-join'),
-    'Both multiple and single dependencies have guides; Setup dependencies do not',
-  ).toHaveCount(2);
+    'Three Setup releases, the importer, its assertion and Teardown have guides',
+  ).toHaveCount(6);
   const sources = await joinSources(joinOf(page, bulk.importer));
   expect(sources, 'Merge guides use all data predecessors and exclude Setup').toEqual(bulk.userIds);
 });
@@ -1304,6 +1363,12 @@ test("hatching fills the queued step's wait, from release to start", async ({ op
   expect(hatch.top, 'The wait hatch fills the queued row').toBeLessThanOrEqual(sync.row.top + 0.5);
   expect(hatch.bottom, 'The wait hatch fills the queued row').toBeGreaterThanOrEqual(sync.row.bottom - 0.5);
   expect(sync.background, 'The wait hatch is a stripe pattern').toContain('repeating-linear-gradient');
+  await page.mouse.move((hatch.left + hatch.right) / 2, (hatch.top + hatch.bottom) / 2);
+  const tip = page.getByRole('tooltip').filter({ hasText: 'Waited 300.0 ms' });
+  await expect(tip).toBeVisible();
+  await expect(page.locator('[data-join-step="flow-2"]')).toContainClass('is-hovered');
+  await page.mouse.move(0, 0);
+  await expect(tip).toBeHidden();
   await saveScreenshot(page, 'queued-join-dark');
 });
 
@@ -1539,7 +1604,7 @@ function timingTracksAndBackgrounds(page: Page): Promise<TrackBackground[]> {
       const outer = entry.getBoundingClientRect();
       const track = entry.querySelector('.gantt-track')?.getBoundingClientRect();
       const padded = !entry.classList.contains('matrix-row');
-      const details = entry.matches('.open,:has(>.step-notes),:has(>.step-prerequisites:not([hidden]))');
+      const details = entry.matches('.open,:has(.step-notes),:has(>.step-prerequisites:not([hidden]))');
       const bottom =
         padded && !details ? outer.bottom - parseFloat(getComputedStyle(entry).borderBottomWidth) : row.bottom;
       return {

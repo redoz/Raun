@@ -24,7 +24,7 @@ public sealed class PackageScenarios : Scenarios
     [Teardown(Run.OnSuccess)]
     public async Task ConsumePackages(string sample, SupportedSdk sdk)
     {
-        var feed = await Given.BuiltPackages().Note("All four packages must exist at the same version.");
+        var feed = await Given.BuiltPackages().Note("All packages must exist at the same version.");
         var consumer = await Given.IsolatedConsumer(feed, sample, sdk)
             .Note($"Only {feed} supplies Raun packages; a fresh cache prevents an older build masking a broken package.");
         await When.Restoring(consumer);

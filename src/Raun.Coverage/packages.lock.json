@@ -171,6 +171,9 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
         }
       },
+      "raun.coverage.runtime": {
+        "type": "Project"
+      },
       "raun.mtp": {
         "type": "Project",
         "dependencies": {
@@ -378,6 +381,9 @@
         }
       },
       "raun": {
+        "type": "Project"
+      },
+      "raun.coverage.runtime": {
         "type": "Project"
       },
       "raun.mtp": {

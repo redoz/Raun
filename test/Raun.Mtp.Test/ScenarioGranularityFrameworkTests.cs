@@ -8,11 +8,17 @@ using Xunit.Sdk;
 
 namespace Raun.Mtp.Test;
 
+// Other framework tests issue unfiltered runs against the same process-wide
+// ScenarioRegistry. They must not execute these counter fixtures mid-assertion.
+[CollectionDefinition(DisableParallelization = true)]
+public sealed class ExclusiveScenarioRegistry;
+
 /// <summary>
 /// A scenario as one test, end to end through <see cref="RaunTestFramework"/>: what a runner that
 /// executes every test on its own (Stryker.NET) discovers, asks for and gets back. With one test per
 /// step such a runner re-runs a scenario's earlier steps for every later one; here each step runs once.
 /// </summary>
+[Collection<ExclusiveScenarioRegistry>]
 public class ScenarioGranularityFrameworkTests
 {
     private static readonly Func<string, string?> NoEnvironment = _ => null;

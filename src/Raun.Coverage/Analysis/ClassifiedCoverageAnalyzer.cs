@@ -85,8 +85,8 @@ public static class ClassifiedCoverageAnalyzer
                 var category = pipeline.Classify(branch.Context);
                 diagnostics.AddRange(category.Diagnostics);
                 facts.Add(new AnalyzedBranch(branch.Descriptor.Member, category.Category, branch.Measurement,
-                    branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable
-                        : project.IsVerified ? CoverageResolver.Resolve(branch, verifiedObservations, sourceVerification) : EvidenceStatus.Unknown) { Source = branch, Observations = project.IsVerified ? verifiedObservations : null });
+                    project.IsVerified ? CoverageResolver.Resolve(branch, verifiedObservations, sourceVerification)
+                        : branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown) { Source = branch, Observations = project.IsVerified ? verifiedObservations : null });
             }
         }
         var types = facts.GroupBy(branch => (branch.Member.Assembly, branch.Member.Type))
@@ -95,7 +95,7 @@ public static class ClassifiedCoverageAnalyzer
                 group.GroupBy(branch => branch.Member.Signature).OrderBy(method => method.Key, StringComparer.Ordinal)
                     .Select(method => new ReportCoverageMethod(method.Key, Summarize(method)) { Sources = CoverageSourceBuilder.Build(method.Where(fact => fact.Source is not null).Select(fact => (fact.Source!, fact.Category, fact.Status)), method.First().Observations) }).ToArray()) { Namespace = group.First().Member.Namespace }).ToArray();
         return new CoverageAnalysis(
-            new ReportCoverage { Status = "available", BranchPaths = SummarizeBranchPaths(observations), Categories = Summarize(facts), Types = types, Diagnostics = warnings.Concat(diagnostics).Distinct(StringComparer.Ordinal).ToArray() },
+            new ReportCoverage { Status = "available", BranchPaths = SummarizeBranchPaths(observations), Categories = Summarize(facts), Types = types, Projects = loaded.ScopeProjects, Diagnostics = warnings.Concat(diagnostics).Distinct(StringComparer.Ordinal).ToArray() },
             warnings);
     }
 

@@ -10,6 +10,7 @@ internal sealed record CoverageRange(CoverageSource Source, LinePosition Start, 
 {
     public int ILStart { get; init; } = -1;
     public int ILEnd { get; init; } = -1;
+    public long? ExecutionCount { get; init; }
 }
 internal sealed record CoverageLine(string Path, int Line, long Hits);
 internal sealed record CoveragePath(string SourcePath, string Method, int Line, int Offset, int Path, long Hits)

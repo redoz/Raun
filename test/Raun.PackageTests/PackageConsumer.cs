@@ -10,7 +10,7 @@ namespace Raun.PackageTests;
 [System.ComponentModel.DisplayName("Consumer")]
 public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
 {
-    private static readonly HashSet<string> PackageIds = ["Raun", "Raun.Mtp", "Raun.Aspire", "Raun.Coverage"];
+    private static readonly HashSet<string> PackageIds = ["Raun", "Raun.Mtp", "Raun.Aspire", "Raun.Coverage.Runtime", "Raun.Coverage"];
 
     private PackageConsumer(string root, string project, string version, ConsumerBaseline baseline)
     {
@@ -130,7 +130,7 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
             if (PackageIds.Contains(id))
                 Assert.True(versions.TryAdd(id, metadata.Elements().Single(e => e.Name.LocalName == "version").Value), $"Duplicate package: {id}");
         }
-        Assert.True(PackageIds.SetEquals(versions.Keys), "Expected all four Raun packages in the local feed.");
+        Assert.True(PackageIds.SetEquals(versions.Keys), "Expected all Raun packages in the local feed.");
         return Assert.Single(versions.Values.Distinct(StringComparer.Ordinal));
     }
 

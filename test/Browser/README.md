@@ -50,7 +50,10 @@ name matches. Screenshots, the rendered pages and traces of failed tests land in
 
 Environment:
 
-- `RAUN_SAMPLE_REPORT` (required for `npm test`): the HTML report that the sample wrote, `AppointmentTests_net10.0.html`.
+- `RAUN_SAMPLE_REPORT`: the AppointmentTests HTML report for the regular browser suite.
+- `RAUN_ASPIRE_REPORT`: selects the Aspire statement-coverage suite instead. Point it at the
+  trace report produced with `--coverage` and run `npm test`. For a statements-only report
+  (including the container run), use `npm test -- --grep-invert 'classified paths'`.
 - `RAUN_REPORT_TEMPLATE`: use another template instead of the one in `src/`. To check that a test
   can fail, break a copy of the template and point this at it.
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE`: use an existing Chromium instead of Playwright's download.

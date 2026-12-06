@@ -7,6 +7,13 @@
          trusts an X-Role header. Exempt it from the repo's analyzer strictness. -->
     <NoWarn>$(NoWarn);CA1852;CA1050;CA2007;CA1812</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'TraceCoverage' or '$(Configuration)' == 'TraceCoverageImage'">
+    <Instrument>TestCoverage</Instrument>
+    <PathMap Condition="'$(Configuration)' == 'TraceCoverageImage'">$(MSBuildProjectDirectory)=/app</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- The API exports its own spans over OTLP when an endpoint is configured, so they land under

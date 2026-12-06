@@ -153,6 +153,15 @@ for (const name of [SAMPLE.priorityBooking, SAMPLE.bookingOutcomes]) {
     const expected = scenario.steps.flatMap((step) =>
       step.dependsOn.filter((from) => !transparent.has(from)).map((from) => [from, step.index]),
     );
+    const teardown = scenario.steps.find((step) => step.isLifecycle && step.displayName === 'Teardown');
+    expect(teardown).toBeDefined();
+    const ran = scenario.steps.filter(
+      (step) => step !== teardown && !transparent.has(step.index) && step.status === 'passed',
+    );
+    const endTimes = ran.map((step) => step.offsetMs + step.durationMs);
+    for (const step of ran.filter((step) => step.offsetMs + step.durationMs === Math.max(...endTimes))) {
+      expected.push([step.index, scenario.steps[scenario.steps.length - 1].index]);
+    }
     expect(
       await prerequisiteLinks(page),
       'guard, ordering and branch prerequisites stay, without synthetic merge links',

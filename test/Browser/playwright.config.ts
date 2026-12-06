@@ -10,7 +10,7 @@ const repositoryRoot = path.resolve(import.meta.dirname, '../..');
 
 export default defineConfig({
   testDir: 'specs',
-  testMatch: '*.spec.ts',
+  testMatch: process.env.RAUN_ASPIRE_REPORT ? '*.aspire.ts' : '*.spec.ts',
   // Screenshots, traces and the rendered fixture pages of each test land here.
   outputDir: path.join(repositoryRoot, 'artifacts/browser-tests'),
 

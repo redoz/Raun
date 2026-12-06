@@ -8,7 +8,10 @@ public sealed record ReportCoverage
     public IReadOnlyList<ReportCoverageCategory> Categories { get; init; } = [];
     public IReadOnlyList<ReportCoverageType> Types { get; init; } = [];
     public IReadOnlyList<string> Diagnostics { get; init; } = [];
+    public IReadOnlyList<ReportCoverageProject> Projects { get; init; } = [];
 }
+
+public sealed record ReportCoverageProject(string Assembly, string? TargetFramework, bool IsRoot, bool IsExcluded);
 
 /// <summary>Collector-reported branch paths, independent of the classified source inventory.</summary>
 public sealed record ReportCoverageBranchPaths(int Covered, int Total);
@@ -29,8 +32,14 @@ public sealed record ReportCoverageSource(string Path, int StartLine, string Tex
     public IReadOnlyList<int> NotExecutedLines { get; init; } = [];
     public IReadOnlyList<ReportCoverageExecution> Execution { get; init; } = [];
 }
-public sealed record ReportCoverageExecution(int Start, int Length, string State);
+public sealed record ReportCoverageExecution(int Start, int Length, string State)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExecutionCount { get; init; }
+}
 public sealed record ReportCoverageToken(int Start, int Length, string Kind);
+public sealed record ReportCoveragePart(string Label, string Judgment, IReadOnlyList<ReportSourceRange> Ranges);
+public sealed record ReportSourceRange(int Start, int Length);
 /// <summary>One classified branch inside a source snippet.</summary>
 /// <param name="Start">Offset of the branch in the snippet text.</param>
 /// <param name="Length">Length of the branch in the snippet text.</param>
@@ -49,6 +58,7 @@ public sealed record ReportCoverageBranch(int Start, int Length, BranchCategory?
     /// <c>partial</c>: <c>untriggered</c> (a check's condition ran but its throw never did) or null.
     /// </summary>
     public string? Reason { get; init; }
+    public IReadOnlyList<ReportCoveragePart> Parts { get; init; } = [];
 
     /// <summary>Observed path counters; their order does not imply true/false arm identity.</summary>
     public IReadOnlyList<long> PathHits { get; init; } = [];

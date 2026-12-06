@@ -89,10 +89,8 @@ test('the tree opens on the whole run, scored like the header', async ({ openRep
   await expect(page.locator('.coverage-row[aria-level="1"] .coverage-row-score')).toHaveText(
     `${covered}/${measurable}`,
   );
-  await expect(page.locator('.coverage-preview .coverage-scope-score')).toHaveText(
-    `${covered} of ${measurable} logic branches covered`,
-  );
-  await expect(page.locator('.coverage-collection>summary')).toHaveText('Reported source: 1 assembly');
+  await expect(page.locator('.coverage-scope-overview > h3 + .coverage-flow')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Assemblies covered 1' })).toBeVisible();
 });
 
 test('the flow fills its pane at 1:1, keeping body text size, and follows the splitter', async ({
@@ -204,10 +202,13 @@ test('the outcome column shows the four outcomes and nothing else', async ({ ope
 test('collector notes open from the caption', async ({ openReport, page }) => {
   await openCoverage(openReport);
 
-  await page.locator('.coverage-collection>summary').click();
+  await page.getByRole('button', { name: /Assemblies covered/ }).click();
 
   await expect(
-    page.locator('.coverage-collection>p', { hasText: 'Source scope: runtime dependencies of AppointmentTests' }),
+    page
+      .locator('.coverage-collection section')
+      .filter({ has: page.getByRole('heading', { name: 'Roots', exact: true }) })
+      .getByRole('link', { name: 'AppointmentTests', exact: true }),
   ).toBeVisible();
 });
 

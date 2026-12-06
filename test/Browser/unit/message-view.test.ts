@@ -97,7 +97,7 @@ function messageViewGlobals(): object {
     document,
     el,
     svgEl,
-    window: { matchMedia: () => ({ matches: true }) },
+    window: { addEventListener: () => undefined, matchMedia: () => ({ matches: true }) },
     setTimeout,
     clearTimeout,
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -285,7 +285,7 @@ function wholeReportGlobals(page: FakeDocument): object {
       // Frames never come in the fake.
     },
     document: page,
-    window: { matchMedia: () => ({ matches: true }) },
+    window: { addEventListener: () => undefined, matchMedia: () => ({ matches: true }) },
     location: { search: '?theme=light' },
     URLSearchParams,
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -632,7 +632,7 @@ test('phase coloring uses matching authored prefix once with an empty flow gutte
   const mismatched = drill([{ ...step, phase: 'When' }]);
   assert.equal(mismatched.querySelector('.phase-given'), null);
   assert.equal(mismatched.querySelector('.phase-when'), null);
-  assert.equal((textOf(head).match(/Given/g) ?? []).length, 1);
+  assert.equal((textOf(queryOne(head, '.dn')).match(/Given/g) ?? []).length, 1);
 });
 
 test('phase-like resource text remains one fully clickable part', () => {

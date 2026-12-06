@@ -1,6 +1,6 @@
 # Package-consumption scenarios
 
-Run this suite after packing all four Raun packages into `artifacts/`:
+Run this suite after packing all five Raun packages into `artifacts/`:
 
 ```sh
 dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
@@ -8,7 +8,7 @@ dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release 
 ```
 
 Set `RAUN_PACKAGE_FEED` to use a different local feed. It must contain exactly one
-version of each package, with all four versions matching.
+version of each package, with all versions matching.
 
 The cases build and run the Appointment sample, the Aspire sample, and a small
 app with a generated entry point. Each consumer sits outside the repository, uses

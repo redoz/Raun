@@ -263,8 +263,12 @@
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.9.0, )",
           "Microsoft.Extensions.FileSystemGlobbing": "[10.0.15, )",
           "Raun": "[1.0.0, )",
+          "Raun.Coverage.Runtime": "[1.0.0, )",
           "Raun.Mtp": "[1.0.0, )"
         }
+      },
+      "raun.coverage.runtime": {
+        "type": "Project"
       },
       "raun.mtp": {
         "type": "Project",
@@ -630,8 +634,12 @@
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.9.0, )",
           "Microsoft.Extensions.FileSystemGlobbing": "[10.0.15, )",
           "Raun": "[1.0.0, )",
+          "Raun.Coverage.Runtime": "[1.0.0, )",
           "Raun.Mtp": "[1.0.0, )"
         }
+      },
+      "raun.coverage.runtime": {
+        "type": "Project"
       },
       "raun.mtp": {
         "type": "Project",

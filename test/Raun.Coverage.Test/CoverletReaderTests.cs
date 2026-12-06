@@ -62,7 +62,7 @@ public sealed class CoverletReaderTests
     [Fact]
     public void Pdb_mapping_marks_shared_positive_lines_partial_and_zero_lines_missed()
     {
-        const string source = "class C { int M(bool b) { if (b) return 1; return 2; } }";
+        const string source = "class C { int M(bool b) { if (b) return 1;\nreturn 2;\n} }";
         var compilation = TestCompilation.Create(source);
         var encoded = CSharpSyntaxTree.ParseText(source, path: "fixture.cs", encoding: new UTF8Encoding(false));
         compilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(encoded);
@@ -78,6 +78,9 @@ public sealed class CoverletReaderTests
             var mapped = CoverletPdbMapper.Map(module, output);
             Assert.NotEmpty(mapped.Ranges);
             Assert.All(mapped.Ranges, range => Assert.Equal(CoverageHit.Partial, range.Hit));
+            Assert.All(mapped.Ranges, range => Assert.Null(range.ExecutionCount));
+            var counted = CoverletPdbMapper.Map(module with { Lines = [new CoverageLine("fixture.cs", 2, 7)] }, output);
+            Assert.Equal(7L, Assert.Single(counted.Ranges).ExecutionCount);
             Assert.True(ModuleIdentity.Matches(output, mapped));
             var zero = CoverletPdbMapper.Map(module with { Lines = [new CoverageLine("fixture.cs", 1, 0)] }, output);
             Assert.All(zero.Ranges, range => Assert.Equal(CoverageHit.No, range.Hit));

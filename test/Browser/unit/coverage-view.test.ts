@@ -141,13 +141,28 @@ interface ReportView {
  * function the template no longer has fails at the call.
  */
 interface CoverageViewScript {
+  statementScenario(owner: {
+    test: { scenarioId: string; steps: StatementStep[]; status: string };
+    name: string;
+    steps: Set<StatementStep>;
+  }): FakeElement;
+  statementCount: (statement: { minimum: number } | null, hits: string[], count: number | null) => string;
+  statementHeading(
+    statement: { tests: never[]; unattributed: boolean; partial: boolean },
+    hits: string[],
+    part: null,
+  ): string;
   coverageRank: (item: Ranked, category: BranchCategory) => CoverageRank;
   coverageCompare: (a: Ranked, b: Ranked, category: BranchCategory) => number;
   coverageSegments: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageSegment[];
   coverageLabels: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageLabel[];
   coverageHierarchy(types: readonly ReportCoverageType[]): HierarchyNode;
   coverageFlow(categories: readonly ReportCoverageCategory[]): { nodes: FlowNode[]; links: FlowLink[] };
-  buildCoverageSource(sources: readonly AnySource[], selection: BandSelection | null): FakeElement;
+  buildCoverageSource(
+    sources: readonly AnySource[],
+    selection: BandSelection | null,
+    statements?: () => Map<number, { start: number; end: number; title: string; hit: boolean }[]>,
+  ): FakeElement;
   buildCoverageReport(coverage: AnyCoverage): FakeElement;
   buildRunHeader(run: RunHeaderModel): FakeElement;
   buildReportViews(
@@ -194,7 +209,151 @@ const reportScript = loadTemplateSlices({
 const { coverageRank, coverageCompare, coverageSegments, coverageLabels } = reportScript;
 const { COVERAGE_OUTCOMES, COVERAGE_REASONS } = reportScript.exposed;
 
+test('execution frequency distinguishes counters, hit flags and unmeasured paths', () => {
+  const count = reportScript.statementCount;
+  assert.equal(count({ minimum: 2 }, ['executed'], 9), '9 executions');
+  assert.equal(count({ minimum: 2 }, ['executed'], null), 'At least 2 executions');
+  assert.equal(count(null, ['executed'], null), 'At least 1 execution');
+  assert.equal(count(null, ['missed'], null), '0 executions');
+  assert.equal(count(null, ['partial'], null), 'Count not measured');
+});
+
+test('aggregate execution remains visible without scenario attribution', () => {
+  const statement = { tests: [], unattributed: false, partial: false };
+  const heading = (hits: string[]) => reportScript.statementHeading(statement, hits, null);
+  assert.match(heading(['executed']), /^Executed/);
+  assert.match(heading(['partial']), /^Partly executed range/);
+  assert.equal(heading([]), 'No scenario attribution');
+  assert.equal(heading(['missed']), 'No recorded hits');
+});
+
+test('gutter distinguishes mixed, executed, missed and unmeasured lines', () => {
+  const fixture = source({
+    path: 'A.cs',
+    startLine: 1,
+    text: 'A(); B();\nC();\nD();\n// note',
+    execution: [
+      { start: 0, length: 4, state: 'executed' },
+      { start: 5, length: 4, state: 'missed' },
+      { start: 10, length: 4, state: 'executed' },
+      { start: 15, length: 4, state: 'missed' },
+    ],
+  });
+  assert.deepEqual(
+    sourceLines([fixture]).map((n) => n.getAttribute('data-execution')),
+    ['mixed', 'executed', 'missed', null],
+  );
+});
+
+test('a condition observed only true has a split gutter even though its statement ran', () => {
+  const fixture = source({
+    path: 'A.cs',
+    startLine: 1,
+    text: 'if (ok)\n  Run();',
+    execution: [
+      { start: 4, length: 2, state: 'executed' },
+      { start: 10, length: 6, state: 'executed' },
+    ],
+    branches: [
+      branch({
+        start: 0,
+        length: 16,
+        outcome: 'partial',
+        category: LOGIC,
+        reason: 'condition-true',
+        parts: [{ label: 'Condition', judgment: 'True only', ranges: [{ start: 4, length: 2 }] }],
+      }),
+    ],
+  });
+  const [condition, body] = sourceLines([fixture]);
+  assert.equal(condition.querySelector('.coverage-source-number')?.getAttribute('data-partial-range'), '');
+  assert.equal(body.querySelector('.coverage-source-number')?.getAttribute('data-partial-range'), null);
+  assert.equal(body.getAttribute('data-execution'), 'executed');
+});
+
+test('overlapping method excerpts retain both branches and show shared lines once', () => {
+  const categories = logic({ inventory: 1, covered: 1 });
+  const methods = ['First', 'Second'].map((name, i) => {
+    const start = i * 6;
+    const part = { label: name, judgment: 'Taken', ranges: [{ start, length: 4 }] };
+    const excerpt = source({
+      path: 'A.cs',
+      startLine: 10 + i,
+      text: i ? 'B();\r\nC();' : 'A();\r\nB();',
+      branches: [branch({ start, length: 4, outcome: 'covered', category: LOGIC, parts: [part] })],
+    });
+    return method(name + '()', categories, [excerpt]);
+  });
+  const nodes = descendantsOf(singleTypeView(categories, methods));
+  assert.deepEqual(nodes.map((n) => n.getAttribute('data-source-line')).filter(Boolean), ['10', '11', '12']);
+  assert.deepEqual(
+    nodes.filter((n) => n.getAttribute('data-coverage-part')).map((n) => n.textContent),
+    ['A();', 'C();'],
+  );
+});
+
+test('shared branch explanations do not repeat on a source line', () => {
+  const first = branch({ start: 0, length: 1, category: LOGIC, outcome: 'unknown', reason: 'shared-range' });
+  const [line] = sourceLines([
+    source({ path: 'Api.cs', startLine: 1, text: 'a && b', branches: [first, { ...first, start: 5 }] }),
+  ]);
+  assert.equal(line.title.split('Several branches').length, 2);
+});
+
+test('statement attribution follows columns within a classified excerpt', () => {
+  const fixture = source({
+    path: 'Api.cs',
+    startLine: 8,
+    text: 'first(); second();',
+    branches: [branch({ start: 0, length: 7, outcome: 'covered', category: LOGIC })],
+  });
+  const statements = new Map([
+    [
+      7,
+      [
+        { start: 0, end: 8, title: 'Hit by:\nAdmin', hit: true },
+        { start: 9, end: 18, title: 'Hit by:\nPatient', hit: true },
+      ],
+    ],
+  ]);
+  const nodes = descendantsOf(reportScript.buildCoverageSource([fixture], null, () => statements));
+  const label = (text: string) =>
+    required(
+      nodes.find((n) => n.textContent === text),
+      text,
+    ).getAttribute('aria-label') ?? '';
+  assert.match(label('first()'), /Admin/);
+  assert.doesNotMatch(label('first()'), /Patient/);
+  assert.match(label('second();'), /Patient/);
+  assert.ok(firstWithClass(nodes, 'coverage-branch-match'));
+});
+
 const OUTCOME_KEYS = ['covered', 'partial', 'uncovered', 'unknown'];
+
+type StatementStep = Pick<ReportScenario['steps'][number], 'displayName' | 'status' | 'isValueMerge'>;
+
+test('statement scenario shows status and groups omitted visible steps', () => {
+  const steps = ['Setup', 'Read', 'Read', 'internal', 'Wait', 'Write', 'Teardown'].map((displayName, i) => ({
+    displayName,
+    status: i === 5 ? 'failed' : 'passed',
+    isValueMerge: i === 3,
+  }));
+  const row = reportScript.statementScenario({
+    test: { scenarioId: 's', steps, status: 'failed' },
+    name: 'Booking',
+    steps: new Set([steps[2], steps[5]]),
+  });
+  const nodes = descendantsOf(row);
+  assert.deepEqual(
+    withClass(nodes, 'statement-gap').map((n) => n.textContent),
+    ['2 steps omitted', '1 step omitted', '1 step omitted'],
+  );
+  assert.deepEqual(
+    nodes.filter((n) => n.classList.contains('scenario-status')).map((n) => n.getAttribute('aria-label')),
+    ['failed', 'passed', 'failed'],
+  );
+  assert.equal(nodes.filter((n) => n.textContent === 'Read').length, 1);
+});
 
 // Branch categories, as the report numbers them.
 const ARGUMENT_CHECKS = BranchCategory.ArgumentCheck;
@@ -250,9 +409,12 @@ const logic = (given: Partial<ReportCoverageCounts>): ReportCoverageCategory[] =
 ];
 
 /** A classified branch; no reason and no recorded paths unless given. */
-const branch = (fields: Omit<ReportCoverageBranch, 'reason' | 'pathHits'> & Partial<ReportCoverageBranch>) => ({
+const branch = (
+  fields: Omit<ReportCoverageBranch, 'reason' | 'pathHits' | 'parts'> & Partial<ReportCoverageBranch>,
+) => ({
   reason: null,
   pathHits: [],
+  parts: [],
   ...fields,
 });
 
@@ -274,6 +436,7 @@ const coverage = (fields: Pick<ReportCoverage, 'categories'> & Partial<ReportCov
   branchPaths: null,
   types: [],
   diagnostics: [],
+  projects: [],
   ...fields,
 });
 
@@ -410,7 +573,22 @@ test('the four coverage outcomes are one shared, ordered vocabulary with an expl
   const labels = local(COVERAGE_OUTCOMES.map((outcome) => outcome.label));
   assert.deepEqual(labels, ['Covered', 'Partly covered', 'Not covered', "Can't tell"]);
   const reasons = Object.keys(COVERAGE_REASONS).sort();
-  assert.deepEqual(reasons, ['expression', 'filter', 'library', 'shared-range', 'unresolved', 'untriggered']);
+  assert.deepEqual(reasons, [
+    'condition-false',
+    'condition-true',
+    'expression',
+    'fallback-used',
+    'filter',
+    'helper-returned',
+    'helper-threw',
+    'library',
+    'rhs-bypassed',
+    'rhs-entered',
+    'shared-range',
+    'unresolved',
+    'untriggered',
+    'value-present',
+  ]);
   assert.equal(
     COVERAGE_REASONS.filter,
     'The exception filter ran. Its true and false outcomes cannot be determined from this coverage data.',
@@ -600,8 +778,11 @@ test('a row whose logic branches are all unknown shows no score', () => {
     row.some((node) => node.className === 'coverage-bar'),
     false,
   );
-  const scopeScore = firstWithClass(descendantsOf(view), 'coverage-scope-score');
-  assert.equal(scopeScore.textContent, 'No measurable logic branches in this scope');
+  const overview = firstWithClass(descendantsOf(view), 'coverage-scope-overview');
+  assert.deepEqual(
+    overview.children.map((n) => n.className),
+    ['coverage-preview-name', 'coverage-flow'],
+  );
 });
 
 test('expanding rows reveals the hierarchy and collapsing hides it again', () => {
@@ -626,15 +807,10 @@ test('expanding rows reveals the hierarchy and collapsing hides it again', () =>
 test('a selected scope shows its per-kind summary and a selected method shows its source', () => {
   const view = treeView();
   const nodes = (): FakeElement[] => descendantsOf(view);
+  assert.ok(firstWithClass(nodes(), 'coverage-review-file').open);
   select(view, 'Zeta');
   assert.equal(detailName(view), 'Zeta');
-  assert.ok(
-    nodes().some(
-      (node) => node.className === 'coverage-scope-score' && node.textContent === '0 of 6 logic branches covered',
-    ),
-  );
-  const kinds = withClass(nodes(), 'coverage-kind-name').map((node) => node.textContent);
-  assert.deepEqual(kinds, ['Argument checks · 3 branches', 'Logic · 7 branches']);
+  assert.ok(nodes().some((node) => node.textContent === 'No source snippets in this scope.'));
   assert.equal(
     nodes().some((node) => node.className === 'coverage-source'),
     false,
@@ -807,6 +983,11 @@ test('under a band a method shows only the snippets with branches in that band',
   const sources = [snippet('if (other) Skip();', 10, 'covered'), snippet('if (large) Skip();', 20, 'uncovered')];
   const view = singleTypeView(categories, [method('N.C.Large()', categories, sources)]);
   band(view, 'Logic → Not covered').dispatch('click');
+  const lines = descendantsOf(view).filter((n) => n.getAttribute('data-source-line'));
+  assert.deepEqual(
+    lines.map((n) => n.getAttribute('data-source-line')),
+    ['20'],
+  );
   toggleRows(view, 'Api', 'N', 'C');
   select(view, 'Large()');
   assert.deepEqual(snippetChoices(view), ['C.cs:20']);
@@ -1102,7 +1283,11 @@ test('specific arm execution overrides enclosing mixed expression evidence', () 
   assert.ok(marked('executed', 'b'));
   assert.ok(marked('missed', 'Yes()'));
   assert.ok(marked('executed', 'No()'));
-  assert.ok(marks.some((node) => node.className === 'coverage-execution-partial'));
+  assert.ok(!marks.some((node) => node.className === 'coverage-execution-partial'));
+  assert.match(
+    firstWithClass(sourceLines([ternary])[0].children, 'coverage-source-number').title,
+    /Partly covered range/,
+  );
 });
 
 // ---- the run header ----
@@ -1202,10 +1387,10 @@ test('coverage notes fold into the reported source caption and count warnings', 
   const categories = logic({ inventory: 1, covered: 1 });
   const types = [{ assembly: 'Api', namespace: 'N', name: 'N.C', categories, methods: [] }];
   const coverageWith = (diagnostics: string[]): FakeElement[] =>
-    descendantsOf(reportScript.buildCoverageReport(coverage({ categories, types, diagnostics })));
+    emptyRunHeaderNodes(coverage({ categories, types, diagnostics }));
   const nodes = coverageWith([
     'Source scope: runtime dependencies of Tests',
-    'Tests: excluded by coverage settings',
+    'Lib(net10.0): excluded by coverage settings',
     'Api: compilation has errors; all outcomes remain unverified',
   ]);
   const retiredLayout = (node: FakeElement): boolean =>
@@ -1215,37 +1400,26 @@ test('coverage notes fold into the reported source caption and count warnings', 
     nodes.some((node) => node.textContent === 'Collection details'),
     false,
   );
-  const details = nodes.find((node) => node.tag === 'details' && node.className === 'coverage-collection');
-  assert.ok(details);
-  assert.equal(details.attributes.open, undefined);
-  const summary = details.children[0];
-  assert.equal(summary.tag, 'summary');
-  assert.equal(summaryText(summary), 'Reported source: 1 assembly · 1 warning');
-  const notes = descendantsOf(details).filter((node) => node.tag === 'p');
-  assert.deepEqual(
-    notes.map((node) => node.className),
-    ['coverage-caption', 'coverage-caption', 'coverage-caption coverage-warning'],
-  );
-  assert.ok(nodes.some((node) => node.className === 'coverage-explorer'));
-
-  const plain = coverageWith(['Source scope: runtime dependencies of Tests']);
-  assert.equal(
-    summaryText(
-      required(
-        plain.find((node) => node.tag === 'summary'),
-        'a summary',
-      ),
-    ),
-    'Reported source: 1 assembly',
-  );
-  const none = coverageWith([]);
-  assert.equal(
-    none.some((node) => node.tag === 'details'),
-    false,
-  );
-  assert.ok(
-    none.some((node) => node.className === 'coverage-caption' && node.textContent === 'Reported source: 1 assembly'),
-  );
+  const details = firstWithClass(nodes, 'coverage-collection');
+  assert.equal(details.children[1].getAttribute('popover'), 'auto');
+  assert.equal(details.children[0].tag, 'button');
+  assert.equal(summaryText(details.children[0]), 'Assemblies covered 1');
+  const groups = descendantsOf(details).filter((n) => n.tag === 'section');
+  assert.deepEqual(groups.map(summaryText), [
+    'Roots Tests',
+    'Included Api',
+    'Excluded Lib net10.0',
+    'Warnings Api: compilation has errors; all outcomes remain unverified',
+  ]);
+  const times = firstWithClass(nodes, 'summary-times');
+  assert.equal(times.children[0], details);
+  assert.match(summaryText(times.children[1]), /Wall clock/);
+  for (const diagnostics of [[], ['Source scope: runtime dependencies of Tests']]) {
+    assert.equal(
+      summaryText(firstWithClass(coverageWith(diagnostics), 'coverage-collection').children[0]),
+      'Assemblies covered 1',
+    );
+  }
 });
 
 // ---- view tabs and the tests list ----

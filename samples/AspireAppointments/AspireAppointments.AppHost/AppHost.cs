@@ -4,6 +4,16 @@
 
 var builder = DistributedApplication.CreateBuilder(args);
 
+if (Environment.GetEnvironmentVariable("RAUN_SAMPLE_API_IMAGE") is { Length: > 0 } image)
+{
+    builder.AddContainer("api", image)
+        .WithImagePullPolicy(Aspire.Hosting.ApplicationModel.ImagePullPolicy.Never)
+        .WithHttpEndpoint(targetPort: 8080)
+        .WithHttpHealthCheck("/health");
+    builder.Build().Run();
+    return;
+}
+
 var api = builder.AddDotnetProject("api", "../AspireAppointments.Api/AspireAppointments.Api.csproj")
     // Declared here rather than in a launchSettings.json profile: one fewer file, and the sample's
     // topology is visible in one place. Aspire injects ASPNETCORE_URLS for the allocated port.

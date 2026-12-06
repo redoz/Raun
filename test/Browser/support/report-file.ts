@@ -22,7 +22,7 @@ const MODEL_PLACEHOLDER = '/*__RAUN_REPORT_JSON__*/';
 const MODEL_ELEMENT = /<script id="model" type="application\/json">([\s\S]*?)<\/script>/;
 
 export function sampleReportPath(): string {
-  const reportPath = process.env.RAUN_SAMPLE_REPORT;
+  const reportPath = process.env.RAUN_ASPIRE_REPORT ?? process.env.RAUN_SAMPLE_REPORT;
   if (!reportPath) {
     throw new Error(
       'Set RAUN_SAMPLE_REPORT to the HTML report that the AppointmentTests sample wrote, AppointmentTests_net10.0.html (see test/Browser/README.md).',

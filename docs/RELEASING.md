@@ -1,7 +1,7 @@
 # Releasing Raun
 
 Versions come from git tags via [MinVer](https://github.com/adamralph/minver). There is no version
-number in any file. Four packages ship from one tag, in lockstep: `Raun`, `Raun.Coverage`,
+number in any file. Five packages ship from one tag, in lockstep: `Raun`, `Raun.Coverage.Runtime`, `Raun.Coverage`,
 `Raun.Mtp`, and `Raun.Aspire`. `Raun` carries the source generator as an analyzer.
 
 ## Version scheme
@@ -56,6 +56,7 @@ both together.
    ```bash
    dotnet pack src/Raun/Raun.csproj -c Release -o artifacts
    dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release -o artifacts
+   dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release -o artifacts
    dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release -o artifacts
    dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release -o artifacts
    ```
@@ -93,12 +94,12 @@ both together.
    ```
 
 5. The `Release` workflow builds, tests, packs with `ContinuousIntegrationBuild`, publishes all
-   four packages to nuget.org using trusted publishing, and creates the GitHub release with
+   five packages to nuget.org using trusted publishing, and creates the GitHub release with
    the packages attached. Before the first tag:
    - In nuget.org, configure a trusted publishing policy for the package owner with GitHub
      repository owner `redoz`, repository `Raun`, and workflow file `release.yml`. Enter the file
      name only. Leave the environment empty because the workflow uses no GitHub environment.
-     Grant the policy permission to publish new packages and new versions of all four package
+     Grant the policy permission to publish new packages and new versions of all five package
      IDs. A `Raun.*` scope does not include the bare `Raun` package.
    - In GitHub Actions, set the repository **variable** `NUGET_USER` to the nuget.org account's
      username, not its email address. No persistent NuGet API key is needed.
@@ -107,10 +108,10 @@ both together.
    package, fix the cause and use **Re-run failed jobs** on that same run. The publish job accepts
    a tag that already points at the release commit, pushes the packages nuget.org does not have
    yet, and creates or completes the GitHub release. The job pushes packages in dependency order:
-   `Raun`, `Raun.Mtp`, `Raun.Coverage`, `Raun.Aspire`. A run that stops part way therefore never
+   `Raun`, `Raun.Mtp`, `Raun.Coverage.Runtime`, `Raun.Coverage`, `Raun.Aspire`. A run that stops part way therefore never
    leaves a package whose dependencies are missing. Do not start a new run instead. A new run
    would compute the next version and leave the failed one half published.
-6. Verify on nuget.org that `Raun`, `Raun.Coverage`, `Raun.Mtp`, and `Raun.Aspire` show the
+6. Verify on nuget.org that `Raun`, `Raun.Coverage.Runtime`, `Raun.Coverage`, `Raun.Mtp`, and `Raun.Aspire` show the
    tagged version, the Apache-2.0 license, and the README.
 
 ## Where the packages live

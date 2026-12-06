@@ -45,6 +45,18 @@ public sealed class Scenarios : AppointmentsSuite
             .Note($"The patient role must be rejected; the API returned status {status}.");
     }
 
+    // Both calls depend on the patient, not on each other. Their HTTP server spans share
+    // the scenario trace; only the initiating step distinguishes the two booking paths.
+    [Scenario("the same booking is accepted for an admin and rejected for a patient")]
+    public async Task CompareBookingRoles()
+    {
+        var patient = await Given.PatientCanReachApi("Chris");
+        var appointment = await When.AdminBooks(patient, "2026-09-05T11:00");
+        var status = await When.PatientTriesToBook(patient, "2026-09-05T11:00");
+        await Then.PatientCanRead(patient, appointment);
+        await Then.AttemptWasRejected(status);
+    }
+
     // Exclusive: waits until no booking scenario holds the schedule, and keeps new ones out until
     // it is done. Without this, "the patient can read" above could race against the clear.
     [Scenario("an admin clears the schedule")]

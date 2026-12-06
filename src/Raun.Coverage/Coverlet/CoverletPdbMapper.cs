@@ -63,7 +63,10 @@ internal static class CoverletPdbMapper
             {
                 ranges.Add(new CoverageRange(point.Source, new LinePosition(point.StartLine - 1, point.StartColumn - 1),
                     new LinePosition(point.EndLine - 1, point.EndColumn - 1),
-                    !positive ? CoverageHit.No : matches.Length == 1 ? CoverageHit.Yes : CoverageHit.Partial));
+                    !positive ? CoverageHit.No : matches.Length == 1 ? CoverageHit.Yes : CoverageHit.Partial)
+                {
+                    ExecutionCount = matches.Length == 1 && point.StartLine == point.EndLine && line.Count() == 1 ? line.First().Hits : null,
+                });
             }
         }
         return module with { Id = Convert.ToHexString(reader.DebugMetadataHeader!.Id.AsSpan()), Ranges = ranges, Methods = CoverletIlReader.Read(pe, reader, sources) };

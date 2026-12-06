@@ -3,6 +3,8 @@
     <Project Path="src/Raun/Raun.csproj" />
     <Project Path="src/Raun.CodeFixes/Raun.CodeFixes.csproj" />
     <Project Path="src/Raun.Coverage/Raun.Coverage.csproj" />
+    <Project Path="src/Raun.Coverage.Instrumentation/Raun.Coverage.Instrumentation.csproj" />
+    <Project Path="src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj" />
     <Project Path="src/Raun.Mtp/Raun.Mtp.csproj" />
     <Project Path="src/Raun.Generator/Raun.Generator.csproj" />
     <Project Path="src/Raun.Aspire/Raun.Aspire.csproj" />
@@ -10,9 +12,11 @@
   <Folder Name="/test/">
     <Project Path="test/Raun.Test/Raun.Test.csproj" />
     <Project Path="test/Fixtures/TimeoutHost/TimeoutHost.csproj" />
+    <Project Path="test/Fixtures/TraceFixture/TraceFixture.csproj" />
     <Project Path="test/Fixtures/RunFailureHost/RunFailureHost.csproj" />
     <Project Path="test/Raun.CodeFixes.Test/Raun.CodeFixes.Test.csproj" />
     <Project Path="test/Raun.Coverage.Test/Raun.Coverage.Test.csproj" />
+    <Project Path="test/Raun.Coverage.Runtime.Test/Raun.Coverage.Runtime.Test.csproj" />
     <Project Path="test/Raun.Generator.Test/Raun.Generator.Test.csproj" />
     <Project Path="test/Raun.Mtp.Test/Raun.Mtp.Test.csproj" />
     <Project Path="test/Raun.Aspire.Test/Raun.Aspire.Test.csproj" />

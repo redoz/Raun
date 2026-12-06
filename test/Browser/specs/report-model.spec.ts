@@ -26,6 +26,13 @@ const MODEL_FILE = path.join(import.meta.dirname, '../support/report-model.ts');
  */
 const WHERE_IN_MODEL: Record<string, string[]> = {
   ReportModel: [''],
+  StatementResource: ['statementCoverage[]'],
+  StatementSnapshot: ['statementCoverage[].snapshot'],
+  StatementMethod: ['statementCoverage[].snapshot.methods[]'],
+  StatementSpan: ['statementCoverage[].snapshot.methods[].spans[]'],
+  StatementHits: ['statementCoverage[].snapshot.hits[]'],
+  RecordedActivity: ['statementCoverage[].snapshot.activities[]'],
+  StatementSource: ['statementCoverage[].snapshot.sources[]'],
   ReportSummary: ['summary'],
   ReportScenario: ['scenarios[]'],
   ReportTag: ['scenarios[].tags[]'],
@@ -48,6 +55,9 @@ const WHERE_IN_MODEL: Record<string, string[]> = {
   ReportResourceEvent: ['scenarios[].resources[].events[]'],
   ReportLink: ['scenarios[].links[]'],
   ReportCoverage: ['coverage'],
+  ReportCoverageProject: ['coverage.projects[]'],
+  ReportCoveragePart: ['coverage.types[].methods[].sources[].branches[].parts[]'],
+  ReportSourceRange: ['coverage.types[].methods[].sources[].branches[].parts[].ranges[]'],
   ReportCoverageBranchPaths: ['coverage.branchPaths'],
   ReportCoverageCategory: [
     'coverage.categories[]',
@@ -73,6 +83,17 @@ const WHERE_IN_MODEL: Record<string, string[]> = {
  * cannot go stale.
  */
 const NOT_IN_SAMPLE: Partial<Record<string, string>> = {
+  ...Object.fromEntries(
+    [
+      'StatementResource',
+      'StatementSnapshot',
+      'StatementMethod',
+      'StatementSpan',
+      'StatementHits',
+      'RecordedActivity',
+      'StatementSource',
+    ].map((name) => [name, 'Statement capture is enabled in the Aspire trace suite.']),
+  ),
   ReportCoverageBranchPaths: "the sample's coverage data has no branch path totals, so coverage.branchPaths is null",
 };
 

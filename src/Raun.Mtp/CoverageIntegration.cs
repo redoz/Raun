@@ -7,6 +7,8 @@ namespace Raun.Mtp;
 /// <summary>Optional classified coverage integration owned by one Raun application.</summary>
 public interface IRaunCoverageIntegration : IDisposable
 {
+    /// <summary>Starts optional trace-correlated capture before preflight; completes while services are still alive.</summary>
+    IAsyncDisposable? BeginStatementCapture(HtmlReportSink report, bool requested) => null;
     /// <summary>Connects a session's HTML report to coverage delivery.</summary>
     Task AttachReportAsync(string session, HtmlReportSink report);
     /// <summary>Completes collector enrichment and drains outstanding delivery after the application run.</summary>

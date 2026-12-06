@@ -28,7 +28,8 @@ internal sealed class CoverageSourceConfiguration
                 using var stream = File.OpenRead(Path.GetFullPath(arguments[0], directory));
                 Scope = CollectorSettingsReader.Read(stream);
             }
-            ClassifiedCoverageAnalyzer.Prepare(directory);
+            // Register MSBuild when analysis begins. Registering while the test host is
+            // starting would export its SDK paths to child builds launched by Aspire.
         }
         catch (Exception error)
         {

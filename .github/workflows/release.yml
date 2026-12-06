@@ -178,11 +178,12 @@ jobs:
         run: |
           dotnet pack src/Raun/Raun.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
+          dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           # A non-packable project exits successfully without writing a package.
           # Catch that before publishing any part of a release.
-          for package in Raun Raun.Coverage Raun.Mtp Raun.Aspire; do
+          for package in Raun Raun.Coverage Raun.Coverage.Runtime Raun.Mtp Raun.Aspire; do
             if ! compgen -G "artifacts/$package.[0-9]*.nupkg" > /dev/null; then
               echo "Missing package: $package" >&2
               exit 1
@@ -219,11 +220,11 @@ jobs:
         run: printf '[Package consumption report](%s)\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
 
       # Everything that can fail without leaving a trace runs before the tag becomes public: the
-      # four packages exist under the release version, and nuget.org accepts the login.
+      # packages exist under the release version, and nuget.org accepts the login.
       - name: Check the packages carry the release version
         run: |
           version="${TAG#v}"
-          for package in Raun Raun.Mtp Raun.Coverage Raun.Aspire; do
+          for package in Raun Raun.Mtp Raun.Coverage.Runtime Raun.Coverage Raun.Aspire; do
             if [[ ! -f "artifacts/$package.$version.nupkg" ]]; then
               echo "::error::Missing artifacts/$package.$version.nupkg; packed: $(ls artifacts/*.nupkg | tr '\n' ' ')"
               exit 1
@@ -250,7 +251,7 @@ jobs:
           NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         run: |
           version="${TAG#v}"
-          for package in Raun Raun.Mtp Raun.Coverage Raun.Aspire; do
+          for package in Raun Raun.Mtp Raun.Coverage.Runtime Raun.Coverage Raun.Aspire; do
             dotnet nuget push "artifacts/$package.$version.nupkg" \
               --source "https://api.nuget.org/v3/index.json" \
               --api-key "$NUGET_API_KEY" \

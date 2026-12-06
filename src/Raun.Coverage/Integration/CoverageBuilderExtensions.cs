@@ -7,6 +7,13 @@ namespace Raun.Mtp;
 /// <summary>Test-project customization of classified coverage.</summary>
 public static class CoverageBuilderExtensions
 {
+    /// <summary>Collects compiler statement payloads for the HTML report, optionally including owned service resources.</summary>
+    public static ITestApplicationBuilder UseTraceCoverage(this ITestApplicationBuilder builder, TraceCoverageResources? resources = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        CoverageRegistration.For(builder).StatementResources = resources ?? new();
+        return builder.UseClassifiedCoverage();
+    }
     /// <summary>Enables source-classified coverage enrichment for registered compatible collectors.</summary>
     public static ITestApplicationBuilder UseClassifiedCoverage(this ITestApplicationBuilder builder)
     {

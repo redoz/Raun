@@ -8,6 +8,8 @@
 // removed from the C# model fails a test instead of drifting silently.
 
 export interface ReportModel {
+  aborted?: string;
+  statementCoverage?: StatementResource[];
   coverage?: ReportCoverage;
   generatedAtUtc: string;
   summary: ReportSummary;
@@ -19,6 +21,54 @@ export interface ReportSummary {
   failed: number;
   skipped: number;
   totalMs: number;
+}
+
+export interface StatementResource {
+  resource: string;
+  diagnostic: string | null;
+  snapshot: StatementSnapshot | null;
+}
+
+export interface StatementSnapshot {
+  methods: StatementMethod[];
+  hits: StatementHits[];
+  activities: RecordedActivity[];
+  sources: StatementSource[];
+  diagnostics: string[];
+}
+
+export interface StatementMethod {
+  module: string;
+  method: number;
+  assembly: string;
+  spans: StatementSpan[];
+}
+export interface StatementSpan {
+  path: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}
+export interface StatementHits {
+  module: string;
+  method: number;
+  trace: string;
+  span: string;
+  indices: number[];
+}
+export interface RecordedActivity {
+  trace: string;
+  span: string;
+  parent: string;
+  name: string;
+  start: string;
+  durationMs: number;
+}
+export interface StatementSource {
+  module: string;
+  path: string;
+  text: string;
 }
 
 export interface ReportScenario {
@@ -160,6 +210,14 @@ export interface ReportCoverage {
   categories: ReportCoverageCategory[];
   types: ReportCoverageType[];
   diagnostics: string[];
+  projects: ReportCoverageProject[];
+}
+
+export interface ReportCoverageProject {
+  assembly: string;
+  targetFramework: string | null;
+  isRoot: boolean;
+  isExcluded: boolean;
 }
 
 export interface ReportCoverageBranchPaths {
@@ -219,6 +277,7 @@ export interface ReportCoverageExecution {
   start: number;
   length: number;
   state: string;
+  executionCount?: number;
 }
 
 export interface ReportCoverageToken {
@@ -237,5 +296,16 @@ export interface ReportCoverageBranch {
   /** Why the evidence gives this outcome; null when it needs no explanation. */
   reason: string | null;
   /** Observed path counters; their order does not imply which arm is which. */
+  parts: ReportCoveragePart[];
   pathHits: number[];
+}
+
+export interface ReportCoveragePart {
+  label: string;
+  judgment: string;
+  ranges: ReportSourceRange[];
+}
+export interface ReportSourceRange {
+  start: number;
+  length: number;
 }

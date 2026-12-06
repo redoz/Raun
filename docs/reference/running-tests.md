@@ -165,6 +165,30 @@ Raun classifies branches as argument checks, error handling, null propagation, l
 Add project rules with `builder.UseBranchClassificationMiddleware(() => new ProjectRule())` and `IBranchClassificationMiddleware` from `Raun.Coverage`.
 See the [provider setup](../../samples/AspireAppointments/AspireAppointments.Tests/Program.cs).
 
+For **which test hit this statement**, use compiler instrumentation instead of a branch collector. Reference
+`Raun.Coverage.Runtime` in measured C# projects and compile them with `<Instrument>TestCoverage</Instrument>`
+in a dedicated configuration. Add `Raun.Coverage` to the test host and run with `--report-html --trace-coverage`.
+In a custom entry point, `builder.UseTraceCoverage()` enables this mode whenever an HTML report is requested.
+The [Aspire example](../../samples/AspireAppointments/README.md#coverage-and-traces) shows how to include
+owned service processes. Hover over a statement in the Coverage source pane for the tests and steps that hit it.
+Combine trace coverage with a branch collector to keep the classified scope tree and branch filters.
+For eligible ternary returns, the trace build probes the condition and each selected return separately,
+including awaited results and null arms. Hover over the arm itself to see which tests selected it.
+For an `if` without an `else`, a trace build emits probes on both exits from the condition; the Microsoft XML report can
+therefore distinguish taking the body from bypassing it. Reference-valued `return value ?? fallback` expressions
+can also be measured separately on the non-null and fallback paths.
+For a reference-valued local initializer `var x = value ?? throw ...`, the source viewer shows the successful
+non-null path on `??` and the failure path on `throw ...`. This also works when the value is awaited.
+For built-in boolean `&&` and `||`, trace builds can record two distinct operator paths: **entered the right operand**
+and **bypassed it**. A throw from the left operand takes neither path. This applies to supported conditions and
+statement expressions independently of their final result; expression trees and overloaded operators are left alone.
+Switch expressions in an expression-bodied method or a `return` statement can also have separate arm probes.
+For example, in `value switch { > 0 when enabled => 1, > 0 => 2, _ => 3 }`, evaluating `enabled` does not count
+as selecting the first arm. The probe records the selected result, including an arm that throws.
+The trace build currently handles switches ending in an unguarded `_` whose non-throwing arms already have the
+method's return type. Switches in assignments or arguments are not rewritten.
+Ordinary statement hits (including a hit on an `if` condition or `switch` expression) do not by themselves establish which outcome ran.
+
 ## Mutation testing with Stryker.NET
 
 Run Stryker with its Microsoft.Testing.Platform runner: `dotnet stryker --test-runner mtp`.

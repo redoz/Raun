@@ -113,15 +113,28 @@ jobs:
             artifacts/browser-tests/
           if-no-files-found: ignore
 
+      - name: Verify per-test source coverage in owned Aspire services
+        run: |
+          suite=samples/AspireAppointments/AspireAppointments.Tests
+          api=samples/AspireAppointments/AspireAppointments.Api
+          dotnet run --project "$suite" -c TraceCoverage --no-restore -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/artifacts/trace-project"
+          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-project/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test
+          dotnet publish "$api" -c TraceCoverageImage --no-restore -o artifacts/trace-image
+          cp "$api/Program.cs" artifacts/trace-image/
+          docker build -f "$api/Dockerfile.trace" -t raun-coverage-api artifacts/trace-image
+          RAUN_SAMPLE_API_IMAGE=raun-coverage-api dotnet run --project "$suite" -c TraceCoverage --no-build -- --report-html --results-directory "$PWD/artifacts/trace-container"
+          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-container/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test -- --grep-invert 'classified paths'
+
       - name: Pack (verifies the packages assemble on every push)
         run: |
           dotnet pack src/Raun/Raun.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
+          dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
           # A non-packable project exits successfully without writing a package.
           # Catch that before publishing any part of a release.
-          for package in Raun Raun.Coverage Raun.Mtp Raun.Aspire; do
+          for package in Raun Raun.Coverage Raun.Coverage.Runtime Raun.Mtp Raun.Aspire; do
             if ! compgen -G "artifacts/$package.[0-9]*.nupkg" > /dev/null; then
               echo "Missing package: $package" >&2
               exit 1

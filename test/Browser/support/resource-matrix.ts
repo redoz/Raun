@@ -98,7 +98,7 @@ interface NoteOffset {
 
 /** For every matrix step note: its left edge relative to the step title, and its gap below the title. */
 function noteOffsetsFromTitles(page: Page): Promise<NoteOffset[]> {
-  return page.locator('.matrix-row>.step-notes').evaluateAll((nodes) =>
+  return page.locator('.matrix-row .step-notes').evaluateAll((nodes) =>
     nodes.map((node) => {
       const noteElement = node.querySelector('.step-note');
       const titleElement = node.parentElement?.querySelector('.step-head .dn');
@@ -124,7 +124,7 @@ interface TimingBesideNotes {
  * left edge of the row's first visible matrix cell (none when the row has no visible cell).
  */
 function timingBackgroundsBesideNotes(page: Page): Promise<TimingBesideNotes[]> {
-  return page.locator('.step-entry:has(>.step-notes)').evaluateAll((rows: HTMLElement[]) =>
+  return page.locator('.step-entry:has(.step-notes)').evaluateAll((rows: HTMLElement[]) =>
     rows
       .filter((row) => row.getBoundingClientRect().height > 0)
       .map((row) => {

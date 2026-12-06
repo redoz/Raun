@@ -339,6 +339,7 @@ export class FakeElement {
   focused = false;
   scrolledIntoView = false;
   popoverOpen = false;
+  open = false;
   disabled = false;
   scrollTop = 0;
   title = '';

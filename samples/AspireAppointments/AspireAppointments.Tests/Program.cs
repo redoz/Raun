@@ -1,4 +1,7 @@
 using Aspire.Hosting;
+#if TRACE_COVERAGE
+using Aspire.Hosting.ApplicationModel;
+#endif
 using Coverlet.MTP;
 using Aspire.Hosting.Testing;
 using AspireAppointments.Tests;
@@ -31,6 +34,26 @@ using var tracing = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPO
 
 return await RaunAspire.RunAsync<Projects.AspireAppointments_AppHost>(args, aspire =>
 {
+#if TRACE_COVERAGE
+    var coverage = new TraceCoverageResources();
+    aspire.ConfigureTestApplication(b => b.UseTraceCoverage(coverage));
+    if (args.Contains("--report-html", StringComparer.Ordinal))
+    {
+        aspire.ConfigureBuilder(builder =>
+        {
+            var api = builder.Resources.Single(resource => resource.Name == "api");
+            var directory = coverage.DirectoryFor("api");
+            if (api is ContainerResource)
+            {
+                const string mount = "/capture";
+                api.Annotations.Add(new ContainerMountAnnotation(directory, mount, ContainerMountType.BindMount, isReadOnly: false));
+                directory = mount;
+            }
+            api.Annotations.Add(new EnvironmentCallbackAnnotation(context =>
+                context.EnvironmentVariables[Raun.Coverage.Runtime.ServiceCapture.DirectoryVariable] = directory));
+        });
+    }
+#endif
     // Declarative: scenarios do not start until these report healthy. Starting and waiting happen
     // inside the run as the "Preflight" node, so both are timed and reported.
     aspire.ConfigureTestApplication(b =>

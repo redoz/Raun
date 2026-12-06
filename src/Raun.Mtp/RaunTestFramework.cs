@@ -319,6 +319,7 @@ internal sealed class RaunTestFramework :
             cleanupTimeout: CleanupTimeout.Resolve(_services),
             maxParallelSteps: StepParallelism.Resolve(_services, _maxParallelSteps));
         var runFailures = new List<Exception>();
+        var statementCapture = report is null ? null : _coverage?.BeginStatementCapture(report, _services.GetCommandLineOptions().IsOptionSet("trace-coverage"));
         try
         {
             await loop.RunAsync(selector, bus, cancellationToken).ConfigureAwait(false);
@@ -329,6 +330,10 @@ internal sealed class RaunTestFramework :
             // escape would end the host with an unhandled exception and no summary; a failed node of
             // its own makes the run fail and says why.
             runFailures.Add(ex);
+        }
+        finally
+        {
+            if (statementCapture is not null) { await statementCapture.DisposeAsync().ConfigureAwait(false); }
         }
 
         // The reporter to the platform is the one sink that is not best effort. The bus keeps a

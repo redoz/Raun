@@ -1,4 +1,9 @@
 <Project>
+  <!-- Project references do not import a package's buildTransitive targets. -->
+  <PropertyGroup Condition="'$(Instrument)' == 'TestCoverage'">
+    <_RaunInstrumentationTool>$(MSBuildThisFileDirectory)src/Raun.Coverage.Instrumentation/bin/$(Configuration)/net10.0/Raun.Coverage.Instrumentation.dll</_RaunInstrumentationTool>
+  </PropertyGroup>
+  <Import Project="src/Raun.Coverage.Runtime/buildTransitive/Raun.Coverage.Runtime.targets" Condition="'$(Instrument)' == 'TestCoverage'" />
 
   <!--
     Packaging metadata and tag-driven versioning, for the shippable libraries only. This file is

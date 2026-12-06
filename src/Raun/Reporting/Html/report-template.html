@@ -133,7 +133,7 @@
   .card-head .tw,.step-head .stw{display:grid;place-items:center;color:var(--muted);width:12px;height:12px;line-height:1;flex:none}
   .card.collapsed .card-head .tw{transform:rotate(-90deg)}
   .scenario-status{display:inline-block;width:12px;height:12px;border-radius:4px;corner-shape:squircle;flex:none}
-  .step-head>.scenario-status{width:8px;height:8px;border-radius:3px}
+  .step-head>.scenario-status,.statement-step>.scenario-status{width:8px;height:8px;border-radius:3px}
   .scenario-status.passed{background:var(--pass)}
   .scenario-status.failed{background:var(--fail)}
   .scenario-status.skipped{background:light-dark(#d3a21e,#e9c478)}
@@ -223,8 +223,6 @@
   .step-head .dn{font-weight:500;font-size:14px;flex:1;min-width:0;overflow-wrap:anywhere}
   .step-lifecycle .dn{color:var(--muted);font-style:italic}
   .step-lifecycle.status-passed:not(.open){padding-top:2px;padding-bottom:3px}
-  .step-lifecycle.status-passed:not(.open) .step-head>.scenario-status,
-  .step-lifecycle.status-passed:not(.open) .step-duration{visibility:hidden}
   .step-lifecycle.status-passed:not(.open) .dn{font-size:12px}
   .phase-given{color:var(--ph-given)}.phase-when{color:var(--ph-when)}.phase-then{color:var(--ph-then)}
   .phase-given,.phase-when,.phase-then{text-decoration:none}
@@ -251,7 +249,8 @@
   .resource-hover-actions button{border:1px solid var(--border-strong);background:var(--surface-2);color:var(--ink);padding:4px 8px;font:inherit;cursor:pointer}
   .resource-hover-actions button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.resource-hover-actions button:disabled{opacity:.5;cursor:default}
   .resource-activity-hit{background:var(--surface-hover)}
-  .step-notes{grid-column:3/-1;grid-row:2;margin:1px 0 0;min-width:0}
+  .step-notes{grid-column:3;grid-row:2;margin:1px 0 0;min-width:0}
+  .step-head:has(>.step-notes)>.dm{grid-column:4;grid-row:1/3}
   .step-note{margin:0;color:var(--muted);font-size:12px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere}
   .step-head .stw{transform:rotate(-90deg)}
   .step-evidence{display:inline-flex;align-items:center;gap:2px}
@@ -325,9 +324,6 @@
   .resource-matrix .step-list>.matrix-row:last-child{border-bottom:0}
   .resource-matrix .matrix-row>.step-head{grid-column:1;grid-row:1;grid-template-columns:12px var(--dependency-gutter,8px) minmax(0,1fr) max-content;column-gap:var(--step-column-gap,9px);padding:10px 12px 12px 4px;align-self:start}
   .resource-matrix .matrix-row.step-lifecycle.status-passed:not(.open)>.step-head{padding-top:2px;padding-bottom:3px}
-  .resource-matrix .matrix-row:has(>.step-notes)>.step-head{padding-bottom:2px}
-  .resource-matrix .matrix-row>.step-notes{display:grid;grid-template-columns:12px var(--dependency-gutter,8px) minmax(0,1fr) max-content;column-gap:var(--step-column-gap,9px);grid-column:1;grid-row:2;margin:0 12px 8px 4px}
-  .resource-matrix .matrix-row>.step-notes>.step-note{grid-column:3/-1}
   .resource-matrix .matrix-row>.step-body{grid-column:1;grid-row:3;margin:0 10px 12px 25px;min-width:0}
   .matrix-cell{grid-row:1;position:relative;align-self:stretch;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:3px;padding:5px 3px;border-left:1px solid var(--border);min-height:100%}
   .matrix-continuation{position:relative;grid-row:2/4;min-width:0;align-self:stretch;border-left:1px solid var(--border)}
@@ -374,7 +370,7 @@
     .matrix-scroll-hint{display:block;margin:5px 0 8px;color:var(--muted);font:11px var(--sans)}
     .resource-matrix .matrix-row{--step-column-gap:6px;--step-body-inset:22px}
     .resource-matrix .matrix-row>.step-body{margin-left:22px}
-    .resource-matrix .matrix-row .step-head .dm{grid-column:auto;justify-content:flex-end}
+    .resource-matrix .matrix-row .step-head .dm{grid-column:4;justify-content:flex-end}
   }
 
   /* Scenario heading and resource columns share one horizontal scroll surface. */
@@ -394,6 +390,26 @@
 
   .coverage-section{margin:0 0 18px;border:1px solid var(--border-strong);border-radius:0;background:var(--surface);color:var(--ink)}
   .coverage-caption{font-size:12px;font-weight:400;color:var(--muted)}
+  .coverage-source-code [data-statement-hit]{cursor:help}
+  .statement-popover,.statement-count{position:fixed;inset:auto;margin:0;box-sizing:border-box;background:var(--surface);color:var(--ink);border:1px solid var(--border-strong);border-radius:3px;box-shadow:0 4px 14px #0003;font:normal 13px/1.45 system-ui}
+  .statement-popover{padding:0;width:min(32rem,calc(100vw - 16px));max-height:45vh;overflow:auto;overflow-wrap:anywhere}
+  .statement-count{padding:4px 8px;cursor:pointer;font-size:12px}
+  .statement-popover>strong,.statement-popover>section,.statement-popover>small{display:block;padding:9px 14px}
+  .statement-popover>strong{background:var(--surface-2);position:sticky;top:0;z-index:1}
+  .statement-popover>section,.statement-popover>small{border-top:1px solid var(--border)}
+  .statement-popover a{color:var(--accent);font-weight:600;text-underline-offset:2px}
+  .statement-scenario,.statement-step,.statement-gap,.statement-branch-head{display:flex;align-items:baseline;gap:8px}
+  .statement-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .statement-scenario>.scenario-status,.statement-step>.scenario-status{align-self:flex-start;margin-top:.25em}
+  .statement-step{margin:4px 0 0 20px}
+  .statement-step>.scenario-status{margin-top:.45em}
+  .statement-gap,.statement-popover small{color:var(--muted);font-size:11px}
+  .statement-gap{align-items:center;margin:3px 0 3px 20px}
+  .statement-gap::before{content:"";width:12px;border-top:1px dashed var(--border-strong)}
+  .statement-branch-head{justify-content:space-between;color:var(--muted);font-size:12px}
+  .statement-grade{background:var(--inset);color:var(--ink);border-radius:4px;padding:1px 6px}
+  .statement-explanation{margin:5px 0 0}
+  .coverage-source-code .coverage-path-active{background:color-mix(in srgb,var(--accent) 20%,var(--surface))}
   .coverage-body{padding:0 18px 18px;overflow-x:auto}
   .coverage-explorer button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
   .coverage-findings{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2fr);gap:22px;border-top:1px solid var(--border)}
@@ -412,20 +428,17 @@
   .coverage-source-line{display:flex;min-width:max-content}
   .coverage-source-line code{white-space:pre;padding-right:16px;font:inherit}
   .coverage-source-number{position:sticky;left:0;min-width:50px;padding:0 12px;text-align:right;color:var(--muted);background:var(--surface);user-select:none;box-sizing:border-box}
-  .coverage-execution-executed{background:rgba(26,156,80,.14);text-decoration:underline;text-decoration-color:var(--pass);text-underline-offset:4px}
-  .coverage-execution-missed{background:rgba(210,54,54,.2);text-decoration:underline;text-decoration-color:var(--fail);text-underline-offset:4px}
-  .coverage-execution-partial{background:rgba(237,161,0,.16);text-decoration:underline;text-decoration-color:var(--skip);text-underline-offset:4px}
-  .coverage-source-missed{background:rgba(210,54,54,.14)}
-  .coverage-source-missed .coverage-source-number{color:var(--fail-text);font-weight:600}
-  .coverage-source-match{background:rgba(116,168,179,.12);box-shadow:inset 3px 0 var(--ring)}
-  .coverage-branch-match{background:rgba(116,168,179,.18);box-shadow:inset 0 -2px var(--ring);border-radius:2px}
-  .coverage-source-match .coverage-source-number{color:var(--ink);font-weight:600}
-  .coverage-source-line.coverage-source-missed{background:rgba(210,54,54,.14)}
-  .coverage-source-line.coverage-source-missed .coverage-source-number{color:var(--fail-text)}
+  .coverage-source-line[data-execution=executed]{--gutter:var(--pass)}
+  .coverage-source-line[data-execution=missed],.coverage-source-missed{--gutter:var(--fail)}
+  .coverage-source-line[data-execution=mixed],.coverage-source-number[data-partial-range]{--gutter:var(--pass);--gutter-bottom:var(--fail)}
+  .coverage-source-number{background-image:linear-gradient(135deg,var(--gutter,transparent) 50%,var(--gutter-bottom,var(--gutter,transparent)) 50%);background-size:3px 100%;background-repeat:no-repeat}
+  .coverage-source-number[data-partial-range]{cursor:help}
+  .coverage-execution-executed,.coverage-execution-missed{text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+  .coverage-execution-executed{text-decoration-color:var(--pass)}
+  .coverage-execution-missed{text-decoration-color:var(--fail)}
+  .coverage-filtered .coverage-branch-match{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+  .coverage-range-label{align-self:center;margin:0 12px;color:var(--muted);font:11px/1.4 system-ui;white-space:nowrap}
   .coverage-syntax-keyword{color:#b6a6df}.coverage-syntax-string{color:#b4be86}.coverage-syntax-number{color:#d4ac80}.coverage-syntax-comment{color:#849a8b}
-  .coverage-profile{font-size:12px;line-height:1.5;min-width:0}
-  .coverage-profile-label{display:block}
-  .coverage-profile-note{font-size:11px;color:var(--muted);display:block}
   .coverage-bar{display:flex;height:6px;background:var(--border);margin:3px 0 5px;overflow:hidden}
   .coverage-bar span{display:block;min-width:1px}
   .coverage-covered{background:#70b58b}.coverage-partial{background:#d9ac62}.coverage-uncovered{background:#ce7776}
@@ -446,6 +459,19 @@
   .coverage-preview{min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 20px}
   .coverage-preview{padding-left:12px;overflow:auto}
   .coverage-tree-pane{min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+  .coverage-scope-overview{padding:10px 12px;max-height:48%;overflow:auto;border-bottom:1px solid var(--border)}
+  .coverage-scope-overview:empty{display:none}
+  .coverage-scope-overview .coverage-flow{margin-bottom:0}
+  button.coverage-run-info{cursor:pointer}
+  .coverage-notes section+section{margin-top:10px;padding-top:8px;border-top:1px solid var(--border)}
+  .coverage-notes h4{font-size:12px;margin:0 0 4px;color:var(--muted)}
+  .coverage-notes ul{list-style:none;padding:0;margin:0}
+  .coverage-notes li{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 0;overflow-wrap:anywhere}
+  .coverage-framework{font:11px var(--mono);white-space:nowrap;padding:1px 5px;background:var(--inset);color:var(--muted);border-radius:4px}
+  .coverage-notes a{color:var(--accent);text-underline-offset:2px}
+  .coverage-excluded li>span:first-child{color:var(--muted);font-style:italic}
+  .coverage-notes{position:fixed;inset:auto;margin:0;width:min(24rem,calc(100vw - 16px));max-height:40vh;overflow:auto;box-sizing:border-box;padding:8px 12px;background:var(--surface);color:var(--ink);border:1px solid var(--border-strong);box-shadow:0 6px 16px #0002}
+  @media(max-width:650px){.summary-times>.coverage-collection,.summary-times>.coverage-run-info{grid-column:1/-1}}
   .coverage-tree{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;font-size:12px}
   .coverage-tree-head,.coverage-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(120px,170px) 76px 84px;align-items:center;gap:12px;padding:0 14px 0 20px;min-width:480px}
   .coverage-tree-head{position:sticky;top:0;z-index:1;background:var(--surface);border-bottom:1px solid var(--border-strong)}
@@ -468,7 +494,7 @@
   .coverage-row-score{min-width:5ch;text-align:right;color:var(--muted)}
   .coverage-flow{flex:none;margin:4px 0 16px;overflow-x:auto}
   .coverage-flow svg{max-width:none;display:block}
-  .coverage-flow text{fill:var(--ink);font-size:12px;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+  .coverage-flow text{fill:var(--ink);font-size:12px;paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round;pointer-events:none}
   .coverage-flow .coverage-flow-heading{fill:var(--muted);font-size:11px;stroke:none}
   .coverage-flow-link{opacity:.32;transition:opacity .12s}
   .coverage-flow-link:hover{opacity:.7}
@@ -482,9 +508,10 @@
   .coverage-tree-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px 8px 20px;font-size:12px;border-bottom:1px solid var(--border)}
   .coverage-tree-filter-label{font-weight:600}
   .coverage-tree-filter button{margin-left:auto;background:none;color:var(--ink);border:1px solid var(--border-strong);padding:3px 8px;font:inherit;cursor:pointer}
-  .coverage-kind{padding:12px 0;border-top:1px solid var(--border)}
-  .coverage-kind-name{font-size:12px;font-weight:600;margin:0 0 6px}
-  .coverage-preview .coverage-scope-score{font-size:12px;color:var(--ink);margin:0 0 12px}
+  .coverage-review-file{border:1px solid var(--border);margin-bottom:12px;min-width:0}
+  .coverage-review-file>summary{cursor:pointer;background:var(--surface-2);padding:8px 12px;font:600 12px var(--mono);overflow-wrap:anywhere}
+  .coverage-review-file .coverage-source-path{margin:0;padding:5px 10px;border-block:1px solid var(--border);background:var(--inset)}
+  .coverage-preview .coverage-review-file .coverage-source-code{overflow-x:auto;content-visibility:auto;contain-intrinsic-size:auto 100px}
   .coverage-family{font-size:13px;font-weight:600;color:var(--ink);margin:0 0 6px}
   .coverage-preview-name{font:600 13px var(--mono);margin:0 0 10px}
   .coverage-snippet-choices{flex:none;max-height:64px;margin-bottom:10px}
@@ -520,8 +547,7 @@
   .report-meta a:hover,.report-meta a:focus-visible{text-decoration:underline}
   @media(prefers-reduced-motion:reduce){.tests-class-name .report-meta,.card-head .name .report-meta{transition:none}.tests-class-name .report-meta>.leading-ellipsis,.card-head .name .report-meta>.leading-ellipsis{transition:none;transform:none}}
   .tests-narrative .group{margin:10px 0 18px}
-  .coverage-collection{font-size:12px;font-weight:400;max-width:70ch}.coverage-collection>summary{cursor:pointer;color:var(--muted)}.coverage-collection>p{margin:6px 0 0}.coverage-warning{color:var(--fail-text)}
-  .coverage-scope-score{font-size:12px;color:var(--muted);margin:0 0 5px}
+  .coverage-collection{font-size:12px;font-weight:400}.coverage-warning{color:var(--fail-text)}
   @media(max-width:650px){
     body:has(.report-views) .appbar{padding:8px 12px}.tests-narrative{padding:10px 12px 20px}
     .coverage-findings{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(160px,45%) minmax(0,1fr)}
@@ -557,7 +583,6 @@
   .step-gantt{display:block;flex:none;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
   .step-gantt:hover,.step-gantt[aria-expanded="true"]{color:var(--ink)}
   .step-gantt:focus-visible{outline:1px solid var(--muted);outline-offset:3px}
-  .step-lifecycle.status-passed:not(.open) .gantt-track{visibility:hidden}
   .step-lifecycle.status-passed:not(.open):not(.matrix-row)>.gantt-track{margin-block:-2px -3px}
   .gantt-joins{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;z-index:-1}
   .gantt-join-line,.gantt-join-marker{fill:none;stroke:var(--muted);stroke-width:1;opacity:.5}
@@ -571,7 +596,8 @@
   /* queue time: released by its prerequisites, not yet started */
   .gantt-wait{position:absolute;inset-block:0;pointer-events:none;opacity:.35;background:repeating-linear-gradient(135deg,var(--muted) 0 1px,transparent 1px 4px)}
   .gantt-wait.is-hovered{opacity:.6}
-  :root.timing-off :is(.gantt-bar,.gantt-wait,.gantt-joins){visibility:hidden}
+  .gantt-wait-tip{position:absolute;z-index:5;pointer-events:none;white-space:nowrap;padding:4px 8px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--ink);box-shadow:0 2px 8px #0003;font:600 12px/1.4 var(--sans);font-variant-numeric:tabular-nums}
+  :root.timing-off :is(.gantt-bar,.gantt-wait,.gantt-joins,.gantt-wait-tip){visibility:hidden}
   /* gantt focus: resting on the timing fades step text after a beat (back at once on leave); the
      step node and its timings stay, since they are what the bars are read against */
   .scenario-drill .step-head>:is(.stw,.dn),.scenario-drill .step-evidence{transition:opacity .2s ease}
@@ -778,6 +804,14 @@
     const COVERAGE_KINDS = ["Argument checks", "Error handling", "Null propagation", "Logging", "Logic"];
     const COVERAGE_OUTCOMES = [{key:"covered",label:"Covered"},{key:"partial",label:"Partly covered"},{key:"uncovered",label:"Not covered"},{key:"unknown",label:"Can't tell"}];
     const COVERAGE_REASONS = {
+      "condition-true":"The condition was only observed to be true in this run.",
+      "condition-false":"The condition was only observed to be false in this run.",
+      "value-present":"The value was non-null each time. The fallback was never used.",
+      "fallback-used":"Only the null path was taken. The fallback was evaluated.",
+      "helper-returned":"The guard returned normally. No throw was recorded.",
+      "helper-threw":"The guard threw. No normal return was recorded.",
+      "rhs-entered":"The right operand was evaluated. The short-circuit path was not taken.",
+      "rhs-bypassed":"The right operand was bypassed every time. It was never evaluated.",
       expression:"Execution evidence for expressions such as ??, ?. and &&. Coverage cannot distinguish their individual paths, so reaching an expression does not prove every path was tested.",
       filter:"The exception filter ran. Its true and false outcomes cannot be determined from this coverage data.",
       "shared-range":"Several branches share this source range, so partial execution cannot be attributed to this one.",
@@ -827,6 +861,7 @@
         coverage.setAttribute("aria-description","Logical "+logical+", total "+overall);
       }
       const times=el("div","summary-times");row.appendChild(times);
+      if(report.coverage || report.statementCoverage)times.appendChild(runCoverageInfo(report.coverage));
       metric("Wall clock",fmtDur(sum.totalMs),"",times).classList.add("summary-time-box");
       const generated=el("button","summary-time-box generated-toggle");generated.type="button";generated.setAttribute("data-generated","true");
       const label=coverageText("span","summary-label","Generated · UTC"), timestamp=el("time","summary-number");
@@ -895,16 +930,6 @@
         explanation:"The coverage data cannot establish which outcomes ran. These branches are neither counted as covered nor missed; each one's source line explains why."});
       return labels;
     }
-    function coverageProfile(counts){
-      const c=counts || {}, cell=el("div","coverage-profile");
-      if (!c.inventory){ cell.appendChild(coverageText("span","coverage-profile-note","—")); return cell; }
-      for (const label of coverageLabels(c)){
-        const line=coverageText("span",label.key==="covered" ? "coverage-profile-label" : "coverage-profile-note",label.text);
-        line.title=label.explanation; cell.appendChild(line);
-      }
-      cell.appendChild(coverageBar(coverageSegments(c)));
-      return cell;
-    }
     function coverageAggregate(items){
       const categories=new Map();
       for (const item of items) for (const category of item.categories || []){
@@ -922,7 +947,7 @@
         if (!namespaces.has(ns)) namespaces.set(ns,[]);
         const name=ns && type.name.startsWith(ns+".") ? type.name.slice(ns.length+1) : type.name;
         namespaces.get(ns).push({level:"type",name,categories:type.categories,children:(type.methods || []).map(method=>({
-          level:"method",name:method.signature.startsWith(type.name+".") ? method.signature.slice(type.name.length+1) : method.signature,
+          level:"method",assembly:type.assembly,name:method.signature.startsWith(type.name+".") ? method.signature.slice(type.name.length+1) : method.signature,
           signature:method.signature,categories:method.categories,sources:method.sources || [],children:[]
         }))});
       }
@@ -938,16 +963,146 @@
       const branch=(source.branches || []).find(branch=>!selection || ("kind:"+branch.category===selection.from && branch.outcome===selection.key));
       return source.startLine+(branch ? source.text.slice(0,branch.start).split(/\r\n|\r|\n/).length-1 : 0);
     }
-    function buildCoverageSource(sources, selection){
+    function hiddenFlowStep(step){
+      return Boolean((step.isBranchBinding || step.isValueMerge || step.isGroupArray) && step.status!=="failed");
+    }
+    function stepStatusClass(step){
+      if(step.status==="skipped" && step.skipReason?.startsWith("not taken:"))return "not-taken";
+      return ["passed","failed","not-taken"].includes(step.status)?step.status:"skipped";
+    }
+    function statementScenario({test,name,steps}){
+      function marker(status){
+        const mark=el("span","scenario-status "+status);
+        mark.setAttribute("role","img");mark.setAttribute("aria-label",status);
+        return mark;
+      }
+      const section=el("section"), heading=el("div","statement-scenario"),link=coverageText("a","statement-name",name);
+      link.title=name;
+      link.href="#"+encodeURIComponent("scenario-"+test.scenarioId);
+      link.onclick=()=>{if(location.hash===link.hash)followScenarioLink();};
+      heading.appendChild(marker(test.status));heading.appendChild(link);section.appendChild(heading);
+      let omitted=0;
+      function flushGap(){
+        if(omitted)section.appendChild(coverageText("div","statement-gap",omitted+(omitted===1?" step omitted":" steps omitted")));
+        omitted=0;
+      }
+      for(const step of test.steps){
+        if(!steps.has(step)){
+          if(!hiddenFlowStep(step))omitted++;
+          continue;
+        }
+        flushGap();
+        const row=el("div","statement-step");
+        row.appendChild(marker(stepStatusClass(step)));
+        const label=coverageText("span","statement-name",step.displayName);
+        label.title=step.displayName;row.appendChild(label);section.appendChild(row);
+      }
+      if(steps.size===1 && steps.has(undefined))omitted=0;
+      flushGap();
+      if(steps.has(undefined))section.appendChild(coverageText("small","","Step unknown"));
+      return section;
+    }
+    function statementPopover(panel){
+      const popup=el("aside","statement-popover");
+      popup.setAttribute("popover","auto");popup.setAttribute("role","dialog");
+      popup.setAttribute("aria-label","Statement coverage");
+      panel.appendChild(popup);
+      const tip=el("button","statement-count");
+      tip.type="button";tip.setAttribute("popover","auto");tip.setAttribute("aria-haspopup","dialog");
+      panel.appendChild(tip);
+      let timer,activeNodes=[];
+      function clearPath(){for(const item of activeNodes)item.classList.remove("coverage-path-active");activeNodes=[];}
+      popup.ontoggle=tip.ontoggle=()=>{if(!popup.matches(":popover-open") && !tip.matches(":popover-open"))clearPath();};
+      const cancel=()=>clearTimeout(timer);
+      const leave=()=>{cancel();timer=setTimeout(()=>tip.hidePopover(),250);};
+      tip.onpointerenter=cancel;tip.onpointerleave=leave;
+      return (node,statement,branches,part,pathNodes,hits,count)=>{
+        function highlight(){
+          cancel();
+          clearPath();
+          activeNodes=pathNodes || [];
+          for(const item of activeNodes)item.classList.add("coverage-path-active");
+        }
+        function position(box,event){
+          const rect=node.getBoundingClientRect(), left=event.clientX || rect.left;
+          box.style.left=Math.max(8,Math.min(left,innerWidth-box.offsetWidth-8))+"px";
+          box.style.top=Math.max(8,rect.bottom+box.offsetHeight+6<=innerHeight?rect.bottom+4:rect.top-box.offsetHeight-4)+"px";
+        }
+        function show(event){
+          highlight();
+          tip.hidePopover();
+          const heading=statementHeading(statement,hits,part);
+          popup.replaceChildren(coverageText("strong","",heading));
+          for(const owner of statement?.tests || [])popup.appendChild(statementScenario(owner));
+          const shown=new Set();
+          for(const branch of branches){
+            const key=[branch.category,branch.outcome,branch.reason].join(":");
+            if(shown.has(key))continue;
+            shown.add(key);
+            const section=el("section"),head=el("div","statement-branch-head");
+            head.appendChild(coverageText("span","",part?.label || coverageKindLabel(branch.category)));
+            head.appendChild(coverageText("span","statement-grade",part?.judgment || coverageOutcomeLabel(branch.outcome)));
+            section.appendChild(head);
+            if((!part || part.label==="Condition") && COVERAGE_REASONS[branch.reason])section.appendChild(coverageText("p","statement-explanation",COVERAGE_REASONS[branch.reason]));
+            popup.appendChild(section);
+          }
+          for(const note of [statement?.tests.length>0 && statement.unattributed && "Some hits had no matching scenario span.",statement?.partial && "Capture incomplete."]){
+            if(note)popup.appendChild(coverageText("small","",note));
+          }
+          popup.showPopover();
+          position(popup,event);
+          popup.querySelector("a")?.focus({preventScroll:true});
+        }
+        node.onpointerenter=event=>{
+          if(document.querySelector(".statement-popover:popover-open"))return;
+          highlight();
+          tip.textContent=statementCount(statement,hits,count,part)+" · Details";
+          tip.onclick=show;tip.showPopover();position(tip,event);
+        };
+        node.onpointerleave=leave;
+        node.onclick=show;
+        node.onkeydown=event=>{if(event.key==="Enter" || event.key===" "){event.preventDefault();node.click();}};
+      };
+    }
+    function statementCount(statement,hits,count,part){
+      const minimum=statement?.minimum || 0;
+      if(Number.isSafeInteger(count) && count>=minimum)return count+" execution"+(count===1?"":"s");
+      if(minimum || hits.includes("executed")){
+        const n=Math.max(minimum,1);
+        return "At least "+n+" execution"+(n===1?"":"s");
+      }
+      if(hits.includes("missed") && !hits.includes("partial"))return "0 executions";
+      return part?.judgment || "Count not measured";
+    }
+    function statementHeading(statement,hits,part){
+      if(statement?.tests.length)return "Hit by";
+      if(statement?.unattributed || hits.includes("executed"))return "Executed · no matching scenario span";
+      if(hits.includes("partial"))return "Partly executed range · no scenario attribution";
+      if(hits.includes("missed") || part?.judgment==="Not taken")return "No recorded hits";
+      return "No scenario attribution";
+    }
+    function buildCoverageSource(sources, selection, findStatements, traceOnly=false,hunkLabel){
       const panel=el("section","coverage-source");
-      panel.appendChild(coverageText("h3","coverage-family","Branch source snippets"));
-      panel.appendChild(coverageText("p","coverage-caption","Executable ranges: green = executed; red = not executed; amber = partly executed. Unmarked code has no execution evidence."));
+      if(selection)panel.classList.add("coverage-filtered");
+      const bindPopover=statementPopover(panel);
+      if(!hunkLabel){
+        panel.appendChild(coverageText("h3","coverage-family",traceOnly ? "Source" : "Branch source snippets"));
+        panel.appendChild(coverageText("p","coverage-caption","Underlines: green = executed, red = missed. A split green/red gutter mark indicates mixed or partial coverage. Hover for details."));
+      }
       if (!sources.length){panel.appendChild(coverageText("p","coverage-caption","Source was not captured for this method."));return panel;}
       for (const source of sources){
+        const statements=findStatements?.(source);
+        const pathNodes=new Map();
+        const paths=(source.branches || []).flatMap(branch=>(branch.parts || []).flatMap(part=>{
+          pathNodes.set(part,[]);
+          return part.ranges.map(range=>({...range,part,branch}));
+        })).sort((a,b)=>a.branch.length-b.branch.length);
         const missedLines=new Set(source.notExecutedLines || []);
         const focusLine=coverageSourceLine(source,selection);
-        const location=coverageText("p","coverage-source-path",source.path.split(/[\\/]/).slice(-2).join("/")+":"+coverageSourceLine(source,selection));location.title=source.path;panel.appendChild(location);
+        const location=coverageText("p","coverage-source-path",hunkLabel?hunkLabel(source):source.path.split(/[\\/]/).slice(-2).join("/")+":"+coverageSourceLine(source,selection));location.title=source.path;panel.appendChild(location);
         const code=el("div","coverage-source-code"), parts=source.text.split(/(\r\n|\r|\n)/);
+        const lineOffsets=[0];
+        for(let i=1;i<parts.length;i+=2)lineOffsets.push(lineOffsets.at(-1)+parts[i-1].length+parts[i].length);
         let offset=0, tokenIndex=0;
         for (let index=0;index<parts.length;index+=2){
           const text=parts[index], end=offset+text.length;
@@ -956,39 +1111,93 @@
           const line=el("div","coverage-source-line"+(matches.length ? " coverage-source-match" : "")+(missedLines.has(source.startLine+index/2) ? " coverage-source-missed" : ""));
           line.setAttribute("data-source-line",String(source.startLine+index/2));
           if (matches.length && source.startLine+index/2===focusLine) line.setAttribute("data-coverage-focus","true");
-          if (references.length) line.title=references.map(branch=>coverageKindLabel(branch.category)+" → "+coverageOutcomeLabel(branch.outcome)
-            +(COVERAGE_REASONS[branch.reason] ? ": "+COVERAGE_REASONS[branch.reason] : "")).join("; ");
+          if (references.length) line.title=[...new Set(references.map(branch=>coverageKindLabel(branch.category)+" → "+coverageOutcomeLabel(branch.outcome)
+            +(COVERAGE_REASONS[branch.reason] ? ": "+COVERAGE_REASONS[branch.reason] : "")))].join("\n");
           if (missedLines.has(source.startLine+index/2)) line.title=(line.title ? line.title+"; " : "")+"Not executed";
-          line.appendChild(coverageText("span","coverage-source-number",String(source.startLine+index/2)));
+          const number=coverageText("span","coverage-source-number",String(source.startLine+index/2));
+          line.appendChild(number);
           const content=el("code"), tokens=source.tokens || [];
           while (tokenIndex<tokens.length && tokens[tokenIndex].start+tokens[tokenIndex].length<=offset) tokenIndex++;
           const lineTokens=[];
           for (let t=tokenIndex;t<tokens.length && tokens[t].start<end;t++) lineTokens.push(tokens[t]);
           const ranges=(source.execution || []).filter(range=>range.start<end && range.start+range.length>offset);
+          const partialRanges=ranges.filter(range=>range.state==="partial" && range.start>=offset);
+          const extents=new Set();
+          if(partialRanges.length){
+            number.setAttribute("data-partial-range","");
+            number.title=partialRanges.map(range=>{
+              const last=source.startLine+index/2+source.text.slice(range.start,range.start+range.length).split(/\r\n|\r|\n/).length-1;
+              if(last>source.startLine+index/2)extents.add("lines "+number.textContent+"–"+last);
+              return "Partly covered range starting here (line "+number.textContent+(last===Number(number.textContent)?"":"–"+last)+").";
+            }).join("\n");
+          }
           const boundaries=[offset,end];
-          for (const range of [...lineTokens,...ranges,...matches]) boundaries.push(Math.max(offset,range.start),Math.min(end,range.start+range.length));
+          const linePaths=paths.filter(path=>path.start<end && path.start+path.length>offset);
+          const partialCondition=linePaths.find(path=>path.start>=offset && path.part.label==="Condition" &&
+            path.branch.outcome==="partial" && ["True only","False only"].includes(path.part.judgment));
+          if(partialCondition){
+            number.setAttribute("data-partial-range","");
+            number.title=[number.title,"Condition: "+partialCondition.part.judgment].filter(Boolean).join("\n");
+          }
+          const spans=statements?.get(source.startLine-1+index/2) || [];
+          for(const span of spans)boundaries.push(offset+span.start,offset+span.end);
+          for (const range of [...lineTokens,...ranges,...matches,...linePaths]) boundaries.push(Math.max(offset,range.start),Math.min(end,range.start+range.length));
           const cuts=[...new Set(boundaries)].sort((a,b)=>a-b);
+          const lineStates=new Set();
           for (let c=0;c<cuts.length-1;c++){
             const start=cuts[c], finish=cuts[c+1];if (finish<=start) continue;
             const token=lineTokens.find(token=>token.start<=start && token.start+token.length>=finish);
             const kind=token && ["keyword","number","string","comment"].includes(token.kind) ? token.kind : "plain";
             const textNode=coverageText("span","coverage-syntax-"+kind,source.text.slice(start,finish));
+            const path=linePaths.find(path=>path.start<=start && path.start+path.length>=finish);
+            // A hit on an enclosing expression cannot be attributed to an individual arm.
+            const statement=spans.find(s=>{
+              if(offset+s.start>start || offset+s.end<finish)return false;
+              if(!path || !s.probe)return true;
+              const first=lineOffsets[s.probe.line-source.startLine+1]+s.probe.column;
+              const last=lineOffsets[s.probe.endLine-source.startLine+1]+s.probe.endColumn;
+              return first>=path.part.ranges[0].start && last<=path.part.ranges.at(-1).start+path.part.ranges.at(-1).length;
+            });
             const covering=ranges.filter(range=>range.start<=start && range.start+range.length>=finish);
             const preciseLength=Math.min(...covering.map(range=>range.length));
-            const hits=covering.filter(range=>range.length===preciseLength).map(range=>range.state);
+            const precise=covering.filter(range=>range.length===preciseLength);
+            const hits=precise.map(range=>range.state);
             let rendered=textNode;
+            if(traceOnly && statement && (statement.hit || !statement.partial))hits.push(statement.hit?"executed":"missed");
             if (hits.length && kind!=="comment"){
               const state=hits.includes("partial") || (hits.includes("executed") && hits.includes("missed")) ? "partial" : hits.includes("executed") ? "executed" : "missed";
-              const mark=el("span","coverage-execution-"+state);
-              mark.title=state==="executed" ? "Executed" : state==="missed" ? "Not executed" : "Partly executed";
-              mark.appendChild(textNode);rendered=mark;
+              if(textNode.textContent.trim())lineStates.add(state);
+              if(state!=="partial"){
+                const mark=el("span","coverage-execution-"+state);
+                mark.title=state==="executed" ? "Executed" : "Not executed";
+                mark.appendChild(textNode);rendered=mark;
+              }
             }
             if (matches.some(branch=>branch.start<=start && branch.start+branch.length>=finish)){
               const target=el("span","coverage-branch-match");target.title="Referenced branch";
               target.appendChild(rendered);rendered=target;
             }
+            if(statement || path || hits.length){
+              if(statement)textNode.setAttribute("data-statement-hit","");
+              if(path){pathNodes.get(path.part).push(textNode);textNode.setAttribute("data-coverage-part",path.part.label);}
+              textNode.title=""; // Suppress inherited native tooltips on the source line.
+              textNode.setAttribute("role","button");
+              textNode.setAttribute("aria-haspopup","dialog");
+              textNode.setAttribute("aria-label",[textNode.textContent,path && path.part.label+": "+path.part.judgment,statement?.title].filter(Boolean).join(" - "));
+              if(start===offset+statement?.start || (path && pathNodes.get(path.part).length===1) || (!path && !statement && start===precise[0]?.start))textNode.tabIndex=0;
+              bindPopover(textNode,statement,path?[path.branch]:references.filter(branch=>!branch.parts?.length && branch.start<finish && branch.start+branch.length>start),
+                path?.part,path && pathNodes.get(path.part),hits,precise.length===1?precise[0].executionCount:null);
+            }
             content.appendChild(rendered);
-          }          line.appendChild(content);code.appendChild(line);offset=end+(parts[index+1]?.length || 0);
+          }
+          if(lineStates.size){
+            const state=lineStates.size>1?"mixed":[...lineStates][0];
+            line.setAttribute("data-execution",state);
+            if(!number.title)number.title="Measured code: "+state;
+          }
+          line.appendChild(content);
+          if(extents.size)line.appendChild(coverageText("span","coverage-range-label","Partly covered · "+[...extents].join(", ")));
+          code.appendChild(line);offset=end+(parts[index+1]?.length || 0);
         }
         panel.appendChild(code);
         for (const branch of source.branches || []){
@@ -1078,7 +1287,7 @@
         defs.appendChild(pattern);svg.appendChild(defs);
         const positions=new Map(), columns=[0,1].map(column=>flow.nodes.filter(node=>node.column===column));
         const height=190, gap=12, scale=(height-(Math.max(...columns.map(column=>column.length))-1)*gap)/total;
-        const xs=[0,span-260], width=12;
+        const width=12, xs=[0,span-width];
         columns.forEach((column,index)=>{
           let y=30+(height-column.reduce((sum,node)=>sum+node.count*scale,0)-(column.length-1)*gap)/2;
           for (const node of column){positions.set(node.id,{x:xs[index],y,height:node.count*scale,incoming:0,outgoing:0});y+=node.count*scale+gap;}
@@ -1104,12 +1313,12 @@
         for (const node of flow.nodes){
           const position=positions.get(node.id), group=svgEl("g"), cls="coverage-flow-"+(node.column===0 ? "kind-" : "status-")+node.key;
           group.appendChild(svgEl("rect",{x:position.x,y:position.y,width,height:position.height,class:cls}));
-          const text=svgEl("text",{x:position.x+20,y:position.y+position.height/2+4});
+          const text=svgEl("text",{x:node.column===0?position.x+width+8:position.x-8,y:position.y+position.height/2+4,"text-anchor":node.column===0?"start":"end"});
           text.textContent=node.label+" · "+node.count.toLocaleString();
           group.appendChild(text);svg.appendChild(group);
         }
         ["Branch kind","Coverage outcome"].forEach((label,index)=>{
-          const text=svgEl("text",{x:xs[index],y:14,class:"coverage-flow-heading"});text.textContent=label;svg.appendChild(text);
+          const text=svgEl("text",{x:index===0?0:span,y:14,"text-anchor":index===0?"start":"end",class:"coverage-flow-heading"});text.textContent=label;svg.appendChild(text);
         });
         return svg;
       };
@@ -1118,7 +1327,7 @@
       if (typeof ResizeObserver==="function"){
         const observer=new ResizeObserver(([entry])=>{
           if (!figure.isConnected){observer.disconnect();return;}
-          const next=Math.max(560,Math.floor(entry.contentRect.width));
+          const next=Math.max(340,Math.floor(entry.contentRect.width));
           if (next!==span){span=next;figure.replaceChildren(draw(span));}
         });
         observer.observe(figure);
@@ -1128,28 +1337,80 @@
     function coverageInBand(node,band){
       return !band || coverageFlow(node.categories).links.some(link=>link.from===band.from && link.key===band.key);
     }
-    function buildCoverageScope(node,onSelectBand,band){
-      const pane=[coverageText("h3","coverage-preview-name",node.name)];
-      const counts=coverageCounts(node,4), measurable=coverageMeasurable(counts);
-      pane.push(coverageText("p","coverage-scope-score",measurable ? (counts.covered || 0)+" of "+measurable+" logic branches covered" : "No measurable logic branches in this scope"));
-      pane.push(buildCoverageFlow(node.categories,onSelectBand,band));
-      const kinds=coverageKinds(node.categories);
-      if(!kinds.length)pane.push(coverageText("p","coverage-caption","No source branches found."));
-      for(const category of kinds){
-        const kind=el("section","coverage-kind");
-        kind.appendChild(coverageText("h4","coverage-kind-name",coverageKindLabel(category.category)+" · "+category.counts.inventory+(category.counts.inventory===1 ? " branch" : " branches")));
-        kind.appendChild(coverageProfile(category.counts));pane.push(kind);
-      }
-      return pane;
+    function buildCoverageScope(node,onSelectBand,band,overview){
+      overview.replaceChildren(coverageText("h3","coverage-preview-name",node.name),buildCoverageFlow(node.categories,onSelectBand,band));
     }
-    function buildCoverageMethod(method, pane, sizes, band){
-      const sources=(method.sources || []).filter(source=>!band || (source.branches || []).some(branch=>"kind:"+branch.category===band.from && branch.outcome===band.key));
+    function matchesCoverageBand(source,band){
+      return !band || (source.branches || []).some(branch=>"kind:"+branch.category===band.from && branch.outcome===band.key);
+    }
+    function fileReviewHunks(sources){
+      const hunks=[];
+      let hunk,starts,tokens,execution,branches,missed;
+      function finish(){
+        if(!hunk)return;
+        hunk.tokens=[...tokens.values()].sort((a,b)=>a.start-b.start);
+        hunk.execution=[...execution.values()];
+        hunk.branches=[...branches.values()].sort((a,b)=>a.start-b.start);
+        hunk.notExecutedLines=[...missed];
+        hunk.endLine=hunk.startLine+starts.length-1;
+        hunks.push(hunk);
+      }
+      for(const source of [...sources].sort((a,b)=>a.startLine-b.startLine)){
+        let offset=hunk && starts[source.startLine-hunk.startLine];
+        // Only combine excerpts whose shared text agrees. All offsets are UTF-16
+        // positions in the original text, including both characters of CRLF.
+        if(offset==null || !hunk.text.startsWith(source.text.slice(0,hunk.text.length-offset),offset)){
+          finish();
+          hunk={path:source.path,startLine:source.startLine,text:""};
+          starts=[0];tokens=new Map();execution=new Map();branches=new Map();missed=new Set();offset=0;
+        }
+        const tail=source.text.slice(hunk.text.length-offset);
+        for(const match of tail.matchAll(/\r\n|\r|\n/g))starts.push(hunk.text.length+match.index+match[0].length);
+        hunk.text+=tail;
+        const shift=range=>({...range,start:range.start+offset});
+        for(const [items,target] of [[source.tokens,tokens],[source.execution,execution],[source.branches,branches]]){
+          for(const item of items || []){
+            const copy=shift(item);
+            if(item.parts)copy.parts=item.parts.map(part=>({...part,ranges:part.ranges.map(shift)}));
+            target.set(JSON.stringify(copy),copy);
+          }
+        }
+        for(const line of source.notExecutedLines || [])missed.add(line);
+      }
+      finish();return hunks;
+    }
+    function buildScopeReview(node,band,statementIndex){
+      const files=new Map();
+      function collect(scope){
+        if(scope.level!=="method"){for(const child of scope.children || [])collect(child);return;}
+        for(const source of scope.sources || []){
+          if(!matchesCoverageBand(source,band))continue;
+          const key=scope.assembly+"\n"+source.path;
+          if(!files.has(key))files.set(key,{assembly:scope.assembly,path:source.path,sources:[]});
+          files.get(key).sources.push(source);
+        }
+      }
+      collect(node);
+      if(!files.size)return coverageText("p","coverage-caption",band?"No source snippets match this filter.":"No source snippets in this scope.");
+      const review=el("div","coverage-review");
+      for(const file of [...files.values()].sort((a,b)=>a.assembly.localeCompare(b.assembly)||a.path.localeCompare(b.path))){
+        const section=el("details","coverage-review-file");section.open=true;
+        const header=coverageText("summary","",file.assembly+" · "+file.path.split(/[\\/]/).slice(-2).join("/"));
+        header.title=file.path;section.appendChild(header);
+        section.appendChild(buildCoverageSource(fileReviewHunks(file.sources),band,source=>statementLines(statementIndex,file.assembly,source),false,
+          source=>source.startLine===source.endLine?"Line "+source.startLine:"Lines "+source.startLine+"–"+source.endLine));
+        review.appendChild(section);
+      }
+      return review;
+    }
+    function buildCoverageMethod(method, pane, sizes, band, findStatements){
+      const sources=(method.sources || []).filter(source=>matchesCoverageBand(source,band));
       pane.replaceChildren(coverageText("h3","coverage-preview-name",coverageMethodName(method)));
       const choices=el("div","coverage-snippet-choices"), content=el("div","coverage-preview-content");
       const choose=(source,choice)=>{
         sizes.source=source;
         for (const item of choices.children) item.setAttribute("aria-pressed",String(item===choice));
-        content.replaceChildren(buildCoverageSource(source ? [source] : [],band));
+        content.replaceChildren(buildCoverageSource(source ? [source] : [],band,findStatements));
       };
       pane.appendChild(choices);pane.appendChild(content);
       for (const source of sources){
@@ -1165,25 +1426,197 @@
         lines.push(coverageKindLabel(category.category)+": "+coverageLabels(category.counts).map(label=>label.text).join("; "));
       return lines.join("\n");
     }
-    function buildCoverageReport(coverage){
+    function indexStatementCoverage(resources, scenarios){
+      const activities=new Map(), scenarioByTrace=new Map(), stepBySpan=new Map(), files=new Map(), diagnostics=[];
+      const key=(trace,span)=>trace+":"+span;
+      for(const scenario of scenarios){
+        for(const step of scenario.steps){
+          if(step.traceId)scenarioByTrace.set(step.traceId,scenario);
+          if(step.traceId && step.spanId)stepBySpan.set(key(step.traceId,step.spanId),step);
+        }
+      }
+      for(const {resource,snapshot,diagnostic} of resources){
+        if(diagnostic)diagnostics.push(resource+": "+diagnostic);
+        for(const message of snapshot?.diagnostics || [])diagnostics.push(resource+": "+message);
+        for(const a of snapshot?.activities || []){
+          const id=key(a.trace,a.span);
+          activities.set(id,a);
+        }
+      }
+      function ancestry(trace,span){
+        const path=new Set();
+        let step=null, id=key(trace,span);
+        while(!path.has(id)){
+          path.add(id);
+          if(!step)step=stepBySpan.get(id);
+          const a=activities.get(id);
+          if(!a)break;
+          id=key(trace,a.parent);
+        }
+        return {scenario:scenarioByTrace.get(trace),step};
+      }
+      for(const {resource,snapshot} of resources){
+        if(!snapshot)continue;
+        const methods=new Map();
+        const assemblies=new Map(snapshot.methods.map(m=>[m.module,m.assembly]));
+        for(const source of snapshot.sources){
+          const id=key(source.module,source.path);
+          if(!files.has(id))files.set(id,{assembly:assemblies.get(source.module),path:source.path,text:source.text,
+            lines:source.text.split(/\r\n|\n|\r/),ranges:new Map(),byLine:new Map()});
+        }
+        for(const method of snapshot.methods){
+          const positions=method.spans.map((s,i)=>{
+            // The declaration probe is not evidence that every statement in the method ran.
+            if(i===0)return null;
+            const file=files.get(key(method.module,s.path));
+            if(!file || s.endLine>=file.lines.length)return null;
+            const id=[s.line,s.column,s.endLine,s.endColumn].join(":");
+            if(!file.ranges.has(id))file.ranges.set(id,{s,owners:new Map(),contexts:new Set(),unattributed:false});
+            return file.ranges.get(id);
+          });
+          methods.set(key(method.module,method.method),positions);
+        }
+        for(const hit of snapshot.hits){
+          const positions=methods.get(key(hit.module,hit.method));
+          const owner=ancestry(hit.trace,hit.span);
+          for(const i of hit.indices){
+            const range=positions?.[i];
+            if(!range)continue;
+            range.contexts.add(key(hit.trace,hit.span));
+            if(!owner.scenario){range.unattributed=true;continue;}
+            if(!range.owners.has(owner.scenario))range.owners.set(owner.scenario,new Set());
+            range.owners.get(owner.scenario).add(owner.step || undefined);
+          }
+        }
+      }
+      const names=new Set(), duplicates=new Set();
+      for(const scenario of scenarios){
+        if(names.has(scenario.displayName))duplicates.add(scenario.displayName);
+        names.add(scenario.displayName);
+      }
+      for(const file of files.values()){
+        // Innermost compiler span wins when an expression contains another instrumented body.
+        const ranges=[...file.ranges.values()].sort(({s:a},{s:b})=>
+          b.line-a.line || b.column-a.column || a.endLine-b.endLine || a.endColumn-b.endColumn);
+        for(const {s,owners,contexts,unattributed} of ranges){
+          const labels=[];
+          const tests=[];
+          for(const [test,steps] of owners){
+            const name=duplicates.has(test.displayName)?test.displayName+" · "+test.scenarioId:test.displayName;
+            tests.push({test,name,steps});
+            const names=test.steps.filter(step=>steps.has(step)).map(step=>step.displayName);
+            if(steps.has(undefined))names.push("Step unknown");
+            labels.push(name+" - "+names.join("; "));
+          }
+          labels.sort();
+          tests.sort((a,b)=>a.name.localeCompare(b.name));
+          if(unattributed)labels.push("Unattributed work");
+          const partial=diagnostics.length!==0;
+          const title=(labels.length?"Hit by:\n"+labels.join("\n"):"No attributed test observed.")+(partial?"\nCapture incomplete.":"");
+          for(let line=s.line;line<=s.endLine;line++){
+            const start=line===s.line?s.column:0,end=line===s.endLine?s.endColumn:file.lines[line].length;
+            if(start<0 || end>file.lines[line].length || start>=end)continue;
+            if(!file.byLine.has(line))file.byLine.set(line,[]);
+            file.byLine.get(line).push({start,end,probe:s,title,tests,minimum:contexts.size,unattributed,hit:owners.size>0 || unattributed,partial});
+          }
+        }
+      }
+      return {files:[...files.values()],diagnostics};
+    }
+    function statementSourceReport(index){
+      const section=el("section","coverage-section");
+      for(const diagnostic of index.diagnostics)section.appendChild(coverageText("p","coverage-warning",diagnostic));
+      if(!index.files.length){section.appendChild(coverageText("p","coverage-caption","No verified statement source available."));return section;}
+      const picker=el("select"), pane=el("div","coverage-preview-content");
+      picker.setAttribute("aria-label","Source file");
+      for(const file of index.files)picker.appendChild(new Option(file.assembly+" · "+file.path));
+      function show(){
+        const file=index.files[picker.selectedIndex];
+        pane.replaceChildren(buildCoverageSource([{path:file.path,startLine:1,text:file.text}],null,()=>file.byLine,true));
+      }
+      section.append(picker,pane);picker.onchange=show;show();return section;
+    }
+    function statementLines(index,assembly,source){
+      if(!index)return undefined;
+      const parts=source.text.split(/\r\n|\n|\r/), first=source.startLine-1;
+      const matches=index.files.filter(f=>f.assembly===assembly && f.path.replaceAll("\\","/")===source.path.replaceAll("\\","/") &&
+        parts.every((line,i)=>line===f.lines[first+i]));
+      // A stale snippet or ambiguous build must not display another binary's attribution.
+      return matches.length===1 ? matches[0].byLine : undefined;
+    }
+    function runCoverageInfo(coverage){
+      const assemblies=new Set((coverage?.types || []).map(type=>type.assembly));
+      const available=coverage?.status==="available";
+      const expandable=available || coverage?.diagnostics?.length>0;
+      const summary=el(expandable?"button":"div","summary-time-box coverage-run-info");
+      summary.appendChild(coverageText("span","summary-label",available?"Assemblies covered":"Run coverage"));
+      summary.appendChild(coverageText("span","summary-number",available?String(assemblies.size):!coverage?"Statement coverage":coverage.status==="pending"?"Pending":"Unavailable"));
+      if(!expandable)return summary;
+      const details=el("div","coverage-collection"), notes=el("div","coverage-notes");
+      notes.id="coverage-assembly-list";notes.setAttribute("popover","auto");
+      summary.type="button";summary.setAttribute("popovertarget",notes.id);
+      notes.ontoggle=event=>{
+        if(event.newState!=="open")return;
+        const rect=summary.getBoundingClientRect();
+        notes.style.left=Math.max(8,Math.min(rect.left,innerWidth-notes.offsetWidth-8))+"px";
+        notes.style.top=(rect.bottom+notes.offsetHeight+4<=innerHeight?rect.bottom+4:Math.max(8,rect.top-notes.offsetHeight-4))+"px";
+      };
+      details.appendChild(summary);
+      const roots=new Set(), excluded=new Set(), warnings=[];
+      const projects=new Map((coverage.projects || []).map(project=>[project.assembly,project]));
+      for(const project of projects.values()){
+        if(project.isRoot)roots.add(project.assembly);
+        if(project.isExcluded)excluded.add(project.assembly);
+      }
+      const rootPrefix="Source scope: runtime dependencies of ", excludedSuffix=": excluded by coverage settings";
+      for(const note of coverage.diagnostics || []){
+        if(note.startsWith(rootPrefix)){if(!projects.size)roots.add(note.slice(rootPrefix.length));}
+        else if(note.endsWith(excludedSuffix)){if(!projects.size)excluded.add(note.slice(0,-excludedSuffix.length));}
+        else warnings.push(note);
+      }
+      function group(label,values,empty){
+        const section=el("section",label==="Excluded"?"coverage-excluded":""),list=el("ul");
+        section.appendChild(coverageText("h4","",label));
+        for(const value of values){
+          const row=el("li");
+          const variant=!projects.size && label!=="Warnings" && /^(.*?)\s*\((net[\w.-]+)\)$/i.exec(value);
+          const name=variant?variant[1]:value;
+          const framework=label!=="Warnings" && (projects.get(name)?.targetFramework || variant?.[2]);
+          const link=label==="Roots" || label==="Included";
+          const item=coverageText(link?"a":"span",label==="Warnings"?"coverage-warning":"",name);
+          if(link){
+            item.href=assemblies.has(name)?"#coverage/assembly/"+encodeURIComponent(name):"#coverage/run";
+            if(!assemblies.has(name))item.title="View coverage for this root’s dependency scope";
+            item.onclick=event=>{
+              if(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)return;
+              notes.hidePopover();
+              if(location.hash===item.hash)followCoverageLink();
+            };
+          }
+          row.appendChild(item);
+          if(framework)row.appendChild(coverageText("span","coverage-framework",framework));
+          list.appendChild(row);
+        }
+        section.appendChild(list.children.length?list:coverageText("span","coverage-caption",empty));
+        notes.appendChild(section);
+      }
+      if(available){
+        group("Roots",[...roots].sort(),"Not reported");
+        group("Included",[...assemblies].sort(),"None");
+        group("Excluded",[...excluded].sort(),"None reported");
+      }
+      if(warnings.length)group("Warnings",warnings);
+      details.appendChild(notes);return details;
+    }
+    function buildCoverageReport(coverage, statementIndex){
       if(!coverage)return null;
       const section=el("section","coverage-section");section.setAttribute("aria-label","Branch coverage");
-      const summary=el("header","coverage-heading");summary.appendChild(coverageText("span","","Run coverage"));
-      const types=coverage.types || [], assemblies=new Set(types.map(type=>type.assembly));
-      const caption=coverage.status==="available" ? "Reported source: "+assemblies.size+(assemblies.size===1 ? " assembly" : " assemblies") : coverage.status==="pending" ? "Waiting for coverage data" : "Unavailable";
-      if(coverage.diagnostics?.length){
-        const routine=note=>note.startsWith("Source scope: ") || note.endsWith(": excluded by coverage settings");
-        const warnings=coverage.diagnostics.filter(note=>!routine(note)).length;
-        const details=el("details","coverage-collection"), toggle=el("summary");toggle.appendChild(coverageText("span","coverage-caption",caption));
-        if(warnings)toggle.appendChild(coverageText("span","coverage-warning","· "+warnings+(warnings===1 ? " warning" : " warnings")));
-        details.appendChild(toggle);
-        for(const diagnostic of coverage.diagnostics)details.appendChild(coverageText("p","coverage-caption"+(routine(diagnostic) ? "" : " coverage-warning"),diagnostic));
-        summary.appendChild(details);
-      }
-      else summary.appendChild(coverageText("span","coverage-caption",caption));
-      section.appendChild(summary);
+      const types=coverage.types || [];
       const body=el("div","coverage-body");section.appendChild(body);
-      if(coverage.status!=="available")return section;
+      if(coverage.status!=="available"){
+        body.appendChild(coverageText("p","coverage-caption",coverage.status==="pending"?"Waiting for coverage data":"Branch coverage unavailable"));
+        return section;
+      }
       const root=coverageHierarchy(types);root.categories=coverage.categories || [];
       const parents=new Map(), expanded=new Set([root]), sizes={}, sort={key:"name",direction:1};
       let selected=root, focusPending=false, band=null;
@@ -1194,7 +1627,8 @@
       const tree=el("div","coverage-tree");tree.setAttribute("role","treegrid");tree.setAttribute("aria-label","Coverage by scope");
       const head=el("div","coverage-tree-head");head.setAttribute("role","row");tree.appendChild(head);
       const rows=el("div","coverage-tree-rows");rows.setAttribute("role","rowgroup");tree.appendChild(rows);
-      const filter=el("div","coverage-tree-filter");treePane.appendChild(tree);
+      const overview=el("div","coverage-scope-overview"), filter=el("div","coverage-tree-filter");
+      treePane.appendChild(overview);treePane.appendChild(tree);
       const visible=()=>{
         const list=[], walk=(node,depth)=>{
           list.push({node,depth});
@@ -1204,8 +1638,13 @@
       };
       const select=node=>{
         selected=node;
-        if(node.level==="method")buildCoverageMethod(node,pane,sizes,band);
-        else pane.replaceChildren(...buildCoverageScope(node,chooseBand,band));
+        if(node.level==="method"){
+          overview.replaceChildren();buildCoverageMethod(node,pane,sizes,band,source=>statementLines(statementIndex,node.assembly,source));
+        }else{
+          buildCoverageScope(node,chooseBand,band,overview);
+          pane.replaceChildren(buildScopeReview(node,band,statementIndex));
+        }
+        pane.scrollTop=0;
       };
       const chooseBand=next=>{
         band=next && !(band?.from===next.from && band?.key===next.key) ? next : null;
@@ -1213,11 +1652,11 @@
         if(band){
           filter.appendChild(coverageText("span","coverage-caption","Filtered to"));filter.appendChild(coverageText("span","coverage-tree-filter-label",band.label));
           const clear=coverageText("button","","Clear filter");clear.type="button";clear.addEventListener("click",()=>chooseBand(null));filter.appendChild(clear);
-          treePane.replaceChildren(filter,tree);
+          treePane.replaceChildren(overview,filter,tree);
         }
-        else treePane.replaceChildren(tree);
+        else treePane.replaceChildren(overview,tree);
         select(selected);renderRows();
-        pane.querySelector?.(".coverage-flow-link[aria-pressed=true]")?.focus();
+        overview.querySelector?.(".coverage-flow-link[aria-pressed=true]")?.focus();
       };
       const toggle=node=>{if(expanded.has(node))expanded.delete(node);else expanded.add(node);};
       const renderHead=()=>{
@@ -1272,6 +1711,12 @@
           if(active && focusPending){focusPending=false;row.focus();}
         });
       };
+      section.addEventListener("coverage-scope",event=>{
+        const node=event.detail==null?root:root.children.find(child=>child.name===event.detail);
+        if(!node)return;
+        if(band)chooseBand(null);
+        expanded.add(root);select(node);focusPending=true;renderRows();
+      });
       renderHead();select(root);renderRows();
       return section;
     }
@@ -1421,11 +1866,41 @@
       if(reportApp)return;
       for(const tag of new URLSearchParams(location.search).getAll("tag"))selectedTags.add(tag);
       const views=[{key:"tests",label:"Scenarios",build:()=>buildTestsReport(model,sc=>renderScenario(sc))}];
-      if(model.coverage)views.push({key:"coverage",label:"Coverage",build:()=>buildCoverageReport(model.coverage)});
+      if(model.coverage || model.statementCoverage)views.push({key:"coverage",label:"Coverage",build:()=>{
+        const index=model.statementCoverage && indexStatementCoverage(model.statementCoverage,model.scenarios);
+        if(!model.coverage)return statementSourceReport(index);
+        const report=buildCoverageReport(model.coverage,index);
+        if(index && model.coverage.status!=="available")report.appendChild(statementSourceReport(index));
+        return report;
+      }});
       reportApp=buildReportViews(views,document.getElementById("report-tabs"),key=>{document.body.dataset.reportView=key;},"tests");
       report.replaceChildren(reportApp);
     }
     renderAll();
+    function followScenarioLink(){
+      const test=model.scenarios.find(sc=>location.hash==="#"+encodeURIComponent("scenario-"+sc.scenarioId));
+      if(!test)return;
+      document.querySelector(".statement-popover:popover-open")?.hidePopover();
+      document.getElementById("report-tab-tests").click();
+      if(!scenarioMatchesTags(test))setSelectedTags([]);
+      const card=setExpanded(test,true);
+      card?.querySelector(".card-head")?.focus({preventScroll:true});
+      card?.scrollIntoView({block:"start"});
+    }
+    function followCoverageLink(){
+      const prefix="#coverage/assembly/";
+      let assembly=null;
+      if(location.hash.startsWith(prefix)){
+        try{assembly=decodeURIComponent(location.hash.slice(prefix.length));}catch{return;}
+      }else if(location.hash!=="#coverage/run")return;
+      document.getElementById("report-tab-coverage")?.click();
+      document.querySelector("#report-view-coverage .coverage-section")?.dispatchEvent(new CustomEvent("coverage-scope",{detail:assembly}));
+    }
+    function followReportLink(){
+      if(location.hash.startsWith("#coverage/"))followCoverageLink();else followScenarioLink();
+    }
+    window.addEventListener("hashchange",followReportLink);
+    if(location.hash)followReportLink();
     // small helper: create a namespaced SVG element with a set of attributes
     function svgEl(tag, attrs){
       const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -1822,6 +2297,7 @@
     function buildScenarioCard(sc,workspace=false){
       const card = el("section", "card s-" + sc.status + (isExpanded(sc) ? "" : " collapsed"));
       card.dataset.scenario = sc.scenarioId;
+      if(!workspace)card.id="scenario-"+sc.scenarioId;
 
       // One compact narrative heading, with status carried by a quiet square mark.
       const head=el("div","card-head");
@@ -2211,7 +2687,7 @@
     // Timing describes observed execution. Guard paths describe source control flow.
     // Timing bars help only when more than one visible step ran.
     function scenarioShowsTiming(sc){
-      return sc.steps.filter(step=>!step.isLifecycle && !((step.isBranchBinding || step.isValueMerge || step.isGroupArray) && step.status!=='failed')).length>1;
+      return sc.steps.filter(step=>!step.isLifecycle && !hiddenFlowStep(step)).length>1;
     }
     function bindScenarioFlow(drill,sc){
       const list=drill.querySelector('.step-list'),byIndex=new Map(sc.steps.map(step=>[step.index,step]));
@@ -2231,7 +2707,7 @@
       const stack=[],branches=[];
       for(const step of sc.steps){
         const row=rows.get(step.stepId),guards=(step.guards || []).filter(guard=>byIndex.has(guard.conditionIndex));
-        row.hidden=Boolean((step.isBranchBinding || step.isValueMerge || step.isGroupArray) && step.status!=='failed');
+        row.hidden=hiddenFlowStep(step);
         row.style.setProperty('--step-flow-depth',guards.length);
         let common=0;
         while(common<stack.length && common<guards.length && stack[common].condition===guards[common].conditionIndex && stack[common].arm===guards[common].arm)common++;
@@ -2272,7 +2748,16 @@
         branch.content.hidden=notTaken;branch.button.setAttribute('aria-expanded',String(!notTaken));
         if(notTaken)(branch.integrated ? rows.get(byIndex.get(branch.condition).stepId).querySelector('.dn') : branch.button).appendChild(coverageText('span','flow-not-taken','not taken'));
       }
+      const timedStep=step=>['passed','failed'].includes(step.status) && Number.isFinite(step.offsetMs) && Number.isFinite(step.durationMs);
+      const end=step=>step.offsetMs+step.durationMs;
+      const implicitTeardown=step=>step.isLifecycle && step.displayName==='Teardown' && !step.dependsOn?.length;
       const prerequisites=step=>{
+        // Teardown is a scheduler barrier, with no explicit dependency edges in the report.
+        if(implicitTeardown(step)){
+          const ran=sc.steps.filter(s=>s!==step && timedStep(s) && !rows.get(s.stepId).hidden);
+          const latest=Math.max(-Infinity,...ran.map(end));
+          return ran.filter(s=>end(s)===latest);
+        }
         const result=[],seen=new Set();
         const visit=index=>{
           if(seen.has(index))return;seen.add(index);
@@ -2290,6 +2775,12 @@
         for(const index of step.dependsOn || [])visit(index);
         return result;
       };
+      const timingSources=new Map(sc.steps.map(step=>{
+        const sources=prerequisites(step).filter(s=>timedStep(s) && !rows.get(s.stepId).hidden);
+        // Setup is a direct dependency of every step; draw it only when it determines release.
+        const latest=Math.max(-Infinity,...sources.map(end));
+        return [step,sources.filter(s=>!s.isLifecycle || end(s)===latest)];
+      }));
       const highlight=step=>{
         const related=new Set([step.index,...prerequisites(step).map(predecessor=>predecessor.index)]);
         for(const candidate of sc.steps)rows.get(candidate.stepId).classList.toggle('dependency-related',related.has(candidate.index));
@@ -2299,7 +2790,7 @@
         const row=rows.get(step.stepId),head=row.querySelector('.step-head'),timing=head.querySelector('.dm');
         head.querySelector('.step-offset')?.remove();
         const axis=el('button','step-gantt'),track=el('div','gantt-track');axis.type='button';axis.setAttribute('aria-expanded','false');track.setAttribute('aria-hidden','true');
-        const timed=['passed','failed'].includes(step.status) && Number.isFinite(step.offsetMs) && Number.isFinite(step.durationMs);
+        const timed=timedStep(step);
         const start=Math.max(0,step.offsetMs),duration=Math.max(0,step.durationMs);
         axis.title=timed ? '+'+fmtDur(start)+' to +'+fmtDur(start+duration)+' / '+fmtDur(duration) : step.status+' / did not run';
         axis.setAttribute('aria-label','Timing and prerequisites for '+step.displayName+': '+axis.title);
@@ -2309,10 +2800,11 @@
           bar.style.left=left;bar.style.width=(100*duration/scale)+'%';
           bar.style.maxWidth='calc(100% - '+left+')';track.appendChild(bar);
           // Released when its last prerequisite finished; any later start is queue time, hatched.
-          const released=Math.max(-Infinity,...prerequisites(step).filter(source=>!source.isLifecycle).map(source=>
-            Number.isFinite(source.offsetMs) && Number.isFinite(source.durationMs) ? source.offsetMs+source.durationMs : -Infinity));
+          const released=Math.max(-Infinity,...timingSources.get(step).map(end));
           if(Number.isFinite(released) && start>released){
             const wait=el('span','gantt-wait');wait.hidden=true;
+            wait.dataset.label='Waited '+fmtDur(start-released);
+            axis.setAttribute('aria-label',axis.getAttribute('aria-label')+'. '+wait.dataset.label+' after prerequisites finished.');
             wait.style.left=(100*Math.max(0,released)/scale)+'%';wait.style.width=(100*(start-Math.max(0,released))/scale)+'%';
             track.appendChild(wait);
           }
@@ -2320,7 +2812,7 @@
         axis.appendChild(timing.querySelector('.step-duration'));timing.appendChild(axis);row.appendChild(track);
         const panel=el('div','step-prerequisites');panel.hidden=true;panel.id='step-prerequisites-'+(++stepDetailSequence);
         axis.setAttribute('aria-controls',panel.id);
-        panel.appendChild(coverageText('span','',step.dependsOn?.length ? 'After:' : 'No prerequisites'));
+        panel.appendChild(coverageText('span','',implicitTeardown(step) ? 'After all steps. Last to finish:' : step.dependsOn?.length ? 'After:' : 'No prerequisites'));
         for(const predecessor of prerequisites(step)){
           const index=predecessor.index;
           const bindingGuard=predecessor.isBranchBinding ? predecessor.guards?.at(-1) : null;
@@ -2340,8 +2832,8 @@
         axis.addEventListener('pointerenter',()=>highlight(step));axis.addEventListener('pointerleave',clear);
         axis.addEventListener('focus',()=>highlight(step));axis.addEventListener('blur',clear);
       }
-      const joins=sc.steps.map(step=>({step,sources:prerequisites(step).filter(source=>!source.isLifecycle && !rows.get(source.stepId).hidden)}))
-        .filter(join=>!join.step.isLifecycle && !rows.get(join.step.stepId).hidden && join.sources.length>0 && rows.get(join.step.stepId).querySelector('.gantt-bar'));
+      const joins=sc.steps.map(step=>({step,sources:timingSources.get(step)}))
+        .filter(join=>!rows.get(join.step.stepId).hidden && join.sources.length>0 && rows.get(join.step.stepId).querySelector('.gantt-bar'));
       if(joins.length){
         const overlay=svgEl('svg',{'class':'gantt-joins','aria-hidden':'true'});
         for(const join of joins){
@@ -2355,7 +2847,6 @@
           // Measure everything first, then write: interleaving reads and writes forces a layout per join.
           const origin=drill.getBoundingClientRect();
           if(!origin.width || !origin.height)return;
-          const end=source=>Number.isFinite(source.offsetMs) && Number.isFinite(source.durationMs) ? source.offsetMs+source.durationMs : -Infinity;
           const plans=joins.map(join=>{
             const row=rows.get(join.step.stepId),track=row.querySelector('.gantt-track').getBoundingClientRect();
             const sources=join.sources.map(source=>rows.get(source.stepId)).filter(source=>source.getBoundingClientRect().height>0);
@@ -2401,8 +2892,21 @@
         for(const row of rows.values()){observer.observe(row);observer.observe(row.querySelector('.gantt-track'));}
         // The observer draws on first layout; fonts can change metrics later.
         document.fonts?.ready.then(drawJoins);
+        const tip=el('div','gantt-wait-tip');tip.hidden=true;tip.setAttribute('role','tooltip');drill.appendChild(tip);
+        const joinByStep=new Map(joins.map(join=>[join.step.stepId,join]));
         const highlightJoin=selected=>{for(const join of joins){join.group.classList.toggle('is-hovered',join===selected);join.wait?.classList.toggle('is-hovered',join===selected);}};
         drill.addEventListener('pointermove',event=>{
+          const owner=joinByStep.get(event.target.closest('.step-entry')?.dataset.step);
+          const hatch=owner?.wait && !owner.wait.hidden && viewPrefs.timing ? owner.wait.getBoundingClientRect() : null;
+          if(hatch && event.clientX>=hatch.left && event.clientX<hatch.right && event.clientY>=hatch.top && event.clientY<hatch.bottom){
+            highlightJoin(owner);
+            tip.textContent=owner.wait.dataset.label;tip.hidden=false;
+            const origin=drill.getBoundingClientRect();
+            tip.style.left=Math.max(0,Math.min(event.clientX-origin.left,origin.width-tip.offsetWidth))+'px';
+            tip.style.top=(hatch.top-tip.offsetHeight-4>=0 ? hatch.top-tip.offsetHeight-4 : hatch.bottom+4)-origin.top+'px';
+            return;
+          }
+          tip.hidden=true;
           let selected=null,nearest=6;
           for(const join of joins)for(const segment of join.group.querySelectorAll('.gantt-join-segment')){
             const box=segment.getBoundingClientRect(),distance=Math.abs(event.clientX-box.left);
@@ -2410,7 +2914,7 @@
           }
           highlightJoin(selected);
         });
-        drill.addEventListener('pointerleave',()=>highlightJoin(null));
+        drill.addEventListener('pointerleave',()=>{tip.hidden=true;highlightJoin(null);});
       }
       drill.addEventListener('keydown',event=>{if(event.key==='Escape'){const owner=event.target.closest?.('.step-prerequisites')?.parentElement;owner?.querySelector('.step-gantt').focus({preventScroll:true});for(const row of rows.values()){row.querySelector('.step-prerequisites').hidden=true;row.querySelector('.step-gantt').setAttribute('aria-expanded','false');}clear();}});
       if(showTiming){
@@ -2454,7 +2958,7 @@
         const skipped=s.status==='skipped' || s.status==='not-taken';
         const strike=text=>skipped ? '<s>'+text+'</s>' : text;
         const phase=String(s.phase || '').toLowerCase();
-        const status=s.status==='not-taken' || s.status==='skipped' && s.skipReason?.startsWith('not taken:') ? 'not-taken' : ['passed','failed','skipped'].includes(s.status) ? s.status : 'skipped';
+        const status=stepStatusClass(s);
         const cls='step-entry status-'+s.status+' ph-'+phase+(s.isLifecycle ? ' step-lifecycle' : '')+(hasBody ? ' has-body' : '')+(hasBody && s.status==='failed' ? ' open' : '');
         const bodyId=hasBody ? 'step-details-'+(++stepDetailSequence) : '';
         const controls=(b ? evidenceToggleHtml('logs',s.displayName,bodyId+'-logs',initialKind==='logs') : '')+
@@ -2463,7 +2967,7 @@
         h+='<div class="'+cls+'" data-step="'+esc(s.stepId)+'"'+(initialKind ? ' data-evidence-kind="'+initialKind+'"' : '')+'><div class="step-head">'+
           '<span class="stw" aria-hidden="true"></span>'+
           '<span class="scenario-status '+status+'" role="img" aria-label="'+esc(s.status)+'"></span>'+
-          '<span class="dn">'+strike(stepTitleHtml(s,sc))+'</span><span class="dm">'+(controls ? '<span class="step-evidence">'+controls+'</span>' : '')+(Number.isFinite(s.offsetMs) ? '<span class="step-offset" title="Time from scenario start">+'+fmtDur(s.offsetMs)+'</span>' : '')+'<span class="step-duration" title="Step duration">'+fmtDur(s.durationMs)+'</span></span></div>'+stepNotesHtml(s.notes,s.noteMessages,sc)+
+          '<span class="dn">'+strike(stepTitleHtml(s,sc))+'</span><span class="dm">'+(controls ? '<span class="step-evidence">'+controls+'</span>' : '')+(Number.isFinite(s.offsetMs) ? '<span class="step-offset" title="Time from scenario start">+'+fmtDur(s.offsetMs)+'</span>' : '')+'<span class="step-duration" title="Step duration">'+fmtDur(s.durationMs)+'</span></span>'+stepNotesHtml(s.notes,s.noteMessages,sc)+'</div>'+
           (hasBody ? '<div class="step-body" id="'+bodyId+'"'+(initialKind ? '' : ' inert')+'>'+(b ? panel('logs',b) : '')+(attachments ? panel('attachments',attachments) : '')+'</div>' : '')+'</div>';
       }
       p.innerHTML=h+'</div>';bindResourceMessages(p,sc);

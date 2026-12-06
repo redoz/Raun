@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(RaunTargetFrameworks)</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <Instrument>TestCoverage</Instrument>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj" />
+  </ItemGroup>
+</Project>

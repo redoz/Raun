@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(RaunTargetFrameworks)</TargetFrameworks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Compiler probes for Raun trace-correlated statement coverage.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Raun.Coverage.Instrumentation/Raun.Coverage.Instrumentation.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="buildTransitive/Raun.Coverage.Runtime.targets" Pack="true" PackagePath="buildTransitive/" />
+    <InternalsVisibleTo Include="Raun.Coverage.Runtime.Test" />
+  </ItemGroup>
+  <PropertyGroup>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_PackInstrumentation</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+  <Target Name="_PackInstrumentation" Condition="'$(TargetFramework)' == '$(RaunPrimaryTargetFramework)'">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="../Raun.Coverage.Instrumentation/bin/$(Configuration)/net10.0/*.dll;../Raun.Coverage.Instrumentation/bin/$(Configuration)/net10.0/*.deps.json;../Raun.Coverage.Instrumentation/bin/$(Configuration)/net10.0/*.runtimeconfig.json" PackagePath="buildTransitive/tools/" />
+    </ItemGroup>
+  </Target>
+</Project>

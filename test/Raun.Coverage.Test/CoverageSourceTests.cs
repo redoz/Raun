@@ -8,6 +8,20 @@ namespace Raun.Coverage.Test;
 
 public sealed class CoverageSourceTests
 {
+    [Fact]
+    public void Context_includes_both_arms_of_a_highlighted_neighboring_expression()
+    {
+        var compilation = TestCompilation.Create("class C {\n int Get(bool b) => b ? 1 : 0;\n\n int List(bool b) => b\n  ? 2\n  : 3;\n}");
+        var branch = BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken)[0];
+        var tree = branch.Syntax.SyntaxTree;
+        var checksum = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tree.GetText().ToString())));
+        var document = new CoverageSource(tree.FilePath, "SHA256", checksum);
+        var range = new CoverageRange(document, new(3, 21), new(5, 5), CoverageHit.Partial);
+        var observations = new CoverageObservations([new CoverageModule("build", "Fixture.dll", [range])]);
+        var snippet = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.Incomplete)], observations));
+        Assert.Contains("  ? 2\n  : 3;", snippet.Text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("if (b)\n {\n  System.Console.WriteLine(1);\n  System.Console.WriteLine(2);\n  System.Console.WriteLine(3);\n  System.Console.WriteLine(4);\n }")]
     [InlineData("try { System.Console.WriteLine(0); }\n catch\n {\n  System.Console.WriteLine(1);\n  System.Console.WriteLine(2);\n  System.Console.WriteLine(3);\n  System.Console.WriteLine(4);\n }")]

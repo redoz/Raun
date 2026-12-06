@@ -10,6 +10,10 @@
          suite's own services. -->
     <RaunGenerateProgram>false</RaunGenerateProgram>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'TraceCoverage'">
+    <DefineConstants>$(DefineConstants);TRACE_COVERAGE</DefineConstants>
+    <Instrument>TestCoverage</Instrument>
+  </PropertyGroup>
 
   <ItemGroup>
     <CompilerVisibleProperty Include="RaunGenerateProgram" />

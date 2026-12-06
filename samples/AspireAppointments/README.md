@@ -28,7 +28,25 @@ Use your application's authentication when adapting the tests.
 
 ## Coverage and traces
 
-Choose either registered coverage collector:
+For per-test statement hits, build the sample in its separate instrumented configuration:
+
+```bash
+dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -c TraceCoverage -- --report-html --results-directory "$PWD/out"
+```
+
+In **Coverage**, hover over a statement in the API source. **Hit by** lists the scenario cases and steps that reached that exact span. Trace-only runs offer a source file picker and do not need a collector or OTLP exporter. To get the classified branch tree and its source snippets **with the same hover information**, run:
+
+```bash
+dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -c TraceCoverage -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/out"
+```
+
+To use this in your own suite, reference `Raun.Coverage` in the test host and register `UseTraceCoverage()`. Reference `Raun.Coverage.Runtime` in each owned C# project you want to measure and set `<Instrument>TestCoverage</Instrument>` **only in a dedicated build configuration**; use that configuration for the whole graph. You can apply both settings centrally in `Directory.Build.props` to selected projects. The runtime package includes the `Raun.Coverage.Instrumentation` build tool and has no dependency on Raun, Aspire or MTP.
+
+For service processes pass a `TraceCoverageResources` instance to `UseTraceCoverage` and set `RAUN_STATEMENT_CAPTURE_DIRECTORY` to `resources.DirectoryFor(resourceName)` on each selected service during preflight, as in the test entry point. For an owned container, publish the instrumented service into the test image, bind mount that directory read/write, and pass the **container-side** path. Its service identity needs write access to the mount. No coverage configuration belongs on third-party resources. The host requests a final checkpoint while services are still alive and marks missing acknowledgements as partial.
+
+Attribution follows the activity at **method entry**. In particular, Roslyn can assign a deferred lambda's probes to the method that created it; an inline HTTP handler created at startup can record under startup rather than the request. Named request handlers select a payload when they actually run. Statement hits do not distinguish both arms of a conditional expression.
+
+For whole-run branch coverage choose either registered collector:
 
 ```bash
 dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/out"

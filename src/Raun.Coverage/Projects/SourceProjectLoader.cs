@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.CSharp;
+using Raun.Reporting.Coverage;
 
 namespace Raun.Coverage.Projects;
 
@@ -18,9 +19,11 @@ internal sealed record SourceProject(Project Project, Compilation Compilation, s
 internal sealed class SourceProjectLoadResult(
     MSBuildWorkspace workspace,
     IReadOnlyList<SourceProject> projects,
+    IReadOnlyList<ReportCoverageProject> scopeProjects,
     IReadOnlyList<string> diagnostics) : IDisposable
 {
     public IReadOnlyList<SourceProject> Projects { get; } = projects;
+    public IReadOnlyList<ReportCoverageProject> ScopeProjects { get; } = scopeProjects;
     public IReadOnlyList<string> Diagnostics { get; } = diagnostics;
     public void Dispose() => workspace.Dispose();
 }
@@ -46,6 +49,7 @@ internal static class SourceProjectLoader
         {
             var solution = await workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken).ConfigureAwait(false);
             var projects = new List<SourceProject>();
+            var scopeProjects = new List<ReportCoverageProject>();
             var root = FindRoot(solution, entryAssemblyPath, invocationDirectory);
             diagnostics.Add("Source scope: runtime dependencies of " + root.Name);
             var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -74,6 +78,7 @@ internal static class SourceProjectLoader
                 visited.Add(path, project);
                 if (project.Language != LanguageNames.CSharp) { continue; }
                 var properties = await ReadPropertiesAsync(project, configuration, cancellationToken).ConfigureAwait(false);
+                var scopeProject = new ReportCoverageProject(project.AssemblyName ?? project.Name, properties.TargetFramework, project.Id == root.Id, false);
                 foreach (var reference in properties.References)
                 {
                     var current = workspace.CurrentSolution;
@@ -95,21 +100,25 @@ internal static class SourceProjectLoader
                 var outputPath = project.OutputFilePath ?? properties.OutputPath;
                 if ((!scope.IncludeTestAssembly && properties.IsTestProject) || !scope.IncludesModule(outputPath))
                 {
+                    scopeProjects.Add(scopeProject with { IsExcluded = true });
                     diagnostics.Add(project.Name + ": excluded by coverage settings");
                     continue;
                 }
                 var compilation = await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false);
                 if (compilation is null)
                 {
+                    scopeProjects.Add(scopeProject);
                     diagnostics.Add(project.Name + ": compilation unavailable");
                     continue;
                 }
                 if (!scope.IncludesAssembly(compilation.Assembly) || scope.IsExcluded(compilation.Assembly, false))
                 {
+                    scopeProjects.Add(scopeProject with { IsExcluded = true });
                     diagnostics.Add(project.Name + ": excluded by coverage settings");
                     continue;
                 }
                 var hasErrors = compilation.GetDiagnostics(cancellationToken).Any(d => d.Severity == DiagnosticSeverity.Error);
+                scopeProjects.Add(scopeProject);
                 projects.Add(new SourceProject(project, compilation, outputPath, !hasErrors) { IsHosted = hosted.Contains(path) });
                 if (hasErrors)
                 {
@@ -117,7 +126,7 @@ internal static class SourceProjectLoader
                 }
             }
             diagnostics.AddRange(workspace.Diagnostics.Where(d => d.Kind == WorkspaceDiagnosticKind.Failure).Select(d => d.Message));
-            return new SourceProjectLoadResult(workspace, projects, diagnostics);
+            return new SourceProjectLoadResult(workspace, projects, scopeProjects, diagnostics);
         }
         catch
         {
@@ -205,7 +214,7 @@ internal static class SourceProjectLoader
         throw new InvalidOperationException("The test application's source project could not be identified; coverage scope is unavailable.");
     }
 
-    private sealed record ProjectProperties(bool IsTestProject, string OutputPath, IReadOnlyList<string> References);
+    private sealed record ProjectProperties(bool IsTestProject, string OutputPath, IReadOnlyList<string> References, string? TargetFramework);
 
     private static async Task<ProjectProperties> ReadPropertiesAsync(Project project, string configuration, CancellationToken cancellationToken, string? targetFramework = null)
     {
@@ -259,7 +268,7 @@ internal static class SourceProjectLoader
             .Select(item => Path.GetFullPath(Metadata(item, "FullPath") ?? Path.Combine(Path.GetDirectoryName(projectPath)!, item.GetProperty("Identity").GetString()!))).ToArray();
         return new ProjectProperties(string.Equals(properties.GetProperty("IsTestProject").GetString(), "true", StringComparison.OrdinalIgnoreCase)
             || string.Equals(properties.GetProperty("IsTestingPlatformApplication").GetString(), "true", StringComparison.OrdinalIgnoreCase),
-            properties.GetProperty("TargetPath").GetString() ?? "", references);
+            properties.GetProperty("TargetPath").GetString() ?? "", references, properties.GetProperty("TargetFramework").GetString());
     }
 
     private static string? Metadata(JsonElement item, string name)
