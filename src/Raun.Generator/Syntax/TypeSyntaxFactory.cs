@@ -53,7 +53,7 @@ internal static class TypeSyntaxFactory
         {
             IArrayTypeSymbol array => FromArray(array),
             IDynamicTypeSymbol => IdentifierName("dynamic"),
-            ITypeParameterSymbol parameter => IdentifierName(Name(parameter.Name)),
+            ITypeParameterSymbol parameter => IdentifierName(Names.Escaped(parameter.Name)),
             INamedTypeSymbol named => FromNamed(named),
             _ => throw new NotSupportedException(
                 "cannot build syntax for " + type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
@@ -89,10 +89,10 @@ internal static class TypeSyntaxFactory
             throw new NotSupportedException("the global namespace has no name to build");
         }
 
-        NameSyntax name = IdentifierName(Name(parts[0]));
+        NameSyntax name = IdentifierName(Names.Escaped(parts[0]));
         for (var i = 1; i < parts.Count; i++)
         {
-            name = QualifiedName(name, IdentifierName(Name(parts[i])));
+            name = QualifiedName(name, IdentifierName(Names.Escaped(parts[i])));
         }
 
         return name;
@@ -109,10 +109,10 @@ internal static class TypeSyntaxFactory
             throw new NotSupportedException("the global namespace has no name to build");
         }
 
-        NameSyntax name = AliasQualifiedName(GlobalAlias, IdentifierName(Name(parts[0])));
+        NameSyntax name = AliasQualifiedName(GlobalAlias, IdentifierName(Names.Escaped(parts[0])));
         for (var i = 1; i < parts.Count; i++)
         {
-            name = QualifiedName(name, IdentifierName(Name(parts[i])));
+            name = QualifiedName(name, IdentifierName(Names.Escaped(parts[i])));
         }
 
         return name;
@@ -147,7 +147,7 @@ internal static class TypeSyntaxFactory
         {
             var declared = TupleElement(FromAnnotated(element.Type));
             return element.IsExplicitlyNamedTupleElement
-                ? declared.WithIdentifier(Name(element.Name))
+                ? declared.WithIdentifier(Names.Escaped(element.Name))
                 : declared;
         });
 
@@ -179,8 +179,8 @@ internal static class TypeSyntaxFactory
 
     private static SimpleNameSyntax SimpleFor(INamedTypeSymbol named)
         => named.TypeArguments.Length == 0
-            ? IdentifierName(Name(named.Name))
-            : GenericName(Name(named.Name))
+            ? IdentifierName(Names.Escaped(named.Name))
+            : GenericName(Names.Escaped(named.Name))
                 .WithTypeArgumentList(TypeArgumentList(SeparatedList(named.TypeArguments.Select(
                     argument => named.IsUnboundGenericType ? OmittedTypeArgument() : FromAnnotated(argument)))));
 
@@ -193,10 +193,10 @@ internal static class TypeSyntaxFactory
             return AliasQualifiedName(GlobalAlias, simple);
         }
 
-        NameSyntax left = AliasQualifiedName(GlobalAlias, IdentifierName(Name(namespaces[0])));
+        NameSyntax left = AliasQualifiedName(GlobalAlias, IdentifierName(Names.Escaped(namespaces[0])));
         for (var i = 1; i < namespaces.Count; i++)
         {
-            left = QualifiedName(left, IdentifierName(Name(namespaces[i])));
+            left = QualifiedName(left, IdentifierName(Names.Escaped(namespaces[i])));
         }
 
         return QualifiedName(left, simple);
@@ -215,10 +215,4 @@ internal static class TypeSyntaxFactory
     }
 
     private static IdentifierNameSyntax GlobalAlias => IdentifierName(Token(SyntaxKind.GlobalKeyword));
-
-    /// <summary>An identifier token, verbatim (<c>@class</c>) when the name is a reserved keyword.</summary>
-    private static SyntaxToken Name(string name)
-        => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None
-            ? Identifier(name)
-            : VerbatimIdentifier(TriviaList(), name, name, TriviaList());
 }

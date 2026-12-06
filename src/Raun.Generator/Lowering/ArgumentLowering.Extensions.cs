@@ -66,7 +66,7 @@ internal sealed partial class ArgumentLowering
         }
 
         return InvocationExpression(StaticMember(implementation, called))
-            .WithArgumentList(ArgumentList(arguments))
+            .WithArgumentList(ArgumentList(arguments.AddRange(CallerInfo.Arguments(_model, node))))
             .WithTriviaFrom(node);
     }
 

@@ -233,7 +233,23 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
             return Violate(node, member.ToString(), NestedStep);
         }
 
-        return ExtensionCall(node) ?? base.VisitInvocationExpression(node);
+        if (ExtensionCall(node) is { } call)
+        {
+            return call;
+        }
+
+        var lowered = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+        return CallerInfo.Arguments(_model, node) is { Count: > 0 } callerInfo
+            ? lowered.AddArgumentListArguments([.. callerInfo])
+            : lowered;
+    }
+
+    public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
+    {
+        var lowered = (ObjectCreationExpressionSyntax)base.VisitObjectCreationExpression(node)!;
+        return CallerInfo.Arguments(_model, node) is { Count: > 0 } callerInfo
+            ? lowered.WithArgumentList((lowered.ArgumentList ?? ArgumentList()).AddArguments([.. callerInfo]))
+            : lowered;
     }
 
     public override SyntaxNode? VisitAssignmentExpression(AssignmentExpressionSyntax node)

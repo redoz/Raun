@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
@@ -37,6 +38,13 @@ internal static class Names
 
         return name;
     }
+
+    /// <summary>An identifier token for a symbol's name, verbatim (<c>@class</c>) when the name is a
+    /// reserved keyword.</summary>
+    public static SyntaxToken Escaped(string name)
+        => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None
+            ? Identifier(name)
+            : VerbatimIdentifier(TriviaList(), name, name, TriviaList());
 
     /// <summary><c>container.name&lt;arguments&gt;</c>.</summary>
     public static NameSyntax Generic(NameSyntax container, string name, params TypeSyntax[] arguments)

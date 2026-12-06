@@ -179,6 +179,20 @@ public class PlainCSharpParityTests
                 }
             }
             """),
+        new("caller info of helpers called in an argument",
+            "var n = await Given.Int(1); await Given.Say(Caller.Quote(n + 1)); await Given.Say(n.Quoted()); await Given.Say(new Caller(n * 2).Text); await Given.Say(Caller.Named().Length > 0);",
+            """
+            public sealed class Caller
+            {
+                public Caller(int value, [System.Runtime.CompilerServices.CallerArgumentExpression("value")] string text = "") => Text = text;
+                public string Text { get; }
+                public static string Quote(int value, [System.Runtime.CompilerServices.CallerArgumentExpression("value")] string @string = "") => @string;
+                public static string Named([System.Runtime.CompilerServices.CallerMemberName] string name = "") => name is "Run" or "Story" ? name : "";
+            }
+            public static class Callers { public static string Quoted(this int value, [System.Runtime.CompilerServices.CallerArgumentExpression("value")] string text = "") => text; }
+            """),
+        new("keywords as pattern variables",
+            "switch (await Given.Book(1)) { case Booked @event: await Given.Say(@event.Id); break; } if (await Given.Book(2) is Booked { Id: var @int, Name: var @class }) { await Given.Say(@class + @int); }"),
         new("nameof and constants of the scenario's own namespace",
             "await Given.Say(nameof(Booked.Id) + Limits.Max);",
             "public static class Limits { public const int Max = 9; }"),

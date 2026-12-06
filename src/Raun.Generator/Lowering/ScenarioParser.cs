@@ -882,8 +882,8 @@ internal sealed class ScenarioParser
             ? TypeSyntaxFactory.From(variables[0].Type)
             : TupleType(SeparatedList(variables.Select(v => TupleElement(TypeSyntaxFactory.From(v.Type)))));
         ExpressionSyntax result = variables.Count == 1
-            ? IdentifierName(variables[0].Name)
-            : TupleExpression(SeparatedList(variables.Select(v => Argument(IdentifierName(v.Name)))));
+            ? IdentifierName(Names.Escaped(variables[0].Name))
+            : TupleExpression(SeparatedList(variables.Select(v => Argument(IdentifierName(Names.Escaped(v.Name))))));
 
         var index = _nextIndex++;
         _steps.Add(new ParsedStep
@@ -2117,7 +2117,7 @@ internal sealed class ScenarioParser
             .WithInitializer(InitializerExpression(SyntaxKind.ArrayInitializerExpression, SeparatedList(captured)))));
         var prepareArguments = expressions.Count == 0 ? null : SimpleLambdaExpression(Parameter(Identifier("__inputs")))
             .WithModifiers(TokenList(Token(SyntaxKind.StaticKeyword))).WithBlock(Block(declarations));
-        var callerInfo = CallerInfoArguments(invocation);
+        var callerInfo = CallerInfo.Arguments(_model, invocation);
         var invokeCall = BuildCall(
             invocation,
             member.WithExpression(call.Receiver),
@@ -2319,66 +2319,6 @@ internal sealed class ScenarioParser
                     GenericName(Identifier("Get"))
                         .WithTypeArgumentList(TypeArgumentList(SingletonSeparatedList(type)))))
             .WithArgumentList(ArgumentList(SingletonSeparatedList(Argument(Num(index)))));
-
-    /// <summary>
-    /// The caller-info arguments the C# compiler fills in at the authored call, spelled out. The
-    /// generated file makes the call from another method and with lowered arguments, so left to the
-    /// compiler a <c>[CallerMemberName]</c> would name the generated method and a
-    /// <c>[CallerArgumentExpression]</c> would quote <c>__inputs.Get&lt;T&gt;(1)</c>. Line and file
-    /// are not here: the <c>#line</c> span around the call already gives the authored ones.
-    /// </summary>
-    private List<ArgumentSyntax> CallerInfoArguments(InvocationExpressionSyntax invocation)
-    {
-        var supplied = new List<ArgumentSyntax>();
-        if (_model.GetOperation(invocation) is not Microsoft.CodeAnalysis.Operations.IInvocationOperation operation)
-        {
-            return supplied;
-        }
-
-        foreach (var argument in operation.Arguments)
-        {
-            if (argument.ArgumentKind != Microsoft.CodeAnalysis.Operations.ArgumentKind.DefaultValue
-                || argument.Parameter is not { } parameter)
-            {
-                continue;
-            }
-
-            // The compiler's own precedence: line, then file, then member, then argument expression.
-            var attributes = parameter.GetAttributes()
-                .Where(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "System.Runtime.CompilerServices")
-                .ToList();
-            bool Has(string name) => attributes.Any(a => a.AttributeClass!.Name == name);
-            if (Has("CallerLineNumberAttribute") || Has("CallerFilePathAttribute"))
-            {
-                continue;
-            }
-
-            string? value = null;
-            if (Has("CallerMemberNameAttribute"))
-            {
-                value = _method.Name;
-            }
-            else if (attributes.FirstOrDefault(a => a.AttributeClass!.Name == "CallerArgumentExpressionAttribute") is { } quoting
-                && quoting.ConstructorArguments.Length == 1
-                && quoting.ConstructorArguments[0].Value is string target
-                && operation.Arguments.FirstOrDefault(a => a.Parameter?.Name == target) is
-                    { ArgumentKind: Microsoft.CodeAnalysis.Operations.ArgumentKind.Explicit, Syntax: ArgumentSyntax quoted })
-            {
-                value = quoted.Expression.ToString();
-            }
-
-            if (value is not null)
-            {
-                var name = SyntaxFacts.GetKeywordKind(parameter.Name) == SyntaxKind.None
-                    ? Identifier(parameter.Name)
-                    : VerbatimIdentifier(TriviaList(), parameter.Name, parameter.Name, TriviaList());
-                supplied.Add(Argument(LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(value)))
-                    .WithNameColon(NameColon(IdentifierName(name))));
-            }
-        }
-
-        return supplied;
-    }
 
     /// <summary>
     /// The step invocation as the generated file will call it: the method on the scenario's instance of
