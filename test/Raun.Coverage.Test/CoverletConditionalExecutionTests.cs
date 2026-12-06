@@ -35,7 +35,7 @@ public sealed class CoverletConditionalExecutionTests
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 2, target.Call!.Contains("::A/", StringComparison.Ordinal) ? 0 : 4) { EndOffset = target.Offset },
         };
         var module = fixture.Module with { Paths = paths };
-        var ranges = CoverletConditionalExecution.Build(fixture.Branches, [module]);
+        var ranges = Evidence.Conditionals(fixture.Branches, module);
         var conditional = Assert.Single(fixture.Branches).Syntax;
         Assert.Equal(CoverageHit.No, Hit("A()"));
         Assert.Equal(CoverageHit.Yes, Hit("B()"));
@@ -59,7 +59,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 0, 3) { EndOffset = decision.NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 1, 0) { EndOffset = decision.Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
 
     [Theory]
@@ -98,7 +98,7 @@ public sealed class CoverletConditionalExecutionTests
                 paths.Add(new CoveragePath("fixture.cs", "folded", 4, decision.Offset, paths.Count, hits) { EndOffset = end });
             }
         }
-        var ranges = CoverletConditionalExecution.Build(fixture.Branches, [fixture.Module with { Paths = paths }]);
+        var ranges = Evidence.Conditionals(fixture.Branches, fixture.Module with { Paths = paths });
         Assert.Equal(skipNested ? 5 : 6, ranges.Length);
         var root = fixture.Branches[0].Syntax;
         CoverageHit Hit(string text) => Assert.Single(ranges, range =>
@@ -123,7 +123,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 0, 1) { EndOffset = decision.NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 1, 0) { EndOffset = decision.Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
 
     [Theory]
@@ -142,7 +142,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 0, 1) { EndOffset = decision.NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 1, 0) { EndOffset = decision.Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
     [Theory]
     [InlineData(false)]
@@ -157,7 +157,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 0, 1) { EndOffset = decision.NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 1, 0) { EndOffset = decision.Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
 
     [Theory]
@@ -172,7 +172,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decisions[0].Offset, 0, 1) { EndOffset = decisions[0].NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decisions[0].Offset, 1, 0) { EndOffset = decisions[0].Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
     [Theory]
     [InlineData(false, "c || true")]
@@ -187,7 +187,7 @@ public sealed class CoverletConditionalExecutionTests
         var module = fixture.Module with { Paths = [
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 0, 1) { EndOffset = decision.NextOffset },
             new CoveragePath("fixture.cs", "folded", 1, decision.Offset, 1, 0) { EndOffset = decision.Target }] };
-        Assert.Empty(CoverletConditionalExecution.Build(fixture.Branches, [module]));
+        Assert.Empty(Evidence.Conditionals(fixture.Branches, module));
     }
     private sealed class Fixture : IDisposable
     {

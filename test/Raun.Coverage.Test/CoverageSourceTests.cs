@@ -18,7 +18,7 @@ public sealed class CoverageSourceTests
         var document = new CoverageSource(tree.FilePath, "SHA256", checksum);
         var range = new CoverageRange(document, new(3, 21), new(5, 5), CoverageHit.Partial);
         var observations = new CoverageObservations([new CoverageModule("build", "Fixture.dll", [range])]);
-        var snippet = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.Incomplete)], observations));
+        var snippet = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, EvidenceStatus.Incomplete)], observations));
         Assert.Contains("  ? 2\n  : 3;", snippet.Text, StringComparison.Ordinal);
     }
 
@@ -30,7 +30,7 @@ public sealed class CoverageSourceTests
     {
         var compilation = TestCompilation.Create("class C\n{\n void M(bool b)\n {\n" + body + "\n }\n\n\n\n void Unrelated() { }\n}");
         var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
-        var snippet = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.NotReached)]));
+        var snippet = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, EvidenceStatus.NotReached)]));
         Assert.Contains("System.Console.WriteLine(4);", snippet.Text, StringComparison.Ordinal);
         var reference = Assert.Single(snippet.Branches);
         Assert.Equal(branch.Syntax.ToString(), snippet.Text.Substring(reference.Start, reference.Length));
@@ -41,7 +41,7 @@ public sealed class CoverageSourceTests
     {
         var compilation = TestCompilation.Create("class C\n{\n int Other() => 3;\n\n\n\n int M(bool b) { // guard\n if (b) return 1;\n return 2;\n }\n}");
         var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
-        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.NotReached)]));
+        var source = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, EvidenceStatus.NotReached)]));
         Assert.DoesNotContain("class C", source.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("Other", source.Text, StringComparison.Ordinal);
         Assert.Equal(6, source.StartLine);
@@ -63,14 +63,14 @@ public sealed class CoverageSourceTests
         CoverageRange Range(int line, CoverageHit hit) => new(document, new(line, 1), new(line, 6), hit);
         var observations = new CoverageObservations([new CoverageModule("build", "Fixture.dll", [Range(1, CoverageHit.Yes), Range(1, CoverageHit.No), Range(2, CoverageHit.No), Range(3, CoverageHit.No), Range(3, CoverageHit.Partial)])]);
         var facts = new[] { (branch, (BranchCategory?)BranchCategory.Logic, EvidenceStatus.Incomplete) };
-        var snippet = Assert.Single(CoverageSourceBuilder.Build(facts, observations));
+        var snippet = Assert.Single(Evidence.Sources(facts, observations));
         Assert.Equal([3], snippet.NotExecutedLines);
         Assert.Equal(3, snippet.Execution.Count);
         Assert.Equal("executed", snippet.Execution[0].State);
         Assert.Equal("partial", snippet.Execution[2].State);
         var invalid = observations with { Modules = [observations.Modules[0] with { Ranges = [Range(2, CoverageHit.No) with { Source = document with { Checksum = "wrong" } }] }] };
-        Assert.Empty(Assert.Single(CoverageSourceBuilder.Build(facts, invalid)).NotExecutedLines);
-        Assert.Empty(Assert.Single(CoverageSourceBuilder.Build(facts)).NotExecutedLines);
+        Assert.Empty(Assert.Single(Evidence.Sources(facts, invalid)).NotExecutedLines);
+        Assert.Empty(Assert.Single(Evidence.Sources(facts)).NotExecutedLines);
     }
     [Theory]
     [InlineData((int)EvidenceStatus.Complete, "covered", null)]
@@ -79,7 +79,7 @@ public sealed class CoverageSourceTests
     {
         var compilation = TestCompilation.Create("class C { int M(bool b) {\n if (b)\n return 1;\n return 2;\n} }");
         var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
-        var reference = Assert.Single(Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, (EvidenceStatus)statusValue)])).Branches);
+        var reference = Assert.Single(Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, (EvidenceStatus)statusValue)])).Branches);
         Assert.Equal(outcome, reference.Outcome);
         Assert.Equal(reason, reference.Reason);
     }

@@ -10,23 +10,15 @@ namespace Raun.Coverage.MicrosoftXml;
 
 internal static class CoverageResolver
 {
-    public static EvidenceStatus Resolve(InventoryBranch branch, CoverageObservations observations, CoverageSourceVerification? verification = null)
+    public static EvidenceStatus Resolve(InventoryBranch branch, CoverageEvidence evidence)
     {
-        var unavailable = branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown;
-        var source = Normalize(branch.Descriptor.Location.Path);
-        var modules = observations.Modules.Where(module =>
-            string.Equals(Path.GetFileNameWithoutExtension(module.Name), branch.Descriptor.Member.Assembly, StringComparison.Ordinal)
-            && RangesIn(module, source).Length > 0).ToArray();
-        if (modules.Length == 0 || modules.Select(module => module.Id).Distinct(StringComparer.Ordinal).Count() != 1)
+        var modules = evidence.ModulesFor(branch);
+        var ranges = evidence.VerifiedRanges(branch);
+        if (ranges.Length == 0)
         {
-            return unavailable;
+            return branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown;
         }
-        var ranges = modules.SelectMany(module => RangesIn(module, source)).ToArray();
-        if (ranges.Select(range => range.Source).Distinct().Any(source => !(verification?.Verify(branch, source) ?? VerifySource(branch, source))))
-        {
-            return unavailable;
-        }
-        var pathHits = Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(branch, modules);
+        var pathHits = Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(branch, modules, evidence);
         if (pathHits.Length > 1 && branch.Measurement is MeasurementKind.Decision or MeasurementKind.Expression or MeasurementKind.Guard)
         {
             return pathHits.All(hit => hit == 0) ? EvidenceStatus.NotReached
@@ -45,15 +37,8 @@ internal static class CoverageResolver
         }
         if (!modules.Any(module => module.IsCoverlet))
         {
-            CoverageRange[] edges = [];
-            if (branch.Descriptor.Form is BranchForm.If or BranchForm.ShortCircuit or BranchForm.Helper)
-            {
-                edges = modules.SelectMany(module => RangesIn(module, source + ProbeContract.EdgeDocumentSuffix)).ToArray();
-                if (!edges.Select(r => r.Source).Distinct().All(doc => verification?.Verify(branch, doc) ?? VerifySource(branch, doc)))
-                {
-                    edges = [];
-                }
-            }
+            var edges = branch.Descriptor.Form is BranchForm.If or BranchForm.ShortCircuit or BranchForm.Helper
+                ? evidence.VerifiedRanges(branch, ProbeContract.EdgeDocumentSuffix) : [];
             if (branch.Syntax is not IfStatementSyntax { Else: not null } && MeasuredPaths(branch, ranges, edges) is { } pair)
             {
                 if (branch.Measurement == MeasurementKind.Guard)
@@ -257,52 +242,4 @@ internal static class CoverageResolver
 
     private static long Size(CoverageRange range)
         => ((long)range.End.Line - range.Start.Line) * 1_000_000 + range.End.Character - range.Start.Character;
-
-    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
-    // A module's ranges by the source file they are in, built once per module. Resolving a branch
-    // used to walk every range of the module, normalizing two paths for each: quadratic in the size
-    // of the code under test.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CoverageRange>, Dictionary<string, CoverageRange[]>> RangesByPath = new();
-
-    private static CoverageRange[] RangesIn(CoverageModule module, string normalizedSourcePath)
-        => RangesByPath.GetValue(module.Ranges, static ranges => ranges
-                .GroupBy(range => Normalize(range.Source.Path), PathComparer)
-                .ToDictionary(group => group.Key, group => group.ToArray(), PathComparer))
-            .TryGetValue(normalizedSourcePath, out var found) ? found : [];
-
-    private static string Normalize(string path)
-        => Path.GetFullPath(path.Replace(@"\\", @"\", StringComparison.Ordinal));
-
-    [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "SHA1 is a compiler document checksum, not a security primitive.")]
-    internal static bool VerifySource(InventoryBranch branch, CoverageSource source)
-    {
-        var text = branch.Syntax.SyntaxTree.GetText();
-        byte[] bytes;
-        if (File.Exists(branch.Descriptor.Location.Path))
-        {
-            if (!string.Equals(File.ReadAllText(branch.Descriptor.Location.Path), text.ToString(), StringComparison.Ordinal))
-            {
-                return false;
-            }
-            bytes = File.ReadAllBytes(branch.Descriptor.Location.Path);
-        }
-        else
-        {
-            bytes = (text.Encoding ?? Encoding.UTF8).GetBytes(text.ToString());
-        }
-        return VerifyBytes(source, bytes);
-    }
-
-    [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "SHA1 is a compiler document checksum, not a security primitive.")]
-    internal static bool VerifyBytes(CoverageSource source, byte[] bytes)
-    {
-        var hash = source.ChecksumType.ToUpperInvariant() switch
-        {
-            "SHA256" => SHA256.HashData(bytes),
-            "SHA1" => SHA1.HashData(bytes),
-            _ => [],
-        };
-        return hash.Length > 0 && string.Equals(Convert.ToHexString(hash), source.Checksum, StringComparison.OrdinalIgnoreCase);
-    }
 }

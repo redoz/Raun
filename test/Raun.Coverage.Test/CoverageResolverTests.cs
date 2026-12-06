@@ -26,9 +26,9 @@ public sealed class CoverageResolverTests
             .Modules[0].Ranges.Select(r => r with { Source = r.Source with { Path = r.Source.Path + ".raun-edges" } });
         var module = Read(Xml(branch, "partial")).Modules[0];
         var observations = new CoverageObservations([module with { Ranges = [.. module.Ranges, .. edges] }]);
-        var status = CoverageResolver.Resolve(branch, observations);
+        var status = Evidence.Resolve(branch, observations);
         Assert.Equal((EvidenceStatus)expected, status);
-        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        var source = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, status)], observations));
         Assert.Equal(reason, Assert.Single(source.Branches).Reason);
         Assert.Contains(source.Execution, r => source.Text.Substring(r.Start, r.Length) == "b" && r.State == (entered == "yes" ? "executed" : "missed"));
     }
@@ -47,9 +47,9 @@ public sealed class CoverageResolverTests
         var ternary = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)Assert.Single(branches, b => b != condition).Syntax;
         var observations = Read(Xml(condition, (condition.Syntax.GetLocation().GetLineSpan(), "partial"),
             (ternary.WhenTrue.GetLocation().GetLineSpan(), yes), (ternary.WhenFalse.GetLocation().GetLineSpan(), no)));
-        var status = CoverageResolver.Resolve(condition, observations);
+        var status = Evidence.Resolve(condition, observations);
         Assert.Equal(bypassExcluded, status == EvidenceStatus.Incomplete);
-        var source = Assert.Single(CoverageSourceBuilder.Build([(condition, BranchCategory.Logic, status)], observations));
+        var source = Assert.Single(Evidence.Sources([(condition, BranchCategory.Logic, status)], observations));
         var executed = source.Execution.Where(item => item.State == "executed").Select(item => source.Text.Substring(item.Start, item.Length)).ToArray();
         Assert.Contains("a", executed);
         Assert.Equal(rightRan, executed.Contains("b", StringComparer.Ordinal));
@@ -71,10 +71,10 @@ public sealed class CoverageResolverTests
         var edgeRanges = Read(Xml(markers, taken, bypassed)).Modules[0].Ranges
             .Select(r => r with { Source = r.Source with { Path = r.Source.Path + ".raun-edges" } }).ToArray();
         CoverageObservations With(IEnumerable<CoverageRange> extra) => new([original.Modules[0] with { Ranges = [..original.Modules[0].Ranges, ..extra] }]);
-        Assert.Equal((EvidenceStatus)expected, CoverageResolver.Resolve(branch, With(edgeRanges)));
-        Assert.Equal(reason, Assert.Single(Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, (EvidenceStatus)expected)], With(edgeRanges))).Branches).Reason);
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, With(edgeRanges.Take(1))));
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, With(edgeRanges.Select(r => r with { Source = r.Source with { Checksum = "wrong" } }))));
+        Assert.Equal((EvidenceStatus)expected, Evidence.Resolve(branch, With(edgeRanges)));
+        Assert.Equal(reason, Assert.Single(Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, (EvidenceStatus)expected)], With(edgeRanges))).Branches).Reason);
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, With(edgeRanges.Take(1))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, With(edgeRanges.Select(r => r with { Source = r.Source with { Checksum = "wrong" } }))));
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public sealed class CoverageResolverTests
         var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
         var expression = (Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax)branch.Syntax;
         var probes = branch with { Outcomes = [.. expression.Arms.Select(a => a.Expression.GetLocation().GetLineSpan())] };
-        Assert.Equal((EvidenceStatus)expected, CoverageResolver.Resolve(branch, Read(Xml(probes, first, second, last))));
+        Assert.Equal((EvidenceStatus)expected, Evidence.Resolve(branch, Read(Xml(probes, first, second, last))));
     }
 
     [Theory]
@@ -101,9 +101,9 @@ public sealed class CoverageResolverTests
         var expression = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)branch.Syntax;
         var probes = branch with { Outcomes = [expression.WhenTrue.GetLocation().GetLineSpan(), expression.WhenFalse.GetLocation().GetLineSpan()] };
         var observations = Read(Xml(probes, left, right));
-        var status = CoverageResolver.Resolve(branch, observations);
+        var status = Evidence.Resolve(branch, observations);
         Assert.Equal((EvidenceStatus)expected, status);
-        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        var source = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, status)], observations));
         Assert.Equal(left == "yes" ? null : "condition-false", Assert.Single(source.Branches).Reason);
         Assert.Collection(Assert.Single(source.Branches).Parts,
             condition => Assert.Equal(left == "yes" ? "Both true and false" : "False only", condition.Judgment),
@@ -118,9 +118,9 @@ public sealed class CoverageResolverTests
         var conditional = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)branch.Syntax;
         var callback = Assert.Single(conditional.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax>());
         var observations = Read(Xml(branch, (conditional.GetLocation().GetLineSpan(), "partial"), (callback.Body.GetLocation().GetLineSpan(), "no")));
-        var status = CoverageResolver.Resolve(branch, observations);
+        var status = Evidence.Resolve(branch, observations);
         Assert.Equal("unknown", CoverageOutcome.Of(status).Outcome);
-        var source = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, status)], observations));
+        var source = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, status)], observations));
         var part = Assert.Single(source.Branches).Parts.Single(p => p.Label == "False arm");
         Assert.Equal("Not measured", part.Judgment);
         Assert.DoesNotContain(part.Ranges, range => source.Text.Substring(range.Start, range.Length).Contains("42", StringComparison.Ordinal));
@@ -160,8 +160,8 @@ public sealed class CoverageResolverTests
     {
         var branch = Decision("class C { int M(bool b) { if (b) return 1; else return 2; } }");
         var xml = Xml(branch, "yes", "yes").Replace("checksum=\"", "checksum=\"0", StringComparison.Ordinal);
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, Read(xml)));
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, Read("<results><modules /></results>")));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, Read(xml)));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, Read("<results><modules /></results>")));
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class CoverageResolverTests
         var branch = Decision("class C { int M(bool b) { if (b) return 1; else return 2; } }");
         var left = Read(Xml(branch, "yes", "no"));
         var right = Read(Xml(branch, "no", "yes"));
-        Assert.Equal(EvidenceStatus.Complete, CoverageResolver.Resolve(branch, new CoverageObservations([.. left.Modules, .. right.Modules])));
+        Assert.Equal(EvidenceStatus.Complete, Evidence.Resolve(branch, new CoverageObservations([.. left.Modules, .. right.Modules])));
     }
 
     [Fact]
@@ -186,10 +186,10 @@ public sealed class CoverageResolverTests
         var branch = Decision("class C { int M(bool b) { if (b) System.Console.WriteLine(1); return 2; } }");
         var condition = ((Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax)branch.Syntax).Condition.GetLocation().GetLineSpan();
         var probe = branch with { Outcomes = [condition] };
-        Assert.Equal(EvidenceStatus.NotReached, CoverageResolver.Resolve(branch, Read(Xml(probe, "no"))));
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, Read(Xml(probe, "yes"))));
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, Read(Xml(probe, "partial"))));
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, Read(Xml(probe, "no").Replace("checksum=\"", "checksum=\"0", StringComparison.Ordinal))));
+        Assert.Equal(EvidenceStatus.NotReached, Evidence.Resolve(branch, Read(Xml(probe, "no"))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, Read(Xml(probe, "yes"))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, Read(Xml(probe, "partial"))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, Read(Xml(probe, "no").Replace("checksum=\"", "checksum=\"0", StringComparison.Ordinal))));
     }
 
     [Fact]
@@ -235,9 +235,9 @@ public sealed class CoverageResolverTests
         var guard = Guard("class C { void M(string s) { if (s.Length == 0) throw new System.ArgumentException(); } }");
         var condition = ((Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax)guard.Syntax).Condition.GetLocation().GetLineSpan();
         var probe = guard with { Outcomes = [guard.Outcomes[0], condition] };
-        Assert.Equal(EvidenceStatus.Exercised, CoverageResolver.Resolve(guard, Read(Xml(probe, "yes", "yes"))));
-        Assert.Equal(EvidenceStatus.Untriggered, CoverageResolver.Resolve(guard, Read(Xml(probe, "no", "yes"))));
-        Assert.Equal(EvidenceStatus.NotReached, CoverageResolver.Resolve(guard, Read(Xml(probe, "no", "no"))));
+        Assert.Equal(EvidenceStatus.Exercised, Evidence.Resolve(guard, Read(Xml(probe, "yes", "yes"))));
+        Assert.Equal(EvidenceStatus.Untriggered, Evidence.Resolve(guard, Read(Xml(probe, "no", "yes"))));
+        Assert.Equal(EvidenceStatus.NotReached, Evidence.Resolve(guard, Read(Xml(probe, "no", "no"))));
     }
 
     [Fact]
@@ -253,9 +253,9 @@ public sealed class CoverageResolverTests
         var guard = Guard("class C { void M(string s) { if (s.Length == 0) throw new System.ArgumentException(); } }");
         var condition = ((Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax)guard.Syntax).Condition.GetLocation().GetLineSpan();
         var conditionOnly = guard with { Outcomes = [condition] };
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(guard, Read(Xml(conditionOnly, "yes"))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(guard, Read(Xml(conditionOnly, "yes"))));
         var probe = guard with { Outcomes = [guard.Outcomes[0], condition] };
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(guard, Read(Xml(probe, "partial", "yes"))));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(guard, Read(Xml(probe, "partial", "yes"))));
     }
 
     [Fact]
@@ -302,7 +302,7 @@ public sealed class CoverageResolverTests
         var statement = (Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax)Assert.Single(branches, b => b.Measurement == MeasurementKind.Decision).Syntax;
         // Coverlet line hits: the line ran, and each of its sequence points is marked partly hit.
         var observations = CoverletLine(source, CoverageHit.Partial, statement.Condition, statement.Statement);
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(expression, observations));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(expression, observations));
     }
 
     [Fact]
@@ -312,7 +312,7 @@ public sealed class CoverageResolverTests
         var filter = Assert.Single(BranchInventoryBuilder.Build(TestCompilation.Create(source), new CollectorScope(), TestContext.Current.CancellationToken),
             b => b.Measurement == MeasurementKind.Filter);
         var clause = (Microsoft.CodeAnalysis.CSharp.Syntax.CatchFilterClauseSyntax)filter.Syntax;
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(filter, CoverletLine(source, CoverageHit.Partial, clause.FilterExpression)));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(filter, CoverletLine(source, CoverageHit.Partial, clause.FilterExpression)));
     }
 
     private static CoverageObservations CoverletLine(string source, CoverageHit hit, params Microsoft.CodeAnalysis.SyntaxNode[] points)
@@ -373,7 +373,7 @@ public sealed class CoverageResolverTests
         var outer = branch.Syntax.Ancestors().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax>().Last()
             .GetLocation().GetLineSpan();
 
-        var status = CoverageResolver.Resolve(branch, Read(Xml(branch, (outer, "yes"))));
+        var status = Evidence.Resolve(branch, Read(Xml(branch, (outer, "yes"))));
 
         Assert.Equal(EvidenceStatus.Unknown, status);
     }
@@ -388,8 +388,8 @@ public sealed class CoverageResolverTests
             .GetLocation().GetLineSpan();
         var entry = branch.Outcomes[0]!.Value;
 
-        Assert.Equal(EvidenceStatus.NotReached, CoverageResolver.Resolve(branch, Read(Xml(branch, (outer, "yes"), (entry, "no")))));
-        Assert.Equal(EvidenceStatus.Exercised, CoverageResolver.Resolve(branch, Read(Xml(branch, (outer, "yes"), (entry, "yes")))));
+        Assert.Equal(EvidenceStatus.NotReached, Evidence.Resolve(branch, Read(Xml(branch, (outer, "yes"), (entry, "no")))));
+        Assert.Equal(EvidenceStatus.Exercised, Evidence.Resolve(branch, Read(Xml(branch, (outer, "yes"), (entry, "yes")))));
     }
 
     private static string Xml(InventoryBranch branch, params (Microsoft.CodeAnalysis.FileLinePositionSpan Span, string State)[] ranges)
@@ -405,7 +405,7 @@ public sealed class CoverageResolverTests
     private static InventoryBranch Decision(string source) => Assert.Single(BranchInventoryBuilder.Build(
         TestCompilation.Create(source), new CollectorScope(), TestContext.Current.CancellationToken));
     private static EvidenceStatus Resolve(InventoryBranch branch, params string[] states)
-        => CoverageResolver.Resolve(branch, Read(Xml(branch, states)));
+        => Evidence.Resolve(branch, Read(Xml(branch, states)));
 
     private static CoverageObservations Read(string xml)
     {

@@ -10,29 +10,29 @@ namespace Raun.Coverage;
 
 internal static class CoverageSourceBuilder
 {
-    public static ReportCoverageSource[] Build(IEnumerable<(InventoryBranch Branch, BranchCategory? Category, EvidenceStatus Status)> facts, CoverageObservations? observations = null)
+    public static ReportCoverageSource[] Build(IEnumerable<(InventoryBranch Branch, BranchCategory? Category, EvidenceStatus Status)> facts, CoverageEvidence? collected = null)
     {
         var result = new List<ReportCoverageSource>();
         foreach (var group in facts.GroupBy(fact => fact.Branch.Syntax.SyntaxTree))
         {
             var tree = group.Key;
             var source = tree.GetText();
-            var evidence = VerifiedRanges(group.First().Branch, observations);
+            var evidence = collected?.MergedRanges(group.First().Branch) ?? [];
             var measuredReasons = new Dictionary<SyntaxNode, string>();
             var measuredPairs = new Dictionary<SyntaxNode, CoverageResolver.PathPair>();
-            if (observations?.Modules.Any(module => module.IsCoverlet) == true)
+            if (collected?.IsCoverlet == true)
             {
                 evidence = evidence.Select(item => item.Hit == CoverageHit.Yes && group.Any(fact =>
                     fact.Branch.Measurement == MeasurementKind.Expression
                     && item.Start.CompareTo(fact.Branch.Descriptor.Location.StartLinePosition) <= 0
                     && item.End.CompareTo(fact.Branch.Descriptor.Location.EndLinePosition) >= 0)
                     ? item with { Hit = CoverageHit.Partial } : item).ToArray();
-                evidence = [.. evidence, .. Raun.Coverage.Coverlet.CoverletConditionalExecution.Build(group.Select(fact => fact.Branch), observations.Modules)];
+                evidence = [.. evidence, .. Raun.Coverage.Coverlet.CoverletConditionalExecution.Build(group.Select(fact => fact.Branch), collected)];
             }
-            else if (evidence.Length > 0)
+            else if (collected is not null && evidence.Length > 0)
             {
                 var operands = new List<CoverageRange>();
-                var edges = VerifiedRanges(group.First().Branch, observations, ProbeContract.EdgeDocumentSuffix);
+                var edges = collected.MergedRanges(group.First().Branch, ProbeContract.EdgeDocumentSuffix);
                 foreach (var fact in group)
                 {
                     var paths = CoverageResolver.MeasuredPaths(fact.Branch, evidence, edges);
@@ -117,8 +117,9 @@ internal static class CoverageSourceBuilder
                         Reason = measuredReasons.GetValueOrDefault(fact.Branch.Syntax) ?? CoverageOutcome.Of(fact.Status).Reason,
                         Parts = BranchParts.Describe(fact.Branch, span.Start,
                             measuredPairs.TryGetValue(fact.Branch.Syntax, out var pair) ? pair : null,
-                            observations?.Modules.Any(m => m.IsCoverlet) == true ? [] : evidence),
-                        PathHits = evidence.Length == 0 ? [] : Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(fact.Branch, observations?.Modules.Where(module => module.HasFrequencyCounts).ToArray() ?? []),
+                            collected?.IsCoverlet == true ? [] : evidence),
+                        PathHits = collected is null || evidence.Length == 0 ? []
+                            : Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(fact.Branch, collected.Modules.Where(module => module.HasFrequencyCounts), collected),
                     }).ToArray();
                 result.Add(new ReportCoverageSource(tree.FilePath, range.Start + 1, source.ToString(span), tokens.OrderBy(token => token.Start).ToArray(), branches)
                 {
@@ -145,26 +146,4 @@ internal static class CoverageSourceBuilder
         }
         return result.ToArray();
     }
-    private static CoverageRange[] VerifiedRanges(InventoryBranch branch, CoverageObservations? observations, string suffix = "")
-    {
-        var modules = observations?.Modules.Where(module => string.Equals(Path.GetFileNameWithoutExtension(module.Name), branch.Descriptor.Member.Assembly, StringComparison.Ordinal)).ToArray() ?? [];
-        if (modules.Length == 0 || modules.Select(module => module.Id).Distinct(StringComparer.Ordinal).Count() != 1) { return []; }
-        var countsAvailable = modules.All(module => module.HasFrequencyCounts);
-        var ranges = modules.SelectMany(module => module.Ranges).Where(range => string.Equals(
-            Path.GetFullPath(range.Source.Path.Replace(@"\\", @"\", StringComparison.Ordinal)), Path.GetFullPath(branch.Syntax.SyntaxTree.FilePath + suffix),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).ToArray();
-        if (!ranges.Select(range => range.Source).Distinct().All(document => CoverageResolver.VerifySource(branch, document))) { return []; }
-        return ranges.GroupBy(range => (range.Source, range.Start, range.End)).Select(group => group.First() with
-        {
-            ExecutionCount = countsAvailable && group.Count() == 1 ? group.First().ExecutionCount : null,
-            Hit = group.Any(range => range.Hit == CoverageHit.Yes) ? CoverageHit.Yes
-                : group.Any(range => range.Hit == CoverageHit.Partial) ? CoverageHit.Partial : CoverageHit.No,
-        }).ToArray();
-    }
 }
-
-
-
-
-
-

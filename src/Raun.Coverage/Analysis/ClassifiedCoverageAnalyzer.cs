@@ -41,7 +41,7 @@ public static class ClassifiedCoverageAnalyzer
         using var loaded = await SourceProjectLoader.LoadAsync(solution, scope, cancellationToken, invocationDirectory: invocationDirectory, hostedProjectFiles: hostedProjectFiles).ConfigureAwait(false);
 
         bool Observed(SourceProject project) => observations.Modules.Any(module =>
-            string.Equals(Path.GetFileNameWithoutExtension(module.Name), project.Compilation.AssemblyName, StringComparison.Ordinal));
+            CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName));
         var warnings = loaded.Projects
             .Where(project => project.IsHosted && !Observed(project))
             .Select(project => project.Name + ": hosted by the run, but no coverage was collected from its process; every outcome in it is unknown."
@@ -50,7 +50,6 @@ public static class ClassifiedCoverageAnalyzer
         var pipeline = BranchClassificationPipeline.Create(middlewareFactories);
         var diagnostics = loaded.Diagnostics.ToList();
         var facts = new List<AnalyzedBranch>();
-        var sourceVerification = new CoverageSourceVerification();
         if (observations.Modules.Any(module => module.IsCoverlet))
         {
             var reportedModules = loaded.Projects.Count(project => Observed(project));
@@ -58,7 +57,7 @@ public static class ClassifiedCoverageAnalyzer
             diagnostics.Add("Coverlet JSON has no report build identity. Source ranges use the current linked PDB; positive line hits shared by several statements remain partial.");
             observations = new CoverageObservations(observations.Modules.Select(module =>
             {
-                var project = loaded.Projects.SingleOrDefault(project => string.Equals(project.Compilation.AssemblyName, Path.GetFileNameWithoutExtension(module.Name), StringComparison.Ordinal));
+                var project = loaded.Projects.SingleOrDefault(project => CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName));
                 return project is null ? module : CoverletPdbMapper.Map(module, project.OutputPath) with { HasFrequencyCounts = !scope.CoverletSingleHit };
             }).ToArray());
         }
@@ -72,9 +71,9 @@ public static class ClassifiedCoverageAnalyzer
                     diagnostics.Add(project.Name + ": no execution evidence; source branches remain in inventory with unknown outcomes");
                 }
             }
-            var matchingModules = observations.Modules.Where(module => ModuleIdentity.Matches(project.OutputPath, module)
-                && string.Equals(Path.GetFileNameWithoutExtension(module.Name), project.Compilation.AssemblyName, StringComparison.Ordinal)).ToArray();
-            var verifiedObservations = new CoverageObservations(matchingModules);
+            var matchingModules = observations.Modules.Where(module => CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName)
+                && ModuleIdentity.Matches(project.OutputPath, module)).ToArray();
+            var evidence = new CoverageEvidence(matchingModules);
             if (matchingModules.Length == 0 && Observed(project))
             {
                 diagnostics.Add(project.Name + ": build/PDB identity does not match; outcomes remain unverified");
@@ -85,15 +84,15 @@ public static class ClassifiedCoverageAnalyzer
                 var category = pipeline.Classify(branch.Context);
                 diagnostics.AddRange(category.Diagnostics);
                 facts.Add(new AnalyzedBranch(branch.Descriptor.Member, category.Category, branch.Measurement,
-                    project.IsVerified ? CoverageResolver.Resolve(branch, verifiedObservations, sourceVerification)
-                        : branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown) { Source = branch, Observations = project.IsVerified ? verifiedObservations : null });
+                    project.IsVerified ? CoverageResolver.Resolve(branch, evidence)
+                        : branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown) { Source = branch, Evidence = project.IsVerified ? evidence : null });
             }
         }
         var types = facts.GroupBy(branch => (branch.Member.Assembly, branch.Member.Type))
             .OrderBy(group => group.Key.Assembly, StringComparer.Ordinal).ThenBy(group => group.Key.Type, StringComparer.Ordinal)
             .Select(group => new ReportCoverageType(group.Key.Assembly, group.Key.Type, Summarize(group),
                 group.GroupBy(branch => branch.Member.Signature).OrderBy(method => method.Key, StringComparer.Ordinal)
-                    .Select(method => new ReportCoverageMethod(method.Key, Summarize(method)) { Sources = CoverageSourceBuilder.Build(method.Where(fact => fact.Source is not null).Select(fact => (fact.Source!, fact.Category, fact.Status)), method.First().Observations) }).ToArray()) { Namespace = group.First().Member.Namespace }).ToArray();
+                    .Select(method => new ReportCoverageMethod(method.Key, Summarize(method)) { Sources = CoverageSourceBuilder.Build(method.Where(fact => fact.Source is not null).Select(fact => (fact.Source!, fact.Category, fact.Status)), method.First().Evidence) }).ToArray()) { Namespace = group.First().Member.Namespace }).ToArray();
         return new CoverageAnalysis(
             new ReportCoverage { Status = "available", BranchPaths = SummarizeBranchPaths(observations), Categories = Summarize(facts), Types = types, Projects = loaded.ScopeProjects, Diagnostics = warnings.Concat(diagnostics).Distinct(StringComparer.Ordinal).ToArray() },
             warnings);
@@ -112,8 +111,8 @@ public static class ClassifiedCoverageAnalyzer
     private static string? ResolveSourceHints(CoverageObservations observations)
     {
         var solutions = observations.Modules.SelectMany(module => module.Ranges).Select(range => range.Source).Distinct()
-            .Select(source => (Source: source, Path: source.Path.Replace(@"\\", @"\", StringComparison.Ordinal)))
-            .Where(item => File.Exists(item.Path) && CoverageResolver.VerifyBytes(item.Source, File.ReadAllBytes(item.Path)))
+            .Select(source => (Source: source, Path: CoverageEvidence.Unescape(source.Path)))
+            .Where(item => File.Exists(item.Path) && CoverageEvidence.VerifyBytes(item.Source, File.ReadAllBytes(item.Path)))
             .Select(item => SolutionLocator.Resolve(Path.GetDirectoryName(Path.GetFullPath(item.Path))!))
             .Where(path => path is not null).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         return solutions.Length switch
@@ -138,8 +137,6 @@ public static class ClassifiedCoverageAnalyzer
     internal sealed record AnalyzedBranch(MemberIdentity Member, BranchCategory? Category, MeasurementKind Measurement, EvidenceStatus Status)
     {
         public InventoryBranch? Source { get; init; }
-        public CoverageObservations? Observations { get; init; }
+        public CoverageEvidence? Evidence { get; init; }
     }
 }
-
-

@@ -8,7 +8,7 @@ namespace Raun.Coverage.Coverlet;
 
 internal static class CoverletConditionalExecution
 {
-    public static CoverageRange[] Build(IEnumerable<InventoryBranch> branches, IReadOnlyList<CoverageModule> modules)
+    public static CoverageRange[] Build(IEnumerable<InventoryBranch> branches, CoverageEvidence evidence)
     {
         var result = new List<CoverageRange>();
         foreach (var branch in branches.Where(branch => branch.Syntax is ConditionalExpressionSyntax))
@@ -25,13 +25,13 @@ internal static class CoverletConditionalExecution
             if (trueCalls.Count == 0 || falseCalls.Count == 0 || trueCalls.Overlaps(falseCalls)) { continue; }
             var span = expression.GetLocation().GetLineSpan();
             var candidates = new List<(CoverageSource Source, CoveragePath True, CoveragePath False)>();
-            foreach (var module in modules.Where(module => module.IsCoverlet))
+            foreach (var module in evidence.Modules.Where(module => module.IsCoverlet))
             {
-                foreach (var method in module.Methods)
+                foreach (var method in evidence.MethodsIn(module, span.Path))
                 {
-                    var point = method.Points.FirstOrDefault(point => SamePath(point.Source.Path, span.Path)
+                    var point = method.Points.FirstOrDefault(point => evidence.SamePath(point.Source.Path, span.Path)
                         && point.Start.CompareTo(span.StartLinePosition) <= 0 && point.End.CompareTo(span.EndLinePosition) >= 0
-                        && CoverageResolver.VerifySource(branch, point.Source));
+                        && evidence.Verify(branch, point.Source));
                     if (point is null) { continue; }
                     foreach (var instruction in method.Instructions.Where(instruction => instruction.IsConditional && instruction.Target >= 0
                         && instruction.Offset >= point.ILStart && instruction.Offset < point.ILEnd))
@@ -45,16 +45,16 @@ internal static class CoverletConditionalExecution
                         var leftTrue = leftCalls.SetEquals(trueCalls) && rightCalls.SetEquals(falseCalls);
                         var rightTrue = rightCalls.SetEquals(trueCalls) && leftCalls.SetEquals(falseCalls);
                         if (leftTrue == rightTrue) { continue; }
-                        var paths = module.Paths.Where(path => path.Offset == instruction.Offset && path.Line == point.Start.Line + 1 && SamePath(path.SourcePath, span.Path)).ToArray();
+                        var paths = evidence.PathsAt(module, span.Path, point.Start.Line + 1).Where(path => path.Offset == instruction.Offset).ToArray();
                         if (paths.Length != 2 || paths.Select(path => path.EndOffset).Distinct().Count() != 2) { continue; }
                         var leftPath = paths.SingleOrDefault(path => path.EndOffset == instruction.NextOffset);
                         var rightPath = paths.SingleOrDefault(path => path.EndOffset == instruction.Target);
                         if (leftPath is null || rightPath is null) { continue; }
                         // Coverlet folds lambda ownership. Identical source-line/IL branch
                         // signatures in multiple physical methods cannot identify an arm.
-                        var owners = module.Methods.Count(owner => owner.Instructions.Any(item => item.Offset == instruction.Offset
+                        var owners = evidence.MethodsIn(module, span.Path).Count(owner => owner.Instructions.Any(item => item.Offset == instruction.Offset
                             && item.NextOffset == instruction.NextOffset && item.Target == instruction.Target && item.IsConditional)
-                            && owner.Points.Any(sourcePoint => SamePath(sourcePoint.Source.Path, span.Path)
+                            && owner.Points.Any(sourcePoint => evidence.SamePath(sourcePoint.Source.Path, span.Path)
                                 && sourcePoint.Start.Line == point.Start.Line && instruction.Offset >= sourcePoint.ILStart && instruction.Offset < sourcePoint.ILEnd));
                         if (owners != 1) { continue; }
                         candidates.Add((point.Source, leftTrue ? leftPath : rightPath, leftTrue ? rightPath : leftPath));
@@ -113,7 +113,4 @@ internal static class CoverletConditionalExecution
         }
         return result;
     }
-
-    private static bool SamePath(string left, string right)
-        => string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 }

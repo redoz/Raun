@@ -42,6 +42,12 @@ internal static class CoverletPdbMapper
 
     private static CoverageModule Map(CoverageModule module, MetadataReader reader, PEReader pe)
     {
+        var normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+        string Normalize(string path)
+        {
+            if (!normalized.TryGetValue(path, out var full)) { normalized.Add(path, full = CoverageEvidence.NormalizePath(path)); }
+            return full;
+        }
         var sources = reader.Documents.ToDictionary(handle => handle, handle =>
         {
             var document = reader.GetDocument(handle);
@@ -53,11 +59,11 @@ internal static class CoverletPdbMapper
         var points = reader.MethodDebugInformation.SelectMany(handle => reader.GetMethodDebugInformation(handle).GetSequencePoints())
             .Where(point => !point.IsHidden && sources.ContainsKey(point.Document))
             .Select(point => (Source: sources[point.Document], point.StartLine, point.StartColumn, point.EndLine, point.EndColumn))
-            .Distinct().ToArray();
+            .Distinct().ToLookup(point => (Normalize(point.Source.Path), point.StartLine), PathLineComparer.Instance);
         var ranges = new List<CoverageRange>();
-        foreach (var line in module.Lines.GroupBy(line => (line.Path, line.Line)))
+        foreach (var line in module.Lines.GroupBy(line => (Normalize(line.Path), line.Line), PathLineComparer.Instance))
         {
-            var matches = points.Where(point => SamePath(point.Source.Path, line.Key.Path) && point.StartLine == line.Key.Line).ToArray();
+            var matches = points[line.Key].ToArray();
             var positive = line.Any(item => item.Hits > 0);
             foreach (var point in matches)
             {
@@ -71,7 +77,4 @@ internal static class CoverletPdbMapper
         }
         return module with { Id = Convert.ToHexString(reader.DebugMetadataHeader!.Id.AsSpan()), Ranges = ranges, Methods = CoverletIlReader.Read(pe, reader, sources) };
     }
-
-    private static bool SamePath(string left, string right)
-        => string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 }

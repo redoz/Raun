@@ -85,8 +85,8 @@ public sealed class CoverletReaderTests
             var zero = CoverletPdbMapper.Map(module with { Lines = [new CoverageLine("fixture.cs", 1, 0)] }, output);
             Assert.All(zero.Ranges, range => Assert.Equal(CoverageHit.No, range.Hit));
             var branch = Assert.Single(BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken));
-            Assert.True(CoverageResolver.VerifySource(branch, mapped.Ranges[0].Source));
-            Assert.False(CoverageResolver.VerifySource(branch, mapped.Ranges[0].Source with { Checksum = "bad" }));
+            Assert.True(new CoverageEvidence([mapped]).Verify(branch, mapped.Ranges[0].Source));
+            Assert.False(new CoverageEvidence([mapped]).Verify(branch, mapped.Ranges[0].Source with { Checksum = "bad" }));
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -100,8 +100,8 @@ public sealed class CoverletReaderTests
         var branch = BranchInventoryBuilder.Build(TestCompilation.Create(source), new CollectorScope(), TestContext.Current.CancellationToken)[0];
         var module = new CoverageModule("build", "Fixture.dll", []) { IsCoverlet = true,
             Paths = [new CoveragePath("fixture.cs", "M", 1, 20, 0, 4), new CoveragePath("fixture.cs", "M", 1, 20, 1, 0)] };
-        Assert.Equal(unique ? new long[] { 4, 0 } : [], CoverletBranchEvidence.PathHits(branch, [module]));
-        Assert.Empty(CoverletBranchEvidence.PathHits(branch, [module with { Paths = [.. module.Paths, new CoveragePath("fixture.cs", "lambda", 1, 20, 0, 1)] }]));
+        Assert.Equal(unique ? new long[] { 4, 0 } : [], Evidence.PathHits(branch, module));
+        Assert.Empty(Evidence.PathHits(branch, module with { Paths = [.. module.Paths, new CoveragePath("fixture.cs", "lambda", 1, 20, 0, 1)] }));
     }
 
     private const string DecisionSource = "class C { int M(bool b) { if (b) return 1; return 2; } }";
@@ -130,14 +130,14 @@ public sealed class CoverletReaderTests
             IsCoverlet = true,
             Paths = [new CoveragePath("fixture.cs", "M", 1, 20, 0, first), new CoveragePath("fixture.cs", "M", 1, 20, 1, second)],
         };
-        Assert.Equal(expected, CoverageResolver.Resolve(branch, new CoverageObservations([module])));
+        Assert.Equal(expected, Evidence.Resolve(branch, new CoverageObservations([module])));
         var mismatch = module with { Ranges = [module.Ranges[0] with { Source = document with { Checksum = "bad" } }] };
-        Assert.Equal(EvidenceStatus.Unknown, CoverageResolver.Resolve(branch, new CoverageObservations([mismatch])));
-        var snippets = CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, expected)], new CoverageObservations([module]));
+        Assert.Equal(EvidenceStatus.Unknown, Evidence.Resolve(branch, new CoverageObservations([mismatch])));
+        var snippets = Evidence.Sources([(branch, BranchCategory.Logic, expected)], new CoverageObservations([module]));
         Assert.Equal(new long[] { first, second }, Assert.Single(Assert.Single(snippets).Branches).PathHits);
         var singleHit = new CoverageObservations([module with { HasFrequencyCounts = false }]);
-        Assert.Equal(expected, CoverageResolver.Resolve(branch, singleHit));
-        Assert.Empty(Assert.Single(Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, expected)], singleHit)).Branches).PathHits);
+        Assert.Equal(expected, Evidence.Resolve(branch, singleHit));
+        Assert.Empty(Assert.Single(Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, expected)], singleHit)).Branches).PathHits);
     }
 
     [Fact]
@@ -226,9 +226,9 @@ public sealed class CoverletReaderTests
             IsCoverlet = true, HasFrequencyCounts = false,
             Paths = [new CoveragePath("fixture.cs", "M", 1, 20, 0, 1), new CoveragePath("fixture.cs", "M", 1, 20, 1, 1)],
         };
-        var snippets = CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.Complete)], new CoverageObservations([module]));
+        var snippets = Evidence.Sources([(branch, BranchCategory.Logic, EvidenceStatus.Complete)], new CoverageObservations([module]));
         Assert.Empty(Assert.Single(Assert.Single(snippets).Branches).PathHits);
-        Assert.Equal(EvidenceStatus.Complete, CoverageResolver.Resolve(branch, new CoverageObservations([module])));
+        Assert.Equal(EvidenceStatus.Complete, Evidence.Resolve(branch, new CoverageObservations([module])));
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public sealed class CoverletReaderTests
         var span = branch.Syntax.GetLocation().GetLineSpan();
         var document = new CoverageSource("fixture.cs", "SHA256", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(source))));
         var module = new CoverageModule("build", "Fixture.dll", [new CoverageRange(document, span.StartLinePosition, span.EndLinePosition, CoverageHit.Yes)]) { IsCoverlet = true };
-        var snippet = Assert.Single(CoverageSourceBuilder.Build([(branch, BranchCategory.Logic, EvidenceStatus.Reached)], new CoverageObservations([module])));
+        var snippet = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, EvidenceStatus.Reached)], new CoverageObservations([module])));
         Assert.Equal("partial", Assert.Single(snippet.Execution).State);
     }
 
