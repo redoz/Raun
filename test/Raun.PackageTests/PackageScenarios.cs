@@ -43,6 +43,23 @@ public sealed class PackageScenarios : Scenarios
         await (Then.ResolvesBuiltPackages(consumer), Then.ReportContainsPassingScenarios(report));
     }
 
+    // CI also runs the newest-SDK case where no other SDK or runtime is installed, and selects it by name.
+    [Scenario("an instrumented build shows which branch a step took", Timeout = 900000)]
+    [ScenarioCase("oldest SDK", SupportedSdk.Oldest)]
+    [ScenarioCase("newest SDK", SupportedSdk.Newest)]
+    [Uses<SdkSlots>]
+    [Teardown(Run.OnSuccess)]
+    public async Task InstrumentConsumer(SupportedSdk sdk)
+    {
+        var feed = await Given.BuiltPackages();
+        var consumer = await Given.IsolatedConsumer(feed, "InstrumentedApp", sdk)
+            .Note("The other consumers build without Instrument, so only this one runs the packaged instrumentation tool.");
+        await When.Restoring(consumer);
+        await When.Building(consumer);
+        var report = await When.Running(consumer);
+        await (Then.ResolvesBuiltPackages(consumer), Then.ReportContainsPassingScenarios(report), Then.OnlyTheTakenBranchIsCovered(report));
+    }
+
     [Scenario("built packages suit the oldest supported consumer")]
     public async Task PackagesSuitTheBaseline()
     {
@@ -112,6 +129,16 @@ public sealed class PackageThen : Then
         if (report.ExpectedScenarios is { } expected)
             Assert.Equal(expected, count);
         Context.Log($"{report} contains {count} passing scenarios.");
+        return Task.CompletedTask;
+    }
+
+    [StepName("Then {report} covers the branch the step took and not the other one")]
+    public Task OnlyTheTakenBranchIsCovered([Read] ConsumerReport report)
+    {
+        var spans = PackageConsumer.ReadParcelCoverage(File.ReadAllText(report.File));
+        Context.Log(string.Join(Environment.NewLine, spans.Select(span => $"{span.Key}: {(span.Value ? "covered" : "not covered")}")));
+        Assert.True(Assert.Contains("\"large\"", spans));
+        Assert.False(Assert.Contains("\"small\"", spans));
         return Task.CompletedTask;
     }
 

@@ -10,7 +10,9 @@ namespace Raun.PackageTests;
 [System.ComponentModel.DisplayName("Consumer")]
 public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
 {
-    private static readonly HashSet<string> PackageIds = ["Raun", "Raun.Mtp", "Raun.Aspire", "Raun.Coverage.Runtime", "Raun.Coverage"];
+    // The list the pack script and the workflows use.
+    private static readonly HashSet<string> PackageIds =
+        [.. File.ReadAllLines(Path.Combine(FindRepository(), ".github", "packages.txt")).Where(line => line.Length > 0)];
 
     private PackageConsumer(string root, string project, string version, ConsumerBaseline baseline)
     {
@@ -29,6 +31,7 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
     public string Name => Path.GetFileNameWithoutExtension(Project) switch
     {
         "GeneratedEntryPoint" => "Generated entry point",
+        "InstrumentedApp" => "Instrumented app",
         "AppointmentTests" => "Appointment sample",
         "AspireAppointments.Tests" => "Aspire sample",
         var name => name,
@@ -110,6 +113,8 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
         Configure(root, feed.Directory, baseline);
         if (sample == "GeneratedEntryPoint")
             WriteGeneratedApp(root, version, baseline);
+        else if (sample == "InstrumentedApp")
+            WriteInstrumentedApp(root, version, baseline);
         else
             CopySample(root, FindRepository(), sample, version, baseline);
         new XDocument(new XElement("Solution", Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
@@ -243,6 +248,48 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
             File.WriteAllText(Path.Combine(directory, "UnionScenarios.cs"), UnionScenarios);
     }
 
+    // Measures itself, so one process shows that the packaged targets, the build tool they run, the
+    // probes and the report integration work together. Its one scenario takes one arm of the ternary.
+    private static void WriteInstrumentedApp(string root, string version, ConsumerBaseline baseline)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(root, "InstrumentedApp")).FullName;
+        File.WriteAllText(Path.Combine(directory, "InstrumentedApp.csproj"), $$"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>{{baseline.Framework}}</TargetFramework>
+                <OutputType>Exe</OutputType>
+                <Instrument>TestCoverage</Instrument>
+                <RaunBranchProbes>true</RaunBranchProbes>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Raun.Mtp" Version="[{{version}}]" />
+                <PackageReference Include="Raun.Coverage" Version="[{{version}}]" />
+                <PackageReference Include="Raun.Coverage.Runtime" Version="[{{version}}]" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(directory, "Parcel.cs"), """
+            public static class Parcel
+            {
+                public static string Size(int kilos) => kilos > 10 ? "large" : "small";
+            }
+            """);
+        File.WriteAllText(Path.Combine(directory, "Scenarios.cs"), """
+            using Raun;
+            public sealed class ParcelScenarios : Scenarios
+            {
+                public ParcelThen Then => Steps<ParcelThen>();
+                [Scenario] public async Task Sizes() { await Then.IsLarge(20); }
+            }
+            public sealed class ParcelThen : Then
+            {
+                public Task IsLarge(int kilos) => Parcel.Size(kilos) == "large"
+                    ? Task.CompletedTask
+                    : throw new InvalidOperationException("Expected a large parcel.");
+            }
+            """);
+    }
+
     private const int UnionScenarioCases = 6;
 
     private const string UnionScenarios = """
@@ -349,6 +396,9 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
         start.Environment["NUGET_PACKAGES"] = Path.Combine(Root, ".packages");
         start.Environment["NUGET_HTTP_CACHE_PATH"] = Path.Combine(Root, ".http-cache");
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en-US";
+        // CI sets this to start the suite where only a newer runtime is installed. A consumer has no
+        // such setting, so the packaged tools have to start without it.
+        start.Environment.Remove("DOTNET_ROLL_FORWARD");
         // `dotnet run` and `dotnet test` export their own SDK's MSBuild locations. Inherited, they
         // make the consumer's (older) SDK load this process's (newer) targets.
         foreach (var inherited in start.Environment.Keys
@@ -392,6 +442,10 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
             // consumer gets working coverage on Linux without extra settings.
             arguments.AddRange(["--coverage", "--coverage-output-format", "xml"]);
         }
+        if (Path.GetFileNameWithoutExtension(Project) == "InstrumentedApp")
+        {
+            arguments.Add("--trace-coverage");
+        }
         await DotnetAsync(context, [.. arguments]);
         var report = new ConsumerReport(Assert.Single(Directory.GetFiles(ReportDirectory, "*.html")), Name, ExpectedScenarios);
         context.OnTeardown(async teardown =>
@@ -428,6 +482,41 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
             var unknown = counts.GetProperty("unknown").GetInt32();
             return inventory > 0 && inventory == covered + partial + uncovered + unknown && covered + partial > 0;
         });
+    }
+
+    /// <summary>The source of every one-line span of the instrumented app's <c>Parcel.cs</c>, and whether the run hit it.</summary>
+    public static IReadOnlyDictionary<string, bool> ReadParcelCoverage(string html)
+    {
+        var match = ReportModel().Match(html);
+        Assert.True(match.Success, "The consumer did not produce a report model.");
+        using var model = JsonDocument.Parse(match.Groups[1].Value);
+        Assert.True(model.RootElement.TryGetProperty("statementCoverage", out var resources), "The report has no statement coverage.");
+        var result = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var resource in resources.EnumerateArray())
+        {
+            var snapshot = resource.GetProperty("snapshot");
+            Assert.True(snapshot.ValueKind == JsonValueKind.Object, resource.GetRawText());
+            var source = snapshot.GetProperty("sources").EnumerateArray()
+                .Single(s => Path.GetFileName(s.GetProperty("path").GetString()) == "Parcel.cs").GetProperty("text").GetString()!.Split('\n');
+            foreach (var method in snapshot.GetProperty("methods").EnumerateArray())
+            {
+                var hits = snapshot.GetProperty("hits").EnumerateArray()
+                    .Where(hit => hit.GetProperty("module").GetGuid() == method.GetProperty("module").GetGuid()
+                        && hit.GetProperty("method").GetInt32() == method.GetProperty("method").GetInt32())
+                    .SelectMany(hit => hit.GetProperty("indices").EnumerateArray().Select(index => index.GetInt32()))
+                    .ToHashSet();
+                foreach (var (index, span) in method.GetProperty("spans").EnumerateArray().Index())
+                {
+                    if (Path.GetFileName(span.GetProperty("path").GetString()) == "Parcel.cs"
+                        && span.GetProperty("line").GetInt32() == span.GetProperty("endLine").GetInt32())
+                    {
+                        var line = source[span.GetProperty("line").GetInt32()];
+                        result[line[span.GetProperty("column").GetInt32()..span.GetProperty("endColumn").GetInt32()]] = hits.Contains(index);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     public void VerifyAssets()

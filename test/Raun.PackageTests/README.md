@@ -1,8 +1,9 @@
 # Package-consumption scenarios
 
-Run this suite after packing all five Raun packages into `artifacts/`:
+Run this suite after packing the packages listed in `.github/packages.txt` into `artifacts/`:
 
 ```sh
+bash .github/scripts/pack.sh artifacts
 dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
 dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release -- --report-html
 ```
@@ -26,12 +27,17 @@ The suite builds every consumer twice, once at each end of the SDK range that Ra
   compiler that a union user has. The samples are written for `net10.0`, and here the same sources
   and package versions are built for the newer target.
 
+Another scenario builds an app with `Instrument=TestCoverage` and `RaunBranchProbes=true`, on both SDKs.
+It checks that the report shows which arm of a ternary the step took. No other consumer runs the packaged
+instrumentation tool. CI runs its newest-SDK case a second time in a container that has only the .NET 11 SDK,
+because an installed .NET 10 runtime hides a tool that cannot start without it.
+
 A further scenario reads the packages themselves. Every analyzer must reference a Roslyn version no
 newer than its `roslynX.Y` folder names, and the `net10.0` dependency groups must stay on 10.x.
 
 The suite itself builds from project references. Only its child projects use
 the packages. It stays outside `Raun.slnx` because the packages must exist before it
-runs. The CI and release workflows run it after packing and before publishing.
+runs. `.github/workflows/verify.yml` runs it on the packed artifact, for CI and for releases.
 
 The report includes child-process output and consumer reports as attachments.
 Successful runs delete their consumer reports and temporary directories during Teardown.
