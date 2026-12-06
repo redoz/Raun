@@ -119,6 +119,8 @@ then shows and links that result. A failed or skipped step, or a null result, ke
 Parameter placeholders can read public or internal instance properties and fields, such as
 `{appointment.Patient.Name}`. Member paths are null-safe in titles. `IFormattable` values accept formats
 such as `{slot.Id:D2}` or `{booking.When:yyyy-MM-dd}`, using invariant culture.
+An array or .NET collection shows up to ten elements, as in `[anna, bo, …]`, and a format applies to each.
+Raun never enumerates a LINQ query or an iterator for a title; call `ToArray()` on it to show its elements.
 
 For optional parameters, declare multiple `[StepName]` titles. At each call, Raun chooses the title
 whose placeholder parameters are explicitly supplied and which uses the most distinct parameters.

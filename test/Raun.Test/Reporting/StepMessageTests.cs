@@ -30,6 +30,69 @@ public sealed class StepMessageTests
         Assert.All(message.Parts, p => Assert.Null(p.Resource));
     }
 
+    public static TheoryData<object, string> Collections => new()
+    {
+        { new[] { "anna", "bo" }, "[anna, bo]" },
+        { Array.Empty<string>(), "[]" },
+        { new List<int> { 1, 2 }, "[1, 2]" },
+        { new HashSet<string> { "only" }, "[only]" },
+        { System.Collections.Immutable.ImmutableArray.Create(1.5, 2), "[1.5, 2]" },
+        { new string?[] { "a", null }, "[a, null]" },
+        { new Dictionary<string, int> { ["x"] = 1, ["y"] = 2 }, "[x: 1, y: 2]" },
+        { new[] { new[] { 1, 2 }, [3] }, "[[1, 2], [3]]" },
+        { Enumerable.Range(1, 11).ToArray(), "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, …]" },
+        { new[] { "short", new string('x', 200) }, "[short, …]" },
+        { "text", "text" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Collections))]
+    public void A_collection_shows_its_first_elements(object value, string expected)
+        => Assert.Equal(expected, StepMessage.Create(Context(), $"{value}").Text);
+
+    [Fact]
+    public void Elements_follow_the_rules_of_a_single_value()
+    {
+        var danish = new MessageFormattingContext(new ResourceIdentityResolver(), CultureInfo.GetCultureInfo("da-DK"));
+        IReadOnlyList<double> prices = [1.5, 2.25];
+        Appointment[] appointments = [new("123", "seed"), new("124", "other")];
+
+        Assert.Equal("[1,50, 2,25]", StepMessage.Create(danish, $"{prices:0.00}").Text);
+        Assert.Equal("[Appointment:123, Appointment:124]", StepMessage.Create(Context(), $"{appointments}").Text);
+        Assert.Equal("[123, 124]", StepMessage.Create(Context(), $"{appointments:id}").Text);
+        Assert.Equal("[     [1]]", StepMessage.Create(Context(), $"[{new[] { 1 },8}]").Text);
+    }
+
+    [Fact]
+    public void A_sequence_that_may_run_code_is_never_read()
+    {
+        IEnumerable<int> Iterator()
+        {
+            Assert.Fail("a title read a lazy sequence");
+            yield return 1;
+        }
+
+        var message = StepMessage.Create(
+            Context(), $"{Iterator()}{Enumerable.Range(0, int.MaxValue)}{new[] { 1 }.Select(_ => Iterator().First())}{new Basket { "apple" }}");
+
+        Assert.DoesNotContain(message.Parts, part => part.Text.StartsWith('['));
+        Assert.EndsWith("a basket", message.Text, StringComparison.Ordinal);
+    }
+
+    private sealed class Basket : List<string>
+    {
+        public override string ToString() => "a basket";
+    }
+
+    [Fact]
+    public void A_collection_that_contains_itself_ends()
+    {
+        var loop = new List<object>();
+        loop.Add(loop);
+
+        Assert.Equal("[[[…]]]", StepMessage.Create(Context(), $"{loop}").Text);
+    }
+
     [Fact]
     public void Resource_alignment_and_unsupported_format_keep_identity()
     {

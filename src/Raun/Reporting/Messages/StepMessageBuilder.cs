@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Text;
+
 namespace Raun;
 
 /// <summary>Materializes resource-aware message parts without retaining source values.</summary>
@@ -50,7 +53,7 @@ public sealed class StepMessageBuilder
 
     public StepMessage Build() => new(_parts);
 
-    private StepMessagePart Format(Type declaredType, object? value, string? format)
+    private StepMessagePart Format(Type declaredType, object? value, string? format, int depth = 0)
     {
         if (value is null)
         {
@@ -106,7 +109,7 @@ public sealed class StepMessageBuilder
                 }
             }
 
-            var text = Ordinary(value, format);
+            var text = Ordinary(value, format, depth);
             return new(text, identity);
         }
         catch (Exception)
@@ -116,7 +119,7 @@ public sealed class StepMessageBuilder
         }
     }
 
-    private string Ordinary(object value, string? format)
+    private string Ordinary(object value, string? format, int depth)
     {
         if (_context.FormatProvider?.GetFormat(typeof(ICustomFormatter)) is ICustomFormatter custom)
         {
@@ -126,10 +129,81 @@ public sealed class StepMessageBuilder
                 return result;
             }
         }
+
+        if (value is IEnumerable values && IsStoredCollection(value))
+        {
+            return Elements(values, format, depth);
+        }
+
         return value is IFormattable formattable
             ? formattable.ToString(format, _context.FormatProvider) ?? string.Empty
             : value.ToString() ?? string.Empty;
     }
+
+    private const int MaxElements = 10;
+    private const int MaxElementsLength = 160;
+    private const int MaxDepth = 2;
+
+    /// <summary>
+    /// Whether a collection holds its elements, so that reading them for a title runs none of the
+    /// suite's code: an array, a .NET collection, or what a collection expression creates. A LINQ query
+    /// or an iterator may be endless, slow, or meant to be read once. A type of the suite's own keeps
+    /// its <c>ToString</c>.
+    /// </summary>
+    private static bool IsStoredCollection(object value)
+    {
+        var type = value.GetType();
+        return value is Array
+            || type.Namespace?.StartsWith("System.Collections", StringComparison.Ordinal) == true
+            || type.Name.StartsWith("<>z__ReadOnly", StringComparison.Ordinal);
+    }
+
+    /// <summary>The first elements, each written as it would be on its own: <c>[anna, bo, …]</c>.</summary>
+    private string Elements(IEnumerable values, string? format, int depth)
+    {
+        if (depth == MaxDepth)
+        {
+            return "[…]";
+        }
+
+        var text = new StringBuilder("[");
+        var count = 0;
+        foreach (var element in values is IDictionary entries ? Entries(entries, format, depth) : Items(values, format, depth))
+        {
+            text.Append(count == 0 ? "" : ", ");
+            if (count++ == MaxElements || text.Length + element.Length > MaxElementsLength)
+            {
+                text.Append('…');
+                break;
+            }
+
+            text.Append(element);
+        }
+
+        return text.Append(']').ToString();
+    }
+
+    private IEnumerable<string> Items(IEnumerable values, string? format, int depth)
+    {
+        // The declared element type, because that is what a resource is recognised by.
+        var elementType = values.GetType().GetElementType()
+            ?? Array.Find(values.GetType().GetInterfaces(), i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
+        foreach (var value in values)
+        {
+            yield return Element(elementType, value, format, depth);
+        }
+    }
+
+    private IEnumerable<string> Entries(IDictionary entries, string? format, int depth)
+    {
+        foreach (DictionaryEntry entry in entries)
+        {
+            yield return $"{Element(null, entry.Key, format, depth)}: {Element(null, entry.Value, format, depth)}";
+        }
+    }
+
+    private string Element(Type? declaredType, object? value, string? format, int depth)
+        => value is null ? "null" : Format(declaredType ?? value.GetType(), value, format, depth + 1).Text;
 
     private static string Prefix(string value, int limit)
     {
