@@ -8,7 +8,7 @@
 
   <ItemGroup>
     <!-- xUnit v3 extensibility surface (IXunitTestCase, discoverers, self-executing cases). -->
-    <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.2" />
+    <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.4" />
 
     <!--
       Microsoft.Testing.Platform v2. The xunit-based test projects opt into the MTP v2 runner by
@@ -31,9 +31,9 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
 
     <!-- Aspire integration (Raun.Aspire + the Aspire sample). -->
-    <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.0" />
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.0" />
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
+    <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <PackageVersion Include="Microsoft.Extensions.FileSystemGlobbing" Version="10.0.15" />
 
     <!-- Coverage spike: does the profiler reach Aspire's child processes?
@@ -76,12 +76,12 @@
     <PackageVersion Include="MinVer" Version="8.0.0" />
 
     <!-- Test infrastructure. xunit.v3 is pinned to match xunit.v3.extensibility.core. -->
-    <PackageVersion Include="xunit.v3" Version="4.0.2" />
-    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
     <!-- Assertions only (Assert.Equal/NotNull/...) for Raun.Mtp consumers: scenario step bodies keep
          `using Xunit;` verbatim. Pinned to match the xunit.v3 line above. -->
-    <PackageVersion Include="xunit.v3.assert" Version="4.0.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.v3.assert" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
   </ItemGroup>
 
