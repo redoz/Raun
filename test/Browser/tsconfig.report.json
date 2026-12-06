@@ -1,0 +1,15 @@
+{
+  // Checks the report's own script as one program, the way a report runs it: the files share one scope.
+  // It finds undefined names, names declared twice and wrong calls. The code has no type annotations,
+  // so most values are `any`, and strict checks would only ask for them.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": [],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false
+  },
+  "include": ["../../src/Raun/Reporting/Html/script/*.js"]
+}

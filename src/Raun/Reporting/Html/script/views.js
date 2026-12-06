@@ -71,7 +71,7 @@ function buildReportViews(views,tabHost,onChange,initial){
     button.type="button";button.id="report-tab-"+view.key;button.setAttribute("role","tab");button.setAttribute("aria-controls",panel.id);
     button.addEventListener("click",()=>select(view.key));
     button.addEventListener("keydown",event=>{
-      let next=index;
+      let next;
       if(event.key==="ArrowRight")next=(index+1)%views.length;
       else if(event.key==="ArrowLeft")next=(index+views.length-1)%views.length;
       else if(event.key==="Home")next=0;

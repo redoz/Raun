@@ -3,6 +3,10 @@
 // '[resource] {Verb} {Type}:{key}' log lines, optionally timer-stamped ('+0.320s ')
 const RESOURCE_LINE = /^(\+[\d.]+s )?\[resource\] (\w+) ([^:\s]+):(.*)$/;
 let messageInspectorSequence = 0;
+// One hover card and one highlighted resource for the whole page, and whether the page dismisses them.
+let openHover=null;
+let highlighted=null;
+let dismissalBound=false;
 
 function stepNotesHtml(notes,messages,sc){
   const values=messages && messages.length ? messages : notes;
@@ -47,9 +51,9 @@ function messageHtml(message,sc){
 }
 
 function closeResourceHover(){
-  const active=bindResourceHover.active;if(!active)return;
+  const active=openHover;if(!active)return;
   clearTimeout(active.timer);active.card.remove();active.chip.removeAttribute("aria-describedby");
-  bindResourceHover.active=null;
+  openHover=null;
 }
 
 async function copyResourceText(value){
@@ -104,7 +108,7 @@ function formatResourceSnapshot(value,keepTrackingIds=false){
 function resourceSnapshotHtml(value){
   try{JSON.parse(value);}catch{return esc(value);}
   // Parse token boundaries, not numeric values: copying must never round captured numbers.
-  const tokens=value.match(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\]:,]/g);
+  const tokens=value.match(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\]:,]/g);
   let index=0;
   const read=()=>{
     const start=index,token=tokens[index++],items=[];
@@ -137,11 +141,11 @@ function resourceSnapshotHtml(value){
 
 function bindResourceHover(root,sc){
   const show=ev=>{
-    if(bindResourceHover.active && ev.target.closest?.(".resource-hover")===bindResourceHover.active.card){clearTimeout(bindResourceHover.active.timer);return;}
+    if(openHover && ev.target.closest?.(".resource-hover")===openHover.card){clearTimeout(openHover.timer);return;}
     const chip=ev.target.closest && ev.target.closest("[data-message-resource],.res-chip");if(!chip)return;
     const matches=(sc.resources || []).filter(r=>chip.dataset.messageResource!==undefined ? r.id===chip.dataset.messageResource : r.type+":"+r.key===chip.dataset.res);
     if(matches.length!==1)return;
-    const active=bindResourceHover.active;
+    const active=openHover;
     if(active?.chip===chip){clearTimeout(active.timer);return;}
     closeResourceHover();
     const resource=matches[0],captured=chip.getAttribute("data-resource-data");
@@ -172,14 +176,14 @@ function bindResourceHover(root,sc){
     });
     card.addEventListener("click",event=>event.stopPropagation());
     chip.parentElement.appendChild(card);card.showPopover();chip.setAttribute("aria-describedby",id);
-    bindResourceHover.active={chip,card,timer:null};
+    openHover={chip,card,timer:null};
     const rect=chip.getBoundingClientRect?.() || {left:12,top:12,bottom:32},width=card.offsetWidth || 400,height=card.offsetHeight || 240;
     card.style.left=Math.max(12,Math.min(rect.left,(window.innerWidth || 1024)-width-12))+"px";
     const below=rect.bottom+6;
     card.style.top=Math.max(12,below+height>(window.innerHeight || 768)-12 ? rect.top-height-6 : below)+"px";
   };
   const leave=ev=>{
-    const active=bindResourceHover.active;if(!active)return;
+    const active=openHover;if(!active)return;
     const next=ev.relatedTarget;
     if(next && (next===active.chip || next.closest?.(".resource-hover")===active.card))return;
     clearTimeout(active.timer);active.timer=setTimeout(closeResourceHover,80);
@@ -192,7 +196,7 @@ function bindResourceMessages(root,sc){
   if(root.dataset.resourceBound)return;
   root.dataset.resourceBound="true";bindResourceHover(root,sc);
   const clear=()=>{
-    const active=bindResourceMessages.active;
+    const active=highlighted;
     if(!active)return;
     for(const node of active.root.querySelectorAll(".message-resource,.res-chip")){
       node.classList.remove("hl");node.setAttribute("aria-pressed","false");
@@ -200,12 +204,12 @@ function bindResourceMessages(root,sc){
     for(const node of active.root.querySelectorAll(".step-entry,.resource-activity-hit")){
       node.classList.remove("res-hit");node.classList.remove("resource-activity-hit");
     }
-    bindResourceMessages.active=null;
+    highlighted=null;
   };
-  if(!bindResourceMessages.listening){
+  if(!dismissalBound){
     document.addEventListener("click",()=>{clear();closeResourceHover();});
     document.addEventListener("keydown",ev=>{if(ev.key==="Escape"){clear();closeResourceHover();}});
-    bindResourceMessages.listening=true;
+    dismissalBound=true;
   }
   root.addEventListener("click",ev=>{
     const chip=ev.target.closest && ev.target.closest("[data-message-resource],.res-chip");
@@ -213,10 +217,10 @@ function bindResourceMessages(root,sc){
     ev.stopPropagation();
     const modern=chip.dataset.messageResource!==undefined;
     const id=modern ? chip.dataset.messageResource : chip.dataset.res;
-    const previous=bindResourceMessages.active;
+    const previous=highlighted;
     const same=previous && previous.root===root && previous.id===id && previous.modern===modern;
     clear();if(same)return;
-    bindResourceMessages.active={root,id,modern};
+    highlighted={root,id,modern};
     const resource=modern ? (sc.resources || []).find(r=>r.id===id) : null;
     const related=new Set((resource?.events || []).map(event=>event.stepId));
     for(const node of root.querySelectorAll(".message-resource,.res-chip")){

@@ -55,11 +55,11 @@ renderAll();
 function followScenarioLink(){
   const test=model.scenarios.find(sc=>location.hash==="#"+encodeURIComponent("scenario-"+sc.scenarioId));
   if(!test)return;
-  document.querySelector(".statement-popover:popover-open")?.hidePopover();
+  /** @type {HTMLElement} */(document.querySelector(".statement-popover:popover-open"))?.hidePopover();
   document.getElementById("report-tab-tests").click();
   if(!scenarioMatchesTags(test))setSelectedTags([]);
   const card=setExpanded(test,true);
-  card?.querySelector(".card-head")?.focus({preventScroll:true});
+  /** @type {HTMLElement} */(card?.querySelector(".card-head"))?.focus({preventScroll:true});
   card?.scrollIntoView({block:"start"});
 }
 
@@ -81,9 +81,10 @@ if(location.hash)followReportLink();
 
 // a click outside a matrix clears its selected lane
 document.addEventListener("click",event=>{
-  for(const panel of document.querySelectorAll(".matrix-panel")){
+  const target=/** @type {Element} */(event.target);
+  for(const panel of /** @type {Iterable<any>} */(document.querySelectorAll(".matrix-panel"))){
     const owner=panel.closest(".matrix-lanes-popover") || panel.closest(".scenario-sheet") || panel;
-    const inMatrix=owner.contains(event.target) && event.target.closest(".matrix-cell,.matrix-resource,.matrix-connection,.matrix-summary,.matrix-lanes-tools,.resource-hover");
+    const inMatrix=owner.contains(target) && target.closest(".matrix-cell,.matrix-resource,.matrix-connection,.matrix-summary,.matrix-lanes-tools,.resource-hover");
     if(!inMatrix)panel.clearMatrixSelection?.();
   }
 },true);

@@ -41,7 +41,7 @@ function bindScenarioFlow(drill,sc){
       const integrated=conditionTitles.has(condition.index) && (condition.arms?.[guard.arm]==='if' || condition.arms?.[guard.arm]?.startsWith('if ')) && !integratedConditions.has(condition.index);
       if(integrated){
         integratedConditions.add(condition.index);section.classList.add('flow-integrated');
-        const conditionRow=rows.get(condition.stepId),head=conditionRow.querySelector('.step-head'),title=head.querySelector('.dn');
+        const conditionRow=rows.get(condition.stepId),head=conditionRow.querySelector('.step-head');
         conditionRow.classList.add('flow-condition');
         button.classList.add('flow-condition-toggle');button.innerHTML=chevron;
         button.setAttribute('aria-label','Toggle branch: '+conditionTitles.get(condition.index));

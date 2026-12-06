@@ -346,7 +346,7 @@ function indexStatementCoverage(resources, scenarios){
     }
     return {scenario:scenarioByTrace.get(trace),step};
   }
-  for(const {resource,snapshot} of resources){
+  for(const {snapshot} of resources){
     if(!snapshot)continue;
     const methods=new Map();
     const assemblies=new Map(snapshot.methods.map(m=>[m.module,m.assembly]));

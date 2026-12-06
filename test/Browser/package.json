@@ -6,7 +6,8 @@
     "test": "playwright test",
     "test:unit": "node --test --disable-warning=ExperimentalWarning \"unit/**/*.test.ts\"",
     "typecheck": "tsc",
-    "lint": "prettier --check . && eslint . && tsc",
+    "lint": "prettier --check . && eslint . && tsc && npm run lint:report",
+    "lint:report": "tsc -p tsconfig.report.json && cd ../../src/Raun/Reporting/Html/script && eslint -c ../../../../../test/Browser/eslint.report.config.js .",
     "format": "prettier --write . && eslint --fix ."
   },
   "devDependencies": {

@@ -132,7 +132,7 @@ function buildResourceMatrix(sc,drill,fullSize=false){
     });
     // Anchor connectors to badge edges, not assumed text widths or the expanded row's midpoint.
     const connections=[];
-    rows.forEach((row,index)=>{
+    rows.forEach(row=>{
       const events=Array.from(row.querySelectorAll(".matrix-event"));
       for(const reference of sc.links || []){
         const subject=matrixResourceKey({resourceId:reference.sourceId,type:reference.sourceType,key:reference.sourceKey});
@@ -233,7 +233,7 @@ function buildResourceMatrix(sc,drill,fullSize=false){
       let arrowTarget=null;
       scroller.addEventListener('scrollend',()=>{if(arrowTarget!==null && Math.abs(scroller.scrollLeft-arrowTarget)<1)arrowTarget=null;});
       for(const event of ['wheel','pointerdown','keydown'])scroller.addEventListener(event,()=>{arrowTarget=null;});
-      for(const [name,glyph,direction] of [['Scroll resource lanes left','‹',-1],['Scroll resource lanes right','›',1]]){
+      for(const [name,glyph,direction] of /** @type {[string,string,number][]} */([['Scroll resource lanes left','‹',-1],['Scroll resource lanes right','›',1]])){
         const arrow=coverageText('button','',glyph);arrow.type='button';arrow.setAttribute('aria-label',name);
         arrow.addEventListener('click',()=>{
           const columnWidth=expanded.querySelector('.matrix-resource').getBoundingClientRect().width;
