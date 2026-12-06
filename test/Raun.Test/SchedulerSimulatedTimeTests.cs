@@ -102,6 +102,38 @@ public class SchedulerSimulatedTimeTests
     }
 
     [Fact]
+    public async Task A_merge_starts_when_the_arm_that_ran_ends_and_takes_no_time()
+    {
+        var before = TimeSpan.FromMilliseconds(30);
+        var arm = TimeSpan.FromMilliseconds(70);
+        ScenarioNode Arm(int index, int number) => new()
+        {
+            Index = index, StepId = $"step-{index}", Phase = "Given", OperationName = $"Op{index}", DisplayNameTemplate = $"op {index}",
+            DependsOn = [0], Guards = [new Guard(0, number)], Invoke = Elapse(arm),
+        };
+        var def = Def(
+            new ScenarioNode
+            {
+                Index = 0, StepId = "step-0", Phase = "Given", OperationName = "Decide", DisplayNameTemplate = "decide", DependsOn = [],
+                Arms = ["if", "else"], SelectArm = _ => 1, Invoke = Elapse(before),
+            },
+            Arm(1, 0),
+            Arm(2, 1),
+            new ScenarioNode
+            {
+                Index = 3, StepId = "merge", Phase = "Given", OperationName = "Merge", DisplayNameTemplate = "merge",
+                DependsOn = [], Kind = NodeKind.Merge, MergeSources = [1, 2],
+            },
+            Node(4, Elapse(TimeSpan.Zero), [3]));
+
+        var results = await WithTimeout(SimScheduler().RunAsync(def));
+
+        Assert.Equal(Base + before + arm, results[3].StartedAt);
+        Assert.Equal(TimeSpan.Zero, results[3].Duration);
+        Assert.Equal(Base + before + arm, results[4].StartedAt);
+    }
+
+    [Fact]
     public async Task Parallel_siblings_overlap_and_their_join_starts_at_the_max_not_the_sum()
     {
         var slow = TimeSpan.FromMilliseconds(70);

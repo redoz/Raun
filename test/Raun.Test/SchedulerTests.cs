@@ -317,13 +317,16 @@ public class SchedulerTests
     [Fact]
     public async Task Flows_typed_output_to_dependent_step()
     {
+        var seen = 0;
         var def = Def(
             Node(0, Pass(42)),
-            Node(1, (inputs, _) => Task.FromResult<object?>(inputs.Get<int>(0) + 1), [0]));
+            Node(1, (inputs, _) => Task.FromResult<object?>(inputs.Get<int>(0) + 1), [0]),
+            Node(2, (inputs, _) => { seen = inputs.Get<int>(1); return Task.FromResult<object?>(null); }, [1]));
 
         var results = await WithTimeout(new ScenarioScheduler().RunAsync(def));
 
         Assert.All(results, r => Assert.Equal(StepStatus.Passed, r.Status));
+        Assert.Equal(43, seen);
     }
 
     [Fact]
@@ -529,6 +532,50 @@ public class SchedulerTests
             observer.Finished.Where(r => r.Node.Index is 2 or 3).Select(r => r.Status));
     }
 
+    [Fact]
+    public async Task A_fault_of_the_scheduler_stops_and_waits_for_the_steps_still_running_and_loses_no_other_fault()
+    {
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = false;
+        var stoppedBeforeCleanup = false;
+        var clock = new FaultingClock();
+        var observer = new RecordingObserver { OnStarting = node => clock.Broken = node == 2, ThrowOnFinishOf = 1 };
+        var def = Def(
+            Node(0, async (_, ctx) =>
+            {
+                ctx.OnTeardown(Cleanup.Required, () => { stoppedBeforeCleanup = stopped; return Task.CompletedTask; });
+                running.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ctx.CancellationToken);
+                }
+                finally
+                {
+                    await Task.Delay(50, CancellationToken.None);
+                    stopped = true;
+                }
+
+                return null;
+            }),
+            Node(1, async (_, _) => { await running.Task; throw new InvalidOperationException("step failed"); }),
+            Node(2, Pass(), [1]),
+            Node(3, Pass(), [2]),
+            new ScenarioNode
+            {
+                Index = 4, StepId = "step-4", Phase = "Then", OperationName = "Teardown", DisplayNameTemplate = "Teardown",
+                DependsOn = [], Kind = NodeKind.Teardown,
+            });
+
+        var thrown = await Assert.ThrowsAsync<AggregateException>(
+            () => WithTimeout(new ScenarioScheduler(timeProvider: clock).RunAsync(def, observer: observer)));
+
+        Assert.Equal(["clock broke", "disk full"], thrown.InnerExceptions.Select(e => e.Message));
+        Assert.True(stoppedBeforeCleanup, "teardown did not wait for the running step");
+        Assert.Equal([0, 1, 2, 3, 4], observer.Started.Select(s => s.Node.Index).Order());
+        Assert.Equal([0, 2, 3, 4], observer.Finished.Select(r => r.Node.Index).Order());
+        Assert.Equal(StepStatus.Skipped, observer.Finished.Single(r => r.Node.Index == 0).Status);
+    }
+
     /// <summary>A clock that throws while <see cref="Broken"/> is set.</summary>
     private sealed class FaultingClock : TimeProvider
     {
@@ -658,6 +705,7 @@ public class SchedulerTests
     [Fact]
     public async Task Merge_passes_with_the_output_of_the_single_passing_source()
     {
+        string? consumed = null;
         var def = Def(
             Cond(0, false),
             Arm(1, [new Guard(0, 0)], Pass("if-value"), 0),
@@ -671,13 +719,18 @@ public class SchedulerTests
                 OperationName = "Consume",
                 DisplayNameTemplate = "consume",
                 DependsOn = [3],
-                Invoke = (inputs, _) => Task.FromResult<object?>(inputs.Get<string>(3)),
+                Invoke = (inputs, _) =>
+                {
+                    consumed = inputs.Get<string>(3);
+                    return Task.FromResult<object?>(null);
+                },
             });
 
         var results = await WithTimeout(new ScenarioScheduler().RunAsync(def));
 
         Assert.Equal(StepStatus.Passed, results[3].Status);
         Assert.Equal(StepStatus.Passed, results[4].Status);
+        Assert.Equal("else-value", consumed);
     }
 
     [Fact]

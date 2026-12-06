@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Raun;
 using Raun.Model;
 
@@ -13,12 +14,33 @@ internal static class OutcomeCases
 
     public static void Register(string name)
     {
-        var scenario = name switch
+        ScenarioDefinition[] scenarios = name switch
         {
-            "between-steps-timeout" => Scenario(Deadline, DeadlinePassesAfterThisStep(), Step(1, "Given the step the deadline caught", dependsOn: [0])),
+            "step-failure" => [Scenario(null, Step(0, "Given a failure", body: _ => throw new InvalidOperationException("broken")))],
+            "step-timeout" => [Scenario(null, Step(0, "Given a wait", body: WaitForCancellation, timeout: TimeSpan.FromMilliseconds(200)))],
+            "between-steps-timeout" =>
+                [Scenario(Deadline, DeadlinePassesAfterThisStep(), Step(1, "Given the step the deadline caught", dependsOn: [0]))],
+            "disposal-fault" => [Scenario(null, Step(0, "Given a session", body: OpenSession))],
+            "two-faults" =>
+            [
+                Scenario(null, Step(0, "Given a session", body: OpenSession)),
+                Scenario(null, [Step(0, "Given another session", body: OpenSession)], id: "outcome-case-2"),
+            ],
+            "host-cancel" => [Scenario(null, Step(0, "Given a wait", body: WaitForCancellation), Step(1, "Given nothing", dependsOn: [0]))],
             _ => throw new ArgumentException($"Unknown outcome case '{name}'.", nameof(name)),
         };
-        ScenarioRegistry.Register(ScenarioRegistry.ContractVersion, scenario.MethodName, () => scenario);
+        foreach (var scenario in scenarios)
+        {
+            ScenarioRegistry.Register(ScenarioRegistry.ContractVersion, scenario.MethodName, () => scenario);
+        }
+    }
+
+    private static Task WaitForCancellation(ScenarioContext context) => Task.Delay(Timeout.InfiniteTimeSpan, context.CancellationToken);
+
+    private static Task OpenSession(ScenarioContext context)
+    {
+        context.Services!.GetRequiredService<Session>();
+        return Task.CompletedTask;
     }
 
     /// <summary>The branch is chosen after the step has finished and before the next one starts, so
@@ -34,10 +56,11 @@ internal static class OutcomeCases
         },
     };
 
-    private static ScenarioNode Step(int index, string name, int[]? dependsOn = null, Func<ScenarioContext, Task>? body = null) => new()
+    private static ScenarioNode Step(
+        int index, string name, int[]? dependsOn = null, Func<ScenarioContext, Task>? body = null, TimeSpan? timeout = null) => new()
     {
         Index = index, StepId = $"step-{index}", Phase = "Given", OperationName = $"Step{index}", DisplayNameTemplate = name,
-        DependsOn = dependsOn ?? [],
+        DependsOn = dependsOn ?? [], Timeout = timeout,
         Invoke = async (_, context) =>
         {
             await (body?.Invoke(context) ?? Task.CompletedTask).ConfigureAwait(false);
@@ -45,9 +68,11 @@ internal static class OutcomeCases
         },
     };
 
-    private static ScenarioDefinition Scenario(TimeSpan? timeout, params ScenarioNode[] nodes) => new()
+    private static ScenarioDefinition Scenario(TimeSpan? timeout, params ScenarioNode[] nodes) => Scenario(timeout, nodes, "outcome-case");
+
+    private static ScenarioDefinition Scenario(TimeSpan? timeout, ScenarioNode[] nodes, string id) => new()
     {
-        ScenarioId = "outcome-case", DisplayName = "outcome case", MethodName = "RunFailureHost.OutcomeCases.Case",
+        ScenarioId = id, DisplayName = id, MethodName = "RunFailureHost.OutcomeCases." + id,
         Namespace = "RunFailureHost", TypeName = "OutcomeCases", Timeout = timeout, Nodes = nodes,
     };
 }
