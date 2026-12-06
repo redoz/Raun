@@ -16,6 +16,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" GeneratePathProperty="true" ExcludeAssets="contentFiles" />
     <PackageReference Include="Microsoft.Build.Locator" PrivateAssets="build;buildTransitive;analyzers" />
     <InternalsVisibleTo Include="Raun.Coverage.Test" />
+    <Compile Include="../Raun.Coverage.Instrumentation/ProbeContract.cs" Link="MicrosoftXml/ProbeContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="buildTransitive/Raun.Coverage.targets" Pack="true" PackagePath="buildTransitive/" />

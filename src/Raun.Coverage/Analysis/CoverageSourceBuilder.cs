@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Raun.Coverage.Instrumentation;
 using Raun.Coverage.Inventory;
 using Raun.Coverage.MicrosoftXml;
 using Raun.Reporting.Coverage;
@@ -31,7 +32,7 @@ internal static class CoverageSourceBuilder
             else if (evidence.Length > 0)
             {
                 var operands = new List<CoverageRange>();
-                var edges = VerifiedRanges(group.First().Branch, observations, ".raun-edges");
+                var edges = VerifiedRanges(group.First().Branch, observations, ProbeContract.EdgeDocumentSuffix);
                 foreach (var fact in group)
                 {
                     var paths = CoverageResolver.MeasuredPaths(fact.Branch, evidence, edges);
@@ -56,10 +57,7 @@ internal static class CoverageSourceBuilder
                 void AddOperand(ExpressionSyntax operand, CoverageHit hit = CoverageHit.Yes)
                 {
                     // Entering an operand doesn't establish that a nested conditional or deferred body ran.
-                    if (operand.DescendantNodesAndSelf().Any(node => node is AnonymousFunctionExpressionSyntax or QueryExpressionSyntax
-                        or ConditionalExpressionSyntax or SwitchExpressionSyntax or ConditionalAccessExpressionSyntax or BinaryPatternSyntax
-                        || node.IsKind(SyntaxKind.LogicalAndExpression) || node.IsKind(SyntaxKind.LogicalOrExpression)
-                        || node.IsKind(SyntaxKind.CoalesceExpression))) { return; }
+                    if (!ProbeContract.RunsAsAWhole(operand)) { return; }
                     var span = operand.GetLocation().GetLineSpan();
                     operands.Add(new(evidence[0].Source, span.StartLinePosition, span.EndLinePosition, hit));
                 }

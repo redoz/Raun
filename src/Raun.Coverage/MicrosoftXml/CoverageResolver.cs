@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Raun.Coverage.Instrumentation;
 using Raun.Coverage.Inventory;
 
 namespace Raun.Coverage.MicrosoftXml;
@@ -47,7 +48,7 @@ internal static class CoverageResolver
             CoverageRange[] edges = [];
             if (branch.Descriptor.Form is BranchForm.If or BranchForm.ShortCircuit or BranchForm.Helper)
             {
-                edges = modules.SelectMany(module => RangesIn(module, source + ".raun-edges")).ToArray();
+                edges = modules.SelectMany(module => RangesIn(module, source + ProbeContract.EdgeDocumentSuffix)).ToArray();
                 if (!edges.Select(r => r.Source).Distinct().All(doc => verification?.Verify(branch, doc) ?? VerifySource(branch, doc)))
                 {
                     edges = [];
@@ -170,10 +171,8 @@ internal static class CoverageResolver
     private static (bool Entered, bool Bypassed)? EdgePair(SyntaxToken token, CoverageRange[] edges)
     {
         var span = token.GetLocation().GetLineSpan();
-        var middle = new Microsoft.CodeAnalysis.Text.LinePosition(span.StartLinePosition.Line, span.StartLinePosition.Character + 1);
-        var entered = ExactHit(new(span.Path, span.StartLinePosition, middle), edges);
-        var end = new Microsoft.CodeAnalysis.Text.LinePosition(middle.Line, middle.Character + 1);
-        var bypassed = ExactHit(new(span.Path, middle, end), edges);
+        var entered = ExactHit(new(span.Path, ProbeContract.Edge(span.StartLinePosition, 0)), edges);
+        var bypassed = ExactHit(new(span.Path, ProbeContract.Edge(span.StartLinePosition, 1)), edges);
         return entered.HasValue && bypassed.HasValue ? (entered.Value, bypassed.Value) : null;
     }
 
