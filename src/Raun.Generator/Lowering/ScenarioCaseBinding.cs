@@ -171,7 +171,8 @@ internal static class ScenarioCaseBinding
             double.PositiveInfinity => Member("double", "PositiveInfinity"),
             double.NegativeInfinity => Member("double", "NegativeInfinity"),
             double v when 1 / v < 0 => PrefixUnaryExpression(SyntaxKind.UnaryMinusExpression, Constant(-v)),
-            double v => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v)),
+            // The suffix keeps a whole number a double: under the minus, a bare 0 would be the integer 0.
+            double v => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(Literal(v).Text + "D", v)),
             _ => throw new InvalidOperationException("Unsupported constant type."),
         };
     }
