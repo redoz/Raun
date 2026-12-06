@@ -104,6 +104,22 @@ public partial class EmissionDisciplineTests
                 + string.Join(Environment.NewLine, offences));
     }
 
+    [Fact]
+    public void An_obsolete_step_warns_only_where_the_scenario_calls_it()
+    {
+        // The generated call is a copy of the author's. A #pragma in the scenario cannot reach it.
+        const string Source = """
+            using System; using System.Threading.Tasks; using Raun;
+            [Obsolete] public static class Old { [Obsolete("use New")] public static int Value => 1; }
+            public sealed class G : Given { [Obsolete("use Fresh")] public Task Stale(int value) => Task.CompletedTask; [Obsolete] public Task Bare() => Task.CompletedTask; }
+            #pragma warning disable CS0612, CS0618
+            public sealed class S : Scenarios { public G Given => Steps<G>(); [Scenario] public async Task M() { await Given.Stale(Old.Value); await Given.Bare(); } }
+            """;
+
+        GeneratorHarness.Run(Source).AssertCompiles();
+        Assert.Empty(GeneratorHarness.GeneratedCodeWarnings(Source));
+    }
+
     /// <summary>Everything from the first <c>//</c> on. Crude on purpose: truncating a line that has
     /// <c>//</c> inside a string literal can only lose a match, never invent one.</summary>
     private static string WithoutLineComment(string line)
