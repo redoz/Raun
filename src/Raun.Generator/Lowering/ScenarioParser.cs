@@ -1000,7 +1000,7 @@ internal sealed class ScenarioParser
         }
 
         var frontier = new List<int>();
-        foreach (var (local, participating) in DifferingLocals(parentVars, arms, assignedOnExit))
+        foreach (var (local, participating) in DifferingLocals(branch, parentVars, arms, assignedOnExit))
         {
             // Nothing to merge when the branch is broken, or when a failed statement defined the
             // local: the local stays failed, already reported where it went wrong.
@@ -1043,16 +1043,19 @@ internal sealed class ScenarioParser
         return ok;
     }
 
-    /// <summary>Locals whose definition differs between the arms (or between an arm and the parent) —
-    /// exactly the set that needs a phi. A local declared inside one arm is branch-local (absent from
-    /// the parent and from the other arms) and C# scoping forbids its later use, so it is dropped; a
-    /// local declared before the branch without a value and assigned in EVERY arm is the ordinary
-    /// phi. Ordered by name, then declaration position, so merges are inserted identically every run.
-    /// Each comes with the arms its merge draws from (<see cref="ParticipatingArms"/>).</summary>
+    /// <summary>Locals whose value after the branch is not simply the one they had before it, which is
+    /// exactly the set that needs a phi: an arm defines the local, and either another arm leaves it
+    /// another definition or no other arm exists (a switch with only a <c>default</c>, or whose one
+    /// section matches everything). A local whose scope ends with the branch is dropped
+    /// (<see cref="EndsWithBranch"/>); a local declared before the branch without a value and assigned in EVERY
+    /// arm is the ordinary phi. Ordered by name, then declaration position, so merges are inserted
+    /// identically every run. Each comes with the arms its merge draws from
+    /// (<see cref="ParticipatingArms"/>).</summary>
     private static IEnumerable<(ILocalSymbol Local, IReadOnlyList<ArmWalk> Arms)> DifferingLocals(
-        Dictionary<ILocalSymbol, VarSource> parentVars, IReadOnlyList<ArmWalk> arms, IReadOnlyCollection<ISymbol>? assignedOnExit)
+        SyntaxNode branch, Dictionary<ILocalSymbol, VarSource> parentVars, IReadOnlyList<ArmWalk> arms, IReadOnlyCollection<ISymbol>? assignedOnExit)
     {
         var locals = arms.SelectMany(a => a.Vars.Keys)
+            .Where(local => !EndsWithBranch(local, branch))
             .Distinct<ILocalSymbol>(SymbolEqualityComparer.Default)
             .OrderBy(l => l.Name, System.StringComparer.Ordinal)
             .ThenBy(l => l.Locations.FirstOrDefault()?.SourceSpan.Start ?? 0);
@@ -1066,13 +1069,20 @@ internal sealed class ScenarioParser
                 continue;
             }
 
-            var defs = participating.Select(a => a.Vars.TryGetValue(local, out var s) ? s : parentDef).ToList();
-            if (defs.Distinct().Count() > 1)
+            // The definition from before the branch counts too: with one arm there is no other arm to
+            // differ from, and the assignment in it would be lost.
+            if (participating.Any(a => a.Vars.TryGetValue(local, out var definition) && !Equals(definition, parentDef)))
             {
                 yield return (local, participating);
             }
         }
     }
+
+    /// <summary>True when nothing after the branch can read the local: it is declared in an arm or in
+    /// the switch. A pattern variable of an <c>if</c>'s own condition lives on after the <c>if</c>.</summary>
+    private static bool EndsWithBranch(ILocalSymbol local, SyntaxNode branch)
+        => local.DeclaringSyntaxReferences.Any(declaration => branch.Span.Contains(declaration.Span)
+            && !(branch is IfStatementSyntax { Condition: var condition } && condition.Span.Contains(declaration.Span)));
 
     /// <summary>
     /// The arms a local's merge draws from. Every arm, except a default-less switch's implicit
@@ -1552,16 +1562,18 @@ internal sealed class ScenarioParser
 
     private bool ParseLinqArray(InvocationExpressionSyntax toArray, Binding? binding)
     {
-        // Shape: Enumerable.Range(start, count).Select(i => <DSL call using i>).ToArray()
+        // Shape: Enumerable.Range(start, count).Select(i => <DSL call using i>).ToArray(), each of them
+        // System.Linq's own: the steps are laid out from what those methods do, so a method that only
+        // shares the name must not be taken for one.
         if (toArray.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax selectInv }
-            || selectInv.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax rangeInv } selectMember
-            || selectMember.Name.Identifier.Text != "Select"
+            || selectInv.Expression is not MemberAccessExpressionSyntax { Expression: InvocationExpressionSyntax rangeInv }
+            || !IsEnumerableMethod(toArray, "ToArray")
+            || !IsEnumerableMethod(selectInv, "Select")
+            || !IsEnumerableMethod(rangeInv, "Range")
             || selectInv.ArgumentList.Arguments.Count != 1
             || selectInv.ArgumentList.Arguments[0].Expression is not SimpleLambdaExpressionSyntax { Body: InvocationExpressionSyntax bodyCall } lambda
-            || rangeInv.Expression is not MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Range" }
-            || rangeInv.ArgumentList.Arguments.Count != 2
-            || _model.GetConstantValue(rangeInv.ArgumentList.Arguments[0].Expression).Value is not int start
-            || _model.GetConstantValue(rangeInv.ArgumentList.Arguments[1].Expression).Value is not int count
+            || ConstantArgument(rangeInv, "start", 0) is not { } start
+            || ConstantArgument(rangeInv, "count", 1) is not (>= 0 and var count)
             || _model.GetDeclaredSymbol(lambda.Parameter) is not IParameterSymbol loopVariable)
         {
             Report(Descriptors.UnsupportedStatement, toArray);
@@ -1601,6 +1613,20 @@ internal sealed class ScenarioParser
 
         CloseArrayGroup(ok ? binding : null, frontier, elementType);
         return ok;
+    }
+
+    private bool IsEnumerableMethod(InvocationExpressionSyntax invocation, string name)
+        => _model.GetSymbolInfo(invocation).Symbol is IMethodSymbol method
+            && method.Name == name
+            && method.ContainingType.ToDisplayString() == "System.Linq.Enumerable";
+
+    /// <summary>The constant the call passes for an <c>int</c> parameter, by name or by position.</summary>
+    private int? ConstantArgument(InvocationExpressionSyntax call, string parameter, int position)
+    {
+        var arguments = call.ArgumentList.Arguments;
+        return CallArguments.IndexOf(arguments, parameter, position) is var index and >= 0
+            ? _model.GetConstantValue(arguments[index].Expression).Value as int?
+            : null;
     }
 
     private static bool IsToArray(InvocationExpressionSyntax invocation)

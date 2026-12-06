@@ -63,6 +63,27 @@ public class DiagnosticTests
         AssertHas(diagnostics, "RAUN002");
     }
 
+    [Theory]
+    [InlineData("Ranges.Range(1, 2).Select(i => Given.AvailableSlot()).ToArray()")]
+    [InlineData("Enumerable.Range(1, 2).AsOne().Select(i => Given.AvailableSlot()).ToArray()")]
+    [InlineData("Enumerable.Range(1, -2).Select(i => Given.AvailableSlot()).ToArray()")]
+    public async Task RAUN002_a_LINQ_group_is_only_System_Linqs_own_range(string group)
+    {
+        // The steps are laid out from what Enumerable.Range, Select and ToArray do. A method that only
+        // shares a name does something else, and a negative count throws.
+        var diagnostics = await Analyze(
+            $$"""
+            public static class Ranges
+            {
+                public static System.Collections.Generic.IEnumerable<int> Range(int start, int count) => new[] { start };
+                public static System.Collections.Generic.IEnumerable<int> AsOne(this System.Collections.Generic.IEnumerable<int> source) => source.Take(1);
+            }
+            public sealed class S : AppointmentSuite { [Scenario] public async Task Bad() { await {{group}}; } }
+            """);
+
+        AssertHas(diagnostics, "RAUN002");
+    }
+
     [Fact]
     public async Task RAUN003_loops_are_still_rejected()
     {
