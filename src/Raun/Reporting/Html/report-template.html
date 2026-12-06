@@ -1527,6 +1527,7 @@
       const body=el("div","coverage-body");section.appendChild(body);
       if(coverage.status!=="available"){
         body.appendChild(coverageText("p","coverage-caption",coverage.status==="pending"?"Waiting for coverage data":"Branch coverage unavailable"));
+        for(const reason of coverage.diagnostics || [])body.appendChild(coverageText("p","coverage-warning",reason));
         return section;
       }
       const root=coverageHierarchy(types);root.categories=coverage.categories || [];

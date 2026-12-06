@@ -25,4 +25,7 @@ internal sealed record CoverageModule(string Id, string Name, IReadOnlyList<Cove
     public IReadOnlyList<CoverageLine> Lines { get; init; } = [];
     public IReadOnlyList<CoveragePath> Paths { get; init; } = [];
 }
-internal sealed record CoverageObservations(IReadOnlyList<CoverageModule> Modules);
+internal sealed record CoverageObservations(IReadOnlyList<CoverageModule> Modules)
+{
+    public IReadOnlyList<string> Diagnostics { get; init; } = [];
+}

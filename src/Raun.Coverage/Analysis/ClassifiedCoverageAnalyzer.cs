@@ -48,7 +48,7 @@ public static class ClassifiedCoverageAnalyzer
                 + " The collector has to follow child processes and include this assembly.")
             .ToList();
         var pipeline = BranchClassificationPipeline.Create(middlewareFactories);
-        var diagnostics = loaded.Diagnostics.ToList();
+        List<string> diagnostics = [.. observations.Diagnostics, .. loaded.Diagnostics];
         var facts = new List<AnalyzedBranch>();
         if (observations.Modules.Any(module => module.IsCoverlet))
         {

@@ -7,20 +7,28 @@ namespace Raun.Coverage.MicrosoftXml;
 
 internal static class MicrosoftCoverageXmlReader
 {
+    private const string UseXml = " Raun reads Microsoft coverage XML: add --coverage-output-format xml.";
+
     public static CoverageObservations Read(Stream stream)
     {
+        if (!StartsAsXml(stream)) { throw new InvalidDataException("The coverage file is not XML; it is probably the binary .coverage format." + UseXml); }
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         var document = XDocument.Load(reader);
         if (document.Root?.Name != "results" || document.Root.Element("modules") is not { } modules)
         {
-            throw new InvalidDataException("Classified coverage requires Microsoft XML, not cobertura or binary coverage.");
+            throw new InvalidDataException("The coverage file is XML of another format, such as Cobertura." + UseXml);
         }
         var result = new List<CoverageModule>();
+        var diagnostics = new List<string>();
         foreach (var module in modules.Elements("module"))
         {
+            // A document without a checksum cannot be matched to a source file. That costs its own ranges, not the report.
             var sources = (module.Element("source_files")?.Elements("source_file") ?? [])
-                .ToDictionary(source => Required(source, "id"), source => new CoverageSource(
-                    Required(source, "path"), Required(source, "checksum_type"), Required(source, "checksum")), StringComparer.Ordinal);
+                .ToDictionary(source => Required(source, "id"), source =>
+                    (string?)source.Attribute("checksum") is { Length: > 0 } checksum && (string?)source.Attribute("checksum_type") is { Length: > 0 } type
+                        ? new CoverageSource(Required(source, "path"), type, checksum) : null, StringComparer.Ordinal);
+            var unverifiable = sources.Values.Count(source => source is null);
+            if (unverifiable > 0) { diagnostics.Add($"{Required(module, "name")}: {unverifiable} source documents have no checksum; what was measured in them is left out"); }
             var ranges = new List<CoverageRange>();
             foreach (var range in module.Element("functions")?.Descendants("range") ?? [])
             {
@@ -28,6 +36,7 @@ internal static class MicrosoftCoverageXmlReader
                 {
                     throw new InvalidDataException("Coverage range refers to an unknown source document.");
                 }
+                if (source is null) { continue; }
                 var start = new LinePosition(Number(range, "start_line") - 1, Number(range, "start_column") - 1);
                 var end = new LinePosition(Number(range, "end_line") - 1, Number(range, "end_column") - 1);
                 var hit = Required(range, "covered") switch
@@ -39,7 +48,19 @@ internal static class MicrosoftCoverageXmlReader
             }
             result.Add(new CoverageModule(Required(module, "id"), Required(module, "name"), ranges));
         }
-        return new CoverageObservations(result);
+        return new CoverageObservations(result) { Diagnostics = diagnostics };
+    }
+
+    // The collector writes a binary file unless it is told otherwise, and an XML parser's complaint about one
+    // says nothing about what to do.
+    private static bool StartsAsXml(Stream stream)
+    {
+        var start = stream.Position;
+        using var reader = new StreamReader(stream, leaveOpen: true);
+        int next;
+        do { next = reader.Read(); } while (next >= 0 && char.IsWhiteSpace((char)next));
+        stream.Position = start;
+        return next == '<';
     }
 
     private static int Number(XElement element, string name)
