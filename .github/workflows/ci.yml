@@ -9,179 +9,39 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  build:
-    # A Dependabot PR's lock files are regenerated first; Dependabot lock files dispatches this
+  verify:
+    # A Dependabot NuGet PR's lock files are regenerated first; Dependabot lock files dispatches this
     # workflow on the final commit, so the PR's own (stale-lock) run would only add a red check.
-    if: github.event_name != 'pull_request' || github.actor != 'dependabot[bot]'
+    if: >-
+      github.event_name != 'pull_request' || github.actor != 'dependabot[bot]' ||
+      !startsWith(github.head_ref, 'dependabot/nuget/')
+    uses: ./.github/workflows/verify.yml
+
+  # Every push to main publishes its preview build (0.x.y-preview.0.N) to the repository's
+  # GitHub Packages feed, so the current head is always consumable. Tags publish real versions
+  # through release.yml. Symbols are embedded in the packaged assemblies.
+  preview:
+    name: Publish preview to GitHub Packages
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # MinVer derives the version from the nearest v* tag, so it needs the full history.
-          fetch-depth: 0
-
-      - name: Read the SDK floor
-        id: floor
-        run: |
-          sdk=$(sed -n 's:.*<RaunMinimumSdkVersion>\(.*\)</RaunMinimumSdkVersion>.*:\1:p' src/Raun/buildTransitive/Raun.props)
-          test -n "$sdk"
-          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The SDK global.json pins (.NET 11) builds both targets; net10.0 tests need the 10 runtime.
-          # Exact versions: the 10.0.x channel link redirects to a retired download origin (HTTP 409).
-          global-json-file: global.json
-          dotnet-version: |
-            ${{ steps.floor.outputs.sdk }}
-            10.0.403
-
-      # --locked-mode fails the build when a packages.lock.json does not match the project's
-      # references, so a dependency can never change without the change being in the diff.
-      - name: Restore (locked)
-        run: dotnet restore Raun.slnx --locked-mode
-
-      - name: Build
-        run: dotnet build Raun.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
-
-      - name: Test
-        run: dotnet test Raun.slnx -c Release --no-build
-
-      # Stryker.NET mutates the Booking sample and runs its Raun scenarios against every mutant.
-      # It runs twice: by default Raun reports one test per scenario under Stryker, and with
-      # RAUN_TEST_GRANULARITY=step it reports one per step. The check below needs both runs.
-      # Stryker's MTP runner is a preview feature; the pinned version is in .config/dotnet-tools.json.
-      - name: Restore .NET tools
-        run: dotnet tool restore
-
-      - name: Mutation testing sample (scenario tests)
-        working-directory: samples/MutationTesting
-        run: dotnet stryker -f stryker-config.json --log-to-file -O ../../artifacts/stryker/scenario
-
-      - name: Mutation testing sample (step tests)
-        working-directory: samples/MutationTesting
-        env:
-          RAUN_TEST_GRANULARITY: step
-        run: dotnet stryker -f stryker-config.json --log-to-file -O ../../artifacts/stryker/step
-
-      # A broken test host would kill every mutant and look like a perfect score, so the check
-      # also requires the sentinel mutant (never asserted on) to survive.
-      - name: Check mutation reports
-        run: node test/Stryker/check-report.cjs artifacts/stryker/scenario/reports/mutation-report.json artifacts/stryker/step/reports/mutation-report.json
-
-      - name: Upload mutation reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mutation-reports
-          path: artifacts/stryker/
-          if-no-files-found: ignore
-
-      - name: Stryker report check tests
-        run: node --test test/Stryker/check-report.test.cjs
-
-      - name: Install report JavaScript test tools
-        working-directory: test/Browser
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-
-      - name: Report JavaScript lint
-        working-directory: test/Browser
-        run: npm run lint
-
-      - name: Report unit tests
-        working-directory: test/Browser
-        run: npm run test:unit
-
-      - name: Report browser tests
-        run: |
-          dotnet run --project samples/AppointmentTests/AppointmentTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/matrix-sample"
-          cd test/Browser
-          RAUN_SAMPLE_REPORT="$GITHUB_WORKSPACE/artifacts/matrix-sample/AppointmentTests_net10.0.html" npm test
-
-      - name: Upload report browser test results
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: report-browser-tests
-          path: |
-            artifacts/browser-report/
-            artifacts/browser-tests/
-          if-no-files-found: ignore
-
-      - name: Verify per-test source coverage in owned Aspire services
-        run: |
-          suite=samples/AspireAppointments/AspireAppointments.Tests
-          api=samples/AspireAppointments/AspireAppointments.Api
-          dotnet run --project "$suite" -c TraceCoverage --no-restore -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/artifacts/trace-project"
-          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-project/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test
-          dotnet publish "$api" -c TraceCoverageImage --no-restore -o artifacts/trace-image
-          cp "$api/Program.cs" artifacts/trace-image/
-          docker build -f "$api/Dockerfile.trace" -t raun-coverage-api artifacts/trace-image
-          RAUN_SAMPLE_API_IMAGE=raun-coverage-api dotnet run --project "$suite" -c TraceCoverage --no-build -- --report-html --results-directory "$PWD/artifacts/trace-container"
-          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-container/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test -- --grep-invert 'classified paths'
-
-      - name: Pack (verifies the packages assemble on every push)
-        run: |
-          dotnet pack src/Raun/Raun.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          # A non-packable project exits successfully without writing a package.
-          # Catch that before publishing any part of a release.
-          for package in Raun Raun.Coverage Raun.Coverage.Runtime Raun.Mtp Raun.Aspire; do
-            if ! compgen -G "artifacts/$package.[0-9]*.nupkg" > /dev/null; then
-              echo "Missing package: $package" >&2
-              exit 1
-            fi
-          done
-
-      - name: Test package consumption
-        run: |
-          dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
-          dotnet build test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true
-          dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/package-consumption"
-
-      - name: Upload package consumption report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-consumption-report
-          path: artifacts/package-consumption/
-          if-no-files-found: ignore
-
-      - name: Upload standalone package report
-        id: package-report-html
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: artifacts/package-consumption/Raun.PackageTests_net10.0.html
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Link package report in run summary
-        if: always() && steps.package-report-html.outputs.artifact-url != ''
-        env:
-          REPORT_URL: ${{ steps.package-report-html.outputs.artifact-url }}
-        run: printf '[Package consumption report](%s)\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: packages
-          path: artifacts/*.nupkg
 
-      # Every push to main publishes its preview build (0.x.y-preview.0.N) to the repository's
-      # GitHub Packages feed, so the current head is always consumable. Tags publish real versions
-      # through release.yml. Symbols are embedded in the packaged assemblies.
-      - name: Publish preview to GitHub Packages
-        if: github.event_name == 'push'
-        run: >
-          dotnet nuget push "artifacts/*.nupkg"
-          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
-          --api-key "${{ secrets.GITHUB_TOKEN }}"
-          --skip-duplicate
+      - name: Push the packages the pack job built
+        env:
+          SHA256SUMS: ${{ needs.verify.outputs.sha256sums }}
+          FEED: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
+          FEED_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check --strict <<< "$SHA256SUMS"
+          while read -r _ package; do
+            dotnet nuget push "$package" --source "$FEED" --api-key "$FEED_TOKEN" --skip-duplicate < /dev/null
+          done <<< "$SHA256SUMS"

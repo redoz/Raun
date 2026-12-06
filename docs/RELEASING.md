@@ -1,8 +1,9 @@
 # Releasing Raun
 
 Versions come from git tags via [MinVer](https://github.com/adamralph/minver). There is no version
-number in any file. Five packages ship from one tag, in lockstep: `Raun`, `Raun.Coverage.Runtime`, `Raun.Coverage`,
-`Raun.Mtp`, and `Raun.Aspire`. `Raun` carries the source generator as an analyzer.
+number in any file. Five packages ship from one tag, in lockstep: `Raun`, `Raun.Mtp`, `Raun.Coverage.Runtime`,
+`Raun.Coverage`, and `Raun.Aspire`. `.github/packages.txt` lists them in dependency order, and the pack script,
+the workflows and the package tests all read that list. `Raun` carries the source generator as an analyzer.
 
 ## Version scheme
 
@@ -16,7 +17,7 @@ number in any file. Five packages ship from one tag, in lockstep: `Raun`, `Raun.
 
 `RestorePackagesWithLockFile` is on repo-wide, so every project carries a `packages.lock.json` with
 its fully resolved graph. That graph includes transitive packages and the samples' floating
-`OpenTelemetry 1.*`. Both workflows restore in locked mode before building. A restore therefore
+`OpenTelemetry 1.*`. CI and Release restore in locked mode before building. A restore therefore
 cannot pull a package nobody reviewed. Changing a reference means regenerating the lock files in
 the same commit.
 
@@ -40,7 +41,12 @@ so CI fails on a stale lock file instead of rewriting it.
 
 Dependabot proposes NuGet and GitHub Actions updates weekly, grouped into one PR per ecosystem.
 Workflow actions are pinned to commit SHAs with the tag in a trailing comment. Dependabot updates
-both together.
+both together. For a NuGet PR, `dependabot-locks.yml` regenerates the lock files and then starts CI.
+Its jobs that can write use no actions, so a PR cannot run new action code with a write token before
+review. An actions PR gets an ordinary read-only CI run.
+
+Some pins are updated by hand, all in `.github/workflows/verify.yml`: the .NET 11 SDK image digest,
+and the TLC version and hash. Move the image with the SDK version in `global.json`.
 
 ## Checklist
 
@@ -54,17 +60,13 @@ both together.
    included, so pack produces no separate symbol packages.
 
    ```bash
-   dotnet pack src/Raun/Raun.csproj -c Release -o artifacts
-   dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release -o artifacts
-   dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release -o artifacts
-   dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release -o artifacts
-   dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release -o artifacts
+   bash .github/scripts/pack.sh artifacts
    ```
 
    Run the [package-consumption scenarios](../test/Raun.PackageTests/README.md) after packing.
    They copy both samples outside the repo, replace framework project references with exact
    package versions, and restore into fresh caches. A third case checks the generated entry point.
-   Both workflows run this suite before publishing and upload its HTML report, even when the suite
+   CI and Release run this suite before publishing and upload its HTML report, even when the suite
    fails.
 4. Release from the GitHub UI. Open **Actions**, select **Release**, and choose **Run workflow** on
    `main`. Pick a bump and, for a pre-release, an optional label. Bumps work as in npm, and the
@@ -78,9 +80,9 @@ both together.
    | `major` | `v1.0.0` | `v1.0.0` |
    | `prepatch` / `preminor` / `premajor` | `v0.3.1-beta.1` / `v0.4.0-beta.1` / `v1.0.0-beta.1` | same |
 
-   Tick **Dry run** to see the version in the run summary without tagging. The workflow tags
-   `main` locally, runs every test, and pushes the tag only after the tests pass, just before
-   publishing. The workflow stops a stable bump while `AnalyzerReleases.Unshipped.md` still lists
+   Tick **Dry run** to see the version in the run summary without tagging. The workflow packs
+   the commit under that version, runs every check, and pushes the tag only after the checks pass,
+   just before publishing. The workflow stops a stable bump while `AnalyzerReleases.Unshipped.md` still lists
    rules, as step 2 describes. `.github/scripts/next_version.py` computes the version, and
    `python3 .github/scripts/test_next_version.py` tests it.
 
@@ -93,16 +95,29 @@ both together.
    jj git fetch
    ```
 
-5. The `Release` workflow builds, tests, packs with `ContinuousIntegrationBuild`, publishes all
-   five packages to nuget.org using trusted publishing, and creates the GitHub release with
-   the packages attached. Before the first tag:
+5. The `Release` workflow calls `verify.yml`, the same workflow CI runs. One job there packs the
+   packages with a read-only token and no test tools. The other jobs test them: the .NET suites on
+   Linux and Windows, mutation testing, the report's browser tests, trace coverage in the Aspire
+   sample, package consumption and the TLA+ models. The `publish` job is the only one that can write
+   or log in to nuget.org. It builds nothing. It downloads the packages, checks them against the
+   hashes the pack job reported, publishes them with trusted publishing, and creates the GitHub
+   release with the packages attached. Before the first tag:
    - In nuget.org, configure a trusted publishing policy for the package owner with GitHub
      repository owner `redoz`, repository `Raun`, and workflow file `release.yml`. Enter the file
-     name only. Leave the environment empty because the workflow uses no GitHub environment.
+     name only. The environment can stay empty; see below for restricting it.
      Grant the policy permission to publish new packages and new versions of all five package
      IDs. A `Raun.*` scope does not include the bare `Raun` package.
    - In GitHub Actions, set the repository **variable** `NUGET_USER` to the nuget.org account's
      username, not its email address. No persistent NuGet API key is needed.
+
+   The `publish` job runs in the GitHub environment `release`, which GitHub creates on the first
+   run. nuget.org ignores the environment while the policy names none, so this needs no setup. To
+   restrict who can publish, do these in order:
+   1. In GitHub, open **Settings**, **Environments**, **release**. Under **Deployment branches and
+      tags**, allow the branch `main` and the tag pattern `v*`. Add yourself as a required reviewer
+      if you want to approve each release.
+   2. In the nuget.org policy, set the environment to `release`. From then on nuget.org refuses a
+      login from any job outside that environment.
 
    If the run fails after the workflow pushed the tag, for example because nuget.org rejected a
    package, fix the cause and use **Re-run failed jobs** on that same run. The publish job accepts

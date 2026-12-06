@@ -1,0 +1,304 @@
+name: Verify
+
+# Packs the packages and runs every check. CI and Release both call this workflow, so a release runs
+# exactly what main runs. Nothing here can write to the repository or publish.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to create locally before packing, so MinVer uses its version. Blank packs the commit as it is.
+        type: string
+        default: ''
+    outputs:
+      sha256sums:
+        description: >-
+          SHA256SUMS of the packages artifact, in publishing order. Any job in a run can replace an
+          artifact, but not another job's output, so a publishing job checks its download against this.
+        value: ${{ jobs.pack.outputs.sha256sums }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs no tests and installs no test tools, so only the packages' own build can affect them.
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha256sums: ${{ steps.pack.outputs.sha256sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # MinVer derives the version from the nearest v* tag, so it needs the full history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Local only. The release workflow pushes the tag after every check has passed.
+      - name: Tag the release commit
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # A re-run of a release that failed after its tag was pushed finds the tag already here.
+          # That is the same release as long as it is this commit; anything else is a mistake.
+          if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            git tag "$TAG"
+          elif [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Tag $TAG already exists and does not point at ${GITHUB_SHA::8}."
+            exit 1
+          fi
+
+      - uses: ./.github/actions/setup-dotnet
+
+      # Locked mode fails the build when a packages.lock.json does not match the project's
+      # references, so a dependency can never change without the change being in the diff.
+      - name: Pack
+        id: pack
+        run: |
+          bash .github/scripts/pack.sh artifacts -p:RestoreLockedMode=true -p:ContinuousIntegrationBuild=true
+          {
+            echo "sha256sums<<END_OF_SUMS"
+            cat artifacts/SHA256SUMS
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  test:
+    name: .NET tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-dotnet
+
+      - name: Restore (locked)
+        run: dotnet restore Raun.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build Raun.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      - name: Test
+        run: dotnet test Raun.slnx -c Release --no-build
+
+  # The samples stay on Linux: the Aspire sample needs a development certificate and the Aspire
+  # bundle, and the Linux jobs already run it.
+  test-windows:
+    name: .NET tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Snapshots and source checksums compare exact bytes.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-dotnet
+
+      - name: Restore (locked)
+        run: dotnet restore Raun.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build Raun.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      - name: Test
+        run: dotnet test --test-modules "test/*.Test/bin/Release/net1*/*.Test.dll"
+
+  samples:
+    name: Report, mutation and trace coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-dotnet
+
+      - name: Restore (locked)
+        run: dotnet restore Raun.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build Raun.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      # Stryker.NET mutates the Booking sample and runs its Raun scenarios against every mutant.
+      # It runs twice: by default Raun reports one test per scenario under Stryker, and with
+      # RAUN_TEST_GRANULARITY=step it reports one per step. The check below needs both runs.
+      # Stryker's MTP runner is a preview feature; the pinned version is in .config/dotnet-tools.json.
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Mutation testing sample (scenario tests)
+        working-directory: samples/MutationTesting
+        run: dotnet stryker -f stryker-config.json --log-to-file -O ../../artifacts/stryker/scenario
+
+      - name: Mutation testing sample (step tests)
+        working-directory: samples/MutationTesting
+        env:
+          RAUN_TEST_GRANULARITY: step
+        run: dotnet stryker -f stryker-config.json --log-to-file -O ../../artifacts/stryker/step
+
+      # A broken test host would kill every mutant and look like a perfect score, so the check
+      # also requires the sentinel mutant (never asserted on) to survive.
+      - name: Check mutation reports
+        run: node test/Stryker/check-report.cjs artifacts/stryker/scenario/reports/mutation-report.json artifacts/stryker/step/reports/mutation-report.json
+
+      - name: Upload mutation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-reports
+          path: artifacts/stryker/
+          if-no-files-found: ignore
+
+      - name: Stryker report check tests
+        run: node --test test/Stryker/check-report.test.cjs
+
+      - name: Install report JavaScript test tools
+        working-directory: test/Browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Report JavaScript lint
+        working-directory: test/Browser
+        run: npm run lint
+
+      - name: Report unit tests
+        working-directory: test/Browser
+        run: npm run test:unit
+
+      - name: Report browser tests
+        run: |
+          dotnet run --project samples/AppointmentTests/AppointmentTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/matrix-sample"
+          cd test/Browser
+          RAUN_SAMPLE_REPORT="$GITHUB_WORKSPACE/artifacts/matrix-sample/AppointmentTests_net10.0.html" npm test
+
+      - name: Upload report browser test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-browser-tests
+          path: |
+            artifacts/browser-report/
+            artifacts/browser-tests/
+          if-no-files-found: ignore
+
+      - name: Verify per-test source coverage in owned Aspire services
+        run: |
+          suite=samples/AspireAppointments/AspireAppointments.Tests
+          api=samples/AspireAppointments/AspireAppointments.Api
+          dotnet run --project "$suite" -c TraceCoverage --no-restore -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/artifacts/trace-project"
+          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-project/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test
+          dotnet publish "$api" -c TraceCoverageImage --no-restore -o artifacts/trace-image
+          cp "$api/Program.cs" artifacts/trace-image/
+          docker build -f "$api/Dockerfile.trace" -t raun-coverage-api artifacts/trace-image
+          RAUN_SAMPLE_API_IMAGE=raun-coverage-api dotnet run --project "$suite" -c TraceCoverage --no-build -- --report-html --results-directory "$PWD/artifacts/trace-container"
+          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-container/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test -- --grep-invert 'classified paths'
+
+  packages:
+    name: Package consumption
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-dotnet
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts
+
+      - name: Check these are the packages the pack job built
+        working-directory: artifacts
+        env:
+          SHA256SUMS: ${{ needs.pack.outputs.sha256sums }}
+        run: sha256sum --check --strict <<< "$SHA256SUMS"
+
+      - name: Test package consumption
+        run: |
+          dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
+          dotnet build test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true
+          dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/package-consumption"
+
+      # The runner has .NET 10 installed, which hides a packaged build tool that needs it. This image
+      # has the .NET 11 SDK and nothing else. Rolling forward lets the net10.0 suite itself start
+      # there; the suite does not pass the setting on to the consumers it builds.
+      - name: Test package consumption with only the .NET 11 SDK
+        if: ${{ !cancelled() }}
+        env:
+          IMAGE: mcr.microsoft.com/dotnet/sdk:11.0.100@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
+        run: >
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" --env DOTNET_ROLL_FORWARD=Major "$IMAGE"
+          dotnet test/Raun.PackageTests/bin/Release/net10.0/Raun.PackageTests.dll
+          --treenode-filter '/*/*/*/an instrumented build*newest SDK*/*'
+
+      - name: Upload package consumption report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-consumption-report
+          path: artifacts/package-consumption/
+          if-no-files-found: ignore
+
+      - name: Upload standalone package report
+        id: package-report-html
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/package-consumption/Raun.PackageTests_net10.0.html
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Link package report in run summary
+        if: always() && steps.package-report-html.outputs.artifact-url != ''
+        env:
+          REPORT_URL: ${{ steps.package-report-html.outputs.artifact-url }}
+        run: printf '[Package consumption report](%s)\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  # TLA+ models of scenario admission and scheduler cancellation. See .claude/skills/verify-*.
+  models:
+    name: TLA+ models
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Get TLC
+        run: |
+          jar="$RUNNER_TEMP/tla2tools-1.7.4.jar"
+          curl --fail --silent --show-error --location --retry 3 --output "$jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | sha256sum --check --strict
+          echo "TLA2TOOLS=$jar" >> "$GITHUB_ENV"
+
+      - name: Scheduler cancellation
+        run: bash verification/scheduler-cancellation/check.sh
+
+      - name: Scenario admission
+        if: ${{ !cancelled() }}
+        run: bash verification/scenario-admission/check.sh

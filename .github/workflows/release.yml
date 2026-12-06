@@ -4,7 +4,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('Release {0} fr
 # Two ways to release, both publishing that exact version. MinVer reads the tag, so the version is
 # never typed anywhere else. See docs/RELEASING.md.
 #   - Actions > Release > Run workflow (from main): pick a bump; the next tag is computed from the
-#     existing ones, and is pushed only after every test passes.
+#     existing ones, and is pushed only after every check in verify.yml passes.
 #   - Push a tag like v0.1.0 (or v0.2.0-beta.1) yourself.
 #
 # Tags publish to nuget.org; main-branch previews remain on GitHub Packages via ci.yml.
@@ -30,33 +30,37 @@ on:
         type: boolean
         default: false
 
+# Only the publish job can write.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
+  # Runs on a tag push too, where it does nothing: a skipped job would make GitHub skip jobs that
+  # depend on it further down.
   version:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.next.outputs.tag }}
     steps:
       - name: Release only from main
-        if: github.ref != 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
         run: |
           echo "::error::Run the release from main, not $GITHUB_REF."
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'workflow_dispatch'
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Compute the next version
         id: next
+        if: github.event_name == 'workflow_dispatch'
         env:
           BUMP: ${{ inputs.bump }}
           PREID: ${{ inputs.preid }}
@@ -81,33 +85,74 @@ jobs:
             if [[ "$DRY_RUN" == "true" ]]; then echo "Dry run: nothing was tagged or published."; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  publish:
+  verify:
     needs: version
-    # A tag push skips the version job; a dispatch publishes only after it, and never on a dry run.
-    if: >-
-      always() && (github.event_name == 'push' ||
-      (needs.version.result == 'success' && !inputs.dry_run))
+    if: github.event_name == 'push' || !inputs.dry_run
+    uses: ./.github/workflows/verify.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+
+  # The only job that can write to the repository or log in to nuget.org. It runs nothing from the
+  # repository and builds nothing: it publishes the packages the pack job built, after checking their
+  # hashes. It has to stay in this file, because the nuget.org trusted publishing policy names it.
+  publish:
+    needs: [version, verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
     env:
       TAG: ${{ needs.version.outputs.tag || github.ref_name }}
+      SHA256SUMS: ${{ needs.verify.outputs.sha256sums }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0
+          name: packages
+          path: packages
 
-      # A local tag is enough for MinVer; it reaches origin only after the tests pass.
-      - name: Tag the release commit
-        if: github.event_name == 'workflow_dispatch'
+      # Everything that can fail without leaving a trace runs before the tag becomes public: the
+      # packages are the ones that were tested, they carry the release version, and nuget.org
+      # accepts the login.
+      - name: Check the packages
+        working-directory: packages
         run: |
-          # A re-run of a release that failed after its tag was pushed finds the tag already here.
-          # That is the same release as long as it is this commit; anything else is a mistake.
-          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
-            if [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
-              echo "::error::Tag $TAG already exists and does not point at ${GITHUB_SHA::8}."
+          dotnet --version
+          sha256sum --check --strict <<< "$SHA256SUMS"
+          while read -r _ package; do
+            if [[ "$package" != *".${TAG#v}.nupkg" ]]; then
+              echo "::error::$package does not carry the release version ${TAG#v}."
               exit 1
             fi
+          done <<< "$SHA256SUMS"
+
+      # Used for git only, to push the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          path: source
+
+      - name: NuGet.org login
+        id: nuget_login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # Pushed with the workflow token, which does not trigger this workflow again for the tag.
+      - name: Push the tag
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: source
+        run: |
+          # A re-run of a release that failed after its tag was pushed finds the tag already there.
+          # That is the same release as long as it is this commit; anything else is a mistake.
+          existing="$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n 1 | cut -f 1)"
+          if [[ "$existing" == "$GITHUB_SHA" ]]; then
             echo "Tag $TAG already points at this commit; continuing the release."
             exit 0
+          elif [[ -n "$existing" ]]; then
+            echo "::error::Tag $TAG already exists and does not point at ${GITHUB_SHA::8}."
+            exit 1
           fi
           version="${TAG#v}"
           title="Raun $version"
@@ -117,158 +162,38 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$title"
+          git tag -a "$TAG" -m "$title" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
 
-      - name: Read the SDK floor
-        id: floor
-        run: |
-          sdk=$(sed -n 's:.*<RaunMinimumSdkVersion>\(.*\)</RaunMinimumSdkVersion>.*:\1:p' src/Raun/buildTransitive/Raun.props)
-          test -n "$sdk"
-          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The SDK global.json pins (.NET 11) builds both targets; net10.0 tests need the 10 runtime.
-          # Exact versions: the 10.0.x channel link redirects to a retired download origin (HTTP 409).
-          global-json-file: global.json
-          dotnet-version: |
-            ${{ steps.floor.outputs.sdk }}
-            10.0.403
-
-      - name: Restore (locked)
-        run: dotnet restore Raun.slnx --locked-mode
-
-      - name: Build
-        run: dotnet build Raun.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
-
-      - name: Test
-        run: dotnet test Raun.slnx -c Release --no-build
-
-      - name: Install report JavaScript test tools
-        working-directory: test/Browser
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-
-      - name: Report JavaScript lint
-        working-directory: test/Browser
-        run: npm run lint
-
-      - name: Report unit tests
-        working-directory: test/Browser
-        run: npm run test:unit
-
-      - name: Report browser tests
-        run: |
-          dotnet run --project samples/AppointmentTests/AppointmentTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/matrix-sample"
-          cd test/Browser
-          RAUN_SAMPLE_REPORT="$GITHUB_WORKSPACE/artifacts/matrix-sample/AppointmentTests_net10.0.html" npm test
-
-      - name: Upload report browser test results
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: report-browser-tests
-          path: |
-            artifacts/browser-report/
-            artifacts/browser-tests/
-          if-no-files-found: ignore
-
-      - name: Pack
-        run: |
-          dotnet pack src/Raun/Raun.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Coverage/Raun.Coverage.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Mtp/Raun.Mtp.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          dotnet pack src/Raun.Aspire/Raun.Aspire.csproj -c Release --no-build -o artifacts -p:ContinuousIntegrationBuild=true
-          # A non-packable project exits successfully without writing a package.
-          # Catch that before publishing any part of a release.
-          for package in Raun Raun.Coverage Raun.Coverage.Runtime Raun.Mtp Raun.Aspire; do
-            if ! compgen -G "artifacts/$package.[0-9]*.nupkg" > /dev/null; then
-              echo "Missing package: $package" >&2
-              exit 1
-            fi
-          done
-
-      - name: Test package consumption
-        run: |
-          dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
-          dotnet build test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true
-          dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/package-consumption"
-
-      - name: Upload package consumption report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-consumption-report
-          path: artifacts/package-consumption/
-          if-no-files-found: ignore
-
-      - name: Upload standalone package report
-        id: package-report-html
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: artifacts/package-consumption/Raun.PackageTests_net10.0.html
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Link package report in run summary
-        if: always() && steps.package-report-html.outputs.artifact-url != ''
-        env:
-          REPORT_URL: ${{ steps.package-report-html.outputs.artifact-url }}
-        run: printf '[Package consumption report](%s)\n' "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
-
-      # Everything that can fail without leaving a trace runs before the tag becomes public: the
-      # packages exist under the release version, and nuget.org accepts the login.
-      - name: Check the packages carry the release version
-        run: |
-          version="${TAG#v}"
-          for package in Raun Raun.Mtp Raun.Coverage.Runtime Raun.Coverage Raun.Aspire; do
-            if [[ ! -f "artifacts/$package.$version.nupkg" ]]; then
-              echo "::error::Missing artifacts/$package.$version.nupkg; packed: $(ls artifacts/*.nupkg | tr '\n' ' ')"
-              exit 1
-            fi
-          done
-
-      - name: NuGet.org login
-        id: nuget_login
-        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
-        with:
-          user: ${{ vars.NUGET_USER }}
-
-      # Pushed with the workflow token, which does not trigger this workflow again for the tag.
-      # Pushing a tag that is already there (a re-run) changes nothing and succeeds.
-      - name: Push the tag
-        if: github.event_name == 'workflow_dispatch'
-        run: git push origin "refs/tags/$TAG"
-
-      # Dependency order, so a failure part way never leaves a package on nuget.org whose
-      # dependencies are not there: Raun, then Raun.Mtp (needs Raun), then the two that need both.
+      # SHA256SUMS lists the packages in dependency order, so a failure part way never leaves a
+      # package on nuget.org whose dependencies are not there.
       # --skip-duplicate makes a re-run pick up where the failed one stopped.
       - name: Push to NuGet.org
+        working-directory: packages
         env:
           NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         run: |
-          version="${TAG#v}"
-          for package in Raun Raun.Mtp Raun.Coverage.Runtime Raun.Coverage Raun.Aspire; do
-            dotnet nuget push "artifacts/$package.$version.nupkg" \
+          while read -r _ package; do
+            dotnet nuget push "$package" \
               --source "https://api.nuget.org/v3/index.json" \
               --api-key "$NUGET_API_KEY" \
-              --skip-duplicate
-          done
+              --skip-duplicate < /dev/null
+          done <<< "$SHA256SUMS"
 
       - name: GitHub release
+        working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          mapfile -t packages < <(awk '{ print $2 }' <<< "$SHA256SUMS")
           # A re-run may find the release already created; then only the packages are refreshed.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/*.nupkg --clobber
+            gh release upload "$TAG" "${packages[@]}" --clobber
             exit 0
           fi
-          release_flags=()
+          release_flags=(--verify-tag)
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
-          gh release create "$TAG" artifacts/*.nupkg --generate-notes "${release_flags[@]}"
+          gh release create "$TAG" "${packages[@]}" --generate-notes "${release_flags[@]}"

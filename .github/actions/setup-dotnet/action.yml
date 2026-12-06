@@ -1,0 +1,22 @@
+name: Set up .NET
+description: Installs the SDKs the build, the tests and the package-consumption scenarios need.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the SDK floor
+      id: floor
+      shell: bash
+      run: |
+        sdk=$(sed -n 's:.*<RaunMinimumSdkVersion>\(.*\)</RaunMinimumSdkVersion>.*:\1:p' src/Raun/buildTransitive/Raun.props)
+        test -n "$sdk"
+        echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+      with:
+        # The SDK global.json pins (.NET 11) builds both targets; net10.0 tests need the 10 runtime.
+        # Exact versions: the 10.0.x channel link redirects to a retired download origin (HTTP 409).
+        global-json-file: global.json
+        dotnet-version: |
+          ${{ steps.floor.outputs.sdk }}
+          10.0.403
