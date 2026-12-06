@@ -179,6 +179,7 @@ public sealed class ScenarioScheduler
                     Status = StepStatus.Skipped,
                     StartedAt = _timeProvider.GetUtcNow(),
                     SkipReason = NotSelectedSkipReason,
+                    SkipCause = SkipCause.NotSelected,
                 };
             }
         }
@@ -261,6 +262,7 @@ public sealed class ScenarioScheduler
                     Status = previous.Status,
                     StartedAt = previous.StartedAt,
                     SkipReason = previous.SkipReason,
+                    SkipCause = previous.SkipCause,
                     NoteMessages = StepNotes.FormatMessages(nodes[i], messageFormatting, inputs),
                 };
             }
@@ -308,6 +310,7 @@ public sealed class ScenarioScheduler
                     Status = StepStatus.Skipped,
                     StartedAt = null, // the clock may be what failed
                     SkipReason = $"{SchedulerFaultSkipReason}: {fault.Message}",
+                    SkipCause = SkipCause.SchedulerFault,
                 };
                 results[i] = result;
                 if (serialized is not null)
@@ -347,8 +350,9 @@ public sealed class ScenarioScheduler
                     if (cancelled && running.Count > 0) { continue; }
                     if (cancelled && !deadlineOpen)
                     {
-                        await ApplyTerminalAsync(
-                            i, StepStatus.Skipped, timedOut ? TimedOutSkipReason : CanceledSkipReason).ConfigureAwait(false);
+                        await (timedOut
+                            ? ApplyTerminalAsync(i, StepStatus.Skipped, TimedOutSkipReason, SkipCause.ScenarioTimedOut)
+                            : ApplyTerminalAsync(i, StepStatus.Skipped, CanceledSkipReason, SkipCause.Canceled)).ConfigureAwait(false);
                         progressed = true;
                         continue;
                     }
@@ -449,7 +453,7 @@ public sealed class ScenarioScheduler
 
                     if (failed is not null || skipped is not null)
                     {
-                        await ApplyTerminalAsync(i, StepStatus.Skipped, BuildSkipReason(failed, skipped)).ConfigureAwait(false);
+                        await ApplyTerminalAsync(i, StepStatus.Skipped, BuildSkipReason(failed, skipped), SkipCause.Dependency).ConfigureAwait(false);
                         progressed = true;
                     }
                     else if (guardNotTaken is not null)
@@ -477,7 +481,8 @@ public sealed class ScenarioScheduler
                             }
                             else
                             {
-                                await ApplyTerminalAsync(i, mergeStatus, mergeReason!).ConfigureAwait(false);
+                                await ApplyTerminalAsync(
+                                    i, mergeStatus, mergeReason!, mergeStatus == StepStatus.Skipped ? SkipCause.Dependency : null).ConfigureAwait(false);
                             }
 
                             progressed = true;
@@ -773,7 +778,7 @@ public sealed class ScenarioScheduler
         }
 
         // Ends a node that never ran. Without a reason it is the step that fails for the deadline.
-        async Task ApplyTerminalAsync(int i, StepStatus terminal, string? reason)
+        async Task ApplyTerminalAsync(int i, StepStatus terminal, string? reason, SkipCause? cause = null)
         {
             pending.Remove(i);
             status[i] = terminal;
@@ -806,6 +811,7 @@ public sealed class ScenarioScheduler
                 Status = terminal,
                 StartedAt = startedAt,
                 SkipReason = reason,
+                SkipCause = cause,
                 TimedOut = terminal == StepStatus.Failed,
                 Exception = terminal == StepStatus.Failed
                     ? new TimeoutException($"Scenario '{definition.DisplayName}' exceeded its timeout of {scenarioTimeout} before step '{name}' started.")
@@ -1087,7 +1093,7 @@ public sealed class ScenarioScheduler
         {
             stopwatch.Stop();
             activity?.SetTag(RaunTelemetry.Attributes.TestCaseResultStatus, "skipped");
-            return Outcome(StepStatus.Skipped, skipReason: CanceledSkipReason);
+            return Outcome(StepStatus.Skipped);
         }
         catch (Exception ex)
         {
@@ -1111,7 +1117,7 @@ public sealed class ScenarioScheduler
             await operationWatch.CompleteAsync().ConfigureAwait(false);
         }
 
-        NodeOutcome Outcome(StepStatus statusValue, Exception? exception = null, string? skipReason = null)
+        NodeOutcome Outcome(StepStatus statusValue, Exception? exception = null)
             => new(
                 new StepResult
                 {
@@ -1122,7 +1128,8 @@ public sealed class ScenarioScheduler
                     Duration = Elapsed(),
                     Exception = exception,
                     TimedOut = statusValue == StepStatus.Failed && operationWatch.TimedOut,
-                    SkipReason = skipReason,
+                    SkipReason = statusValue == StepStatus.Skipped ? CanceledSkipReason : null,
+                    SkipCause = statusValue == StepStatus.Skipped ? SkipCause.Canceled : null,
                     NoteMessages = context.NoteMessages,
                     LogEntries = context.LogEntries,
                     Attachments = context.Attachments,

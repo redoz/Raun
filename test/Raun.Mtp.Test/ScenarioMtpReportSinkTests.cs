@@ -47,7 +47,8 @@ public class ScenarioMtpReportSinkTests
         string? skipReason = null,
         string[]? logs = null,
         DateTimeOffset? startedAt = null,
-        bool timedOut = false) => new()
+        bool timedOut = false,
+        SkipCause? skipCause = null) => new()
         {
             TimedOut = timedOut,
             Node = definition.Nodes[index],
@@ -57,6 +58,7 @@ public class ScenarioMtpReportSinkTests
             Duration = status is StepStatus.Passed or StepStatus.Failed ? TimeSpan.FromMilliseconds(500) : TimeSpan.Zero,
             Exception = exception,
             SkipReason = skipReason,
+            SkipCause = skipCause,
             LogEntries = [.. (logs ?? []).Select(line => new LogEntry(TimeSpan.Zero, line))],
         };
 
@@ -240,9 +242,9 @@ public class ScenarioMtpReportSinkTests
         var def = WithLifecycle();
 
         var node = await Finish(def,
-            Result(def, 0, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason),
-            Result(def, 1, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason),
-            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason),
+            Result(def, 0, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason, skipCause: SkipCause.Canceled),
+            Result(def, 1, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason, skipCause: SkipCause.Canceled),
+            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason, skipCause: SkipCause.Canceled),
             Result(def, 3, StepStatus.Passed));
 
         Assert.Equal(ScenarioScheduler.CanceledSkipReason, State<SkippedTestNodeStateProperty>(node).Explanation);
@@ -256,7 +258,7 @@ public class ScenarioMtpReportSinkTests
         var node = await Finish(def,
             Result(def, 0, StepStatus.Passed),
             Result(def, 1, StepStatus.Passed),
-            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason),
+            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason, skipCause: SkipCause.Canceled),
             Result(def, 3, StepStatus.Passed));
 
         Assert.Equal(ScenarioScheduler.CanceledSkipReason, State<SkippedTestNodeStateProperty>(node).Explanation);
@@ -271,7 +273,7 @@ public class ScenarioMtpReportSinkTests
         var node = await Finish(def,
             Result(def, 0, StepStatus.Passed),
             Result(def, 1, StepStatus.Failed, assertion),
-            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason),
+            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.CanceledSkipReason, skipCause: SkipCause.Canceled),
             Result(def, 3, StepStatus.Passed));
 
         Assert.Same(assertion, State<FailedTestNodeStateProperty>(node).Exception);
@@ -285,7 +287,7 @@ public class ScenarioMtpReportSinkTests
         var node = await Finish(def,
             Result(def, 0, StepStatus.Passed),
             Result(def, 1, StepStatus.Passed),
-            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.TimedOutSkipReason),
+            Result(def, 2, StepStatus.Skipped, skipReason: ScenarioScheduler.TimedOutSkipReason, skipCause: SkipCause.ScenarioTimedOut),
             Result(def, 3, StepStatus.Passed));
 
         State<TimeoutTestNodeStateProperty>(node);

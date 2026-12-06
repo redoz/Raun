@@ -55,6 +55,12 @@ public sealed class StepResult
     /// <summary>Why the step was skipped, e.g. <c>"dependency failed: creating an appointment"</c>.</summary>
     public string? SkipReason { get; init; }
 
+    /// <summary>Why the step was skipped, for code to decide on: this, not the text of
+    /// <see cref="SkipReason"/>, is what makes a scenario cancelled or timed out. A host that runs
+    /// scenarios itself sets it on the steps it skips. Null for a step that was not skipped, or
+    /// skipped for a cause of the host's own.</summary>
+    public SkipCause? SkipCause { get; init; }
+
     /// <summary>The notes as plain text: <see cref="NoteMessages"/> without their structure.</summary>
     public IReadOnlyList<string> Notes => NoteMessages.Select(message => message.Text).ToArray();
 

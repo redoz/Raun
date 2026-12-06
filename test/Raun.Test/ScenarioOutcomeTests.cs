@@ -1,5 +1,4 @@
 using Raun.Model;
-using Raun.Scheduling;
 using Xunit;
 
 namespace Raun.Test;
@@ -33,7 +32,7 @@ public class ScenarioOutcomeTests
         Invoke = (_, _) => Task.FromResult<object?>(null),
     };
 
-    private static StepResult Step(int index, StepStatus status, string? skipReason = null, Exception? exception = null, bool timedOut = false) => new()
+    private static StepResult Step(int index, StepStatus status, string? skipReason = null, Exception? exception = null, bool timedOut = false, SkipCause? cause = null) => new()
     {
         TimedOut = timedOut,
         Node = Nodes[index],
@@ -41,12 +40,13 @@ public class ScenarioOutcomeTests
         Status = status,
         StartedAt = Start + TimeSpan.FromSeconds(index),
         SkipReason = skipReason,
+        SkipCause = cause,
         Exception = exception,
     };
 
     private static StepResult Passed(int index) => Step(index, StepStatus.Passed);
 
-    private static StepResult Skipped(int index, string reason) => Step(index, StepStatus.Skipped, reason);
+    private static StepResult Skipped(int index, SkipCause cause) => Step(index, StepStatus.Skipped, cause.ToString(), cause: cause);
 
     [Fact]
     public void Every_step_passing_is_passed()
@@ -98,11 +98,11 @@ public class ScenarioOutcomeTests
     public void A_scenario_deadline_that_left_steps_unrun_is_a_timeout_whatever_passed_before()
     {
         var outcome = ScenarioOutcome.Of(
-            [Passed(0), Passed(1), Skipped(2, ScenarioScheduler.TimedOutSkipReason), Passed(4)]);
+            [Passed(0), Passed(1), Skipped(2, SkipCause.ScenarioTimedOut), Passed(4)]);
 
         Assert.Equal(ScenarioStatus.TimedOut, outcome.Status);
         Assert.Null(outcome.Decisive);
-        Assert.Equal(ScenarioScheduler.TimedOutSkipReason, outcome.Reason);
+        Assert.Equal(nameof(SkipCause.ScenarioTimedOut), outcome.Reason);
     }
 
     [Theory]
@@ -113,14 +113,29 @@ public class ScenarioOutcomeTests
         var outcome = ScenarioOutcome.Of(
         [
             Passed(0),
-            oneStepRan ? Passed(1) : Skipped(1, ScenarioScheduler.CanceledSkipReason),
-            Skipped(2, ScenarioScheduler.CanceledSkipReason),
+            oneStepRan ? Passed(1) : Skipped(1, SkipCause.Canceled),
+            Skipped(2, SkipCause.Canceled),
             Passed(4), // teardown passes even after a cancellation
         ]);
 
         Assert.Equal(ScenarioStatus.Canceled, outcome.Status);
-        Assert.Equal(ScenarioScheduler.CanceledSkipReason, outcome.Reason);
+        Assert.Equal(nameof(SkipCause.Canceled), outcome.Reason);
         Assert.False(outcome.Succeeded);
+    }
+
+    [Theory]
+    [InlineData(SkipCause.Canceled, ScenarioStatus.Canceled)]
+    [InlineData(SkipCause.ScenarioTimedOut, ScenarioStatus.TimedOut)]
+    public void The_cause_decides_and_the_text_is_the_hosts_own(SkipCause cause, ScenarioStatus expected)
+    {
+        var named = ScenarioOutcome.Of([Passed(0), Passed(1), Step(2, StepStatus.Skipped, "the operator pressed stop", cause: cause)]);
+        var silent = ScenarioOutcome.Of([Passed(0), Passed(1), Step(2, StepStatus.Skipped, cause: cause)]);
+        var textOnly = ScenarioOutcome.Of([Passed(0), Passed(1), Step(2, StepStatus.Skipped, Raun.Scheduling.ScenarioScheduler.CanceledSkipReason)]);
+
+        Assert.Equal(expected, named.Status);
+        Assert.Equal("the operator pressed stop", named.Reason);
+        Assert.Equal(expected, silent.Status);
+        Assert.Equal(ScenarioStatus.Passed, textOnly.Status);
     }
 
     [Fact]
@@ -128,7 +143,7 @@ public class ScenarioOutcomeTests
     {
         var failed = Step(1, StepStatus.Failed, exception: new InvalidOperationException("x"));
 
-        var outcome = ScenarioOutcome.Of([Passed(0), failed, Skipped(2, ScenarioScheduler.CanceledSkipReason), Passed(4)]);
+        var outcome = ScenarioOutcome.Of([Passed(0), failed, Skipped(2, SkipCause.Canceled), Passed(4)]);
 
         Assert.Equal(ScenarioStatus.Failed, outcome.Status);
     }
@@ -139,13 +154,13 @@ public class ScenarioOutcomeTests
         var outcome = ScenarioOutcome.Of(
         [
             Passed(0),
-            Skipped(1, ScenarioScheduler.NotSelectedSkipReason),
-            Skipped(2, ScenarioScheduler.NotSelectedSkipReason),
+            Skipped(1, SkipCause.NotSelected),
+            Skipped(2, SkipCause.NotSelected),
             Passed(4),
         ]);
 
         Assert.Equal(ScenarioStatus.NotRun, outcome.Status);
-        Assert.Equal(ScenarioScheduler.NotSelectedSkipReason, outcome.Reason);
+        Assert.Equal(nameof(SkipCause.NotSelected), outcome.Reason);
         Assert.True(outcome.Succeeded); // nothing failed: an "on success" teardown still cleans up
     }
 
@@ -174,7 +189,7 @@ public class ScenarioOutcomeTests
         Assert.Equal(ScenarioStatus.Passed, outcome.Status);
         Assert.Equal(
             ScenarioStatus.Passed,
-            ScenarioOutcome.Of([Passed(0), Passed(1), Skipped(2, ScenarioScheduler.NotSelectedSkipReason), Passed(4)]).Status);
+            ScenarioOutcome.Of([Passed(0), Passed(1), Skipped(2, SkipCause.NotSelected), Passed(4)]).Status);
     }
 
     [Fact]
@@ -183,7 +198,7 @@ public class ScenarioOutcomeTests
         Assert.Equal(ScenarioStatus.NotRun, ScenarioOutcome.Of([Step(3, StepStatus.Passed)]).Status);
         Assert.Equal(
             ScenarioStatus.Passed,
-            ScenarioOutcome.Of([Passed(1), Step(3, StepStatus.Skipped, ScenarioScheduler.CanceledSkipReason)]).Status);
+            ScenarioOutcome.Of([Passed(1), Skipped(3, SkipCause.Canceled)]).Status);
     }
 
     [Fact]

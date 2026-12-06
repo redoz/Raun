@@ -189,7 +189,7 @@ public sealed class RunLoop
         {
             // Run-level setup, before any scenario: a filtered run of one step still needs whatever
             // preflight brings up.
-            string? skipReason = null;
+            (SkipCause Cause, string Reason)? skip = null;
             if (preflightDefinition is not null)
             {
                 var results = await RunOneAsync(preflightDefinition, bus, selector: null, runContext, runId, waited: TimeSpan.Zero, waitedFor: null, cancellationToken)
@@ -197,21 +197,21 @@ public sealed class RunLoop
 
                 // A preflight the host cancelled did not fail, and the scenarios behind it are
                 // cancelled too, not victims of a failure.
-                skipReason = ScenarioOutcome.Of(results).Status switch
+                skip = ScenarioOutcome.Of(results).Status switch
                 {
                     ScenarioStatus.Passed => null,
-                    ScenarioStatus.Canceled => ScenarioScheduler.CanceledSkipReason,
-                    _ => Preflight.FailedSkipReason,
+                    ScenarioStatus.Canceled => (SkipCause.Canceled, ScenarioScheduler.CanceledSkipReason),
+                    _ => (SkipCause.PreflightFailed, Preflight.FailedSkipReason),
                 };
             }
 
-            if (skipReason is not null)
+            if (skip is { } skipped)
             {
                 // Attribute the failure to a row rather than to an exit code: every selected step
                 // reports skipped naming preflight, and the run still completes so the report is whole.
                 foreach (var definition in selected)
                 {
-                    await SkipScenarioAsync(definition, bus, selector, skipReason, runContext, runId).ConfigureAwait(false);
+                    await SkipScenarioAsync(definition, bus, selector, skipped.Cause, skipped.Reason, runContext, runId).ConfigureAwait(false);
                 }
             }
             else
@@ -351,7 +351,7 @@ public sealed class RunLoop
     /// selected".
     /// </summary>
     private async ValueTask SkipScenarioAsync(
-        ScenarioDefinition definition, IRunEventSink bus, NodeSelector? selector, string reason, ActivityContext? runContext, string runId)
+        ScenarioDefinition definition, IRunEventSink bus, NodeSelector? selector, SkipCause cause, string reason, ActivityContext? runContext, string runId)
     {
         var targets = SelectTargets(definition, selector);
         var included = targets is null ? null : ScenarioGraph.Closure(definition.Nodes, targets);
@@ -378,6 +378,7 @@ public sealed class RunLoop
                     Status = StepStatus.Skipped,
                     StartedAt = null,
                     SkipReason = selectedNode ? reason : ScenarioScheduler.NotSelectedSkipReason,
+                    SkipCause = selectedNode ? cause : SkipCause.NotSelected,
                     NoteMessages = StepNotes.FormatMessages(node, formatting),
                 };
                 results.Add(result);

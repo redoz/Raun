@@ -59,8 +59,8 @@ public sealed record ScenarioOutcome(ScenarioStatus Status, StepResult? Decisive
         StepResult? failure = null;
         StepResult? timeout = null;
         var passed = false;
-        var canceled = false;
-        var deadline = false;
+        StepResult? canceled = null;
+        StepResult? deadline = null;
         string? skipReason = null;
 
         foreach (var step in results.Where(r => !r.Node.IsSynthetic).OrderBy(r => r.StartedAt).ThenBy(r => r.Node.Index))
@@ -71,8 +71,8 @@ public sealed record ScenarioOutcome(ScenarioStatus Status, StepResult? Decisive
                     passed |= !(step.Node.IsSetup || step.Node.IsTeardown);
                     break;
                 case StepStatus.Skipped:
-                    canceled |= step.SkipReason == ScenarioScheduler.CanceledSkipReason;
-                    deadline |= step.SkipReason == ScenarioScheduler.TimedOutSkipReason;
+                    canceled ??= step.SkipCause == SkipCause.Canceled ? step : null;
+                    deadline ??= step.SkipCause == SkipCause.ScenarioTimedOut ? step : null;
                     skipReason ??= step.SkipReason;
                     break;
                 case StepStatus.NotTaken:
@@ -97,14 +97,14 @@ public sealed record ScenarioOutcome(ScenarioStatus Status, StepResult? Decisive
             return new ScenarioOutcome(ScenarioStatus.Failed, failure);
         }
 
-        if (deadline)
+        if (deadline is not null)
         {
-            return new ScenarioOutcome(ScenarioStatus.TimedOut, Reason: ScenarioScheduler.TimedOutSkipReason);
+            return new ScenarioOutcome(ScenarioStatus.TimedOut, Reason: deadline.SkipReason ?? ScenarioScheduler.TimedOutSkipReason);
         }
 
-        if (canceled)
+        if (canceled is not null)
         {
-            return new ScenarioOutcome(ScenarioStatus.Canceled, Reason: ScenarioScheduler.CanceledSkipReason);
+            return new ScenarioOutcome(ScenarioStatus.Canceled, Reason: canceled.SkipReason ?? ScenarioScheduler.CanceledSkipReason);
         }
 
         return passed
