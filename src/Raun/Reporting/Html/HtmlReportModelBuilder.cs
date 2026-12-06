@@ -15,6 +15,7 @@ namespace Raun.Reporting.Html;
 internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOptions = null)
 {
     private readonly List<ScenarioAccumulator> _scenarios = [];
+    private readonly Dictionary<string, ScenarioAccumulator> _byId = new(StringComparer.Ordinal);
 
     /// <summary>Lays the scenarios out in the run's canonical order before any of them starts.</summary>
     public void OnRunStarted(IReadOnlyList<ScenarioDefinition>? scenarios)
@@ -28,7 +29,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
         {
             if (Find(definition.ScenarioId) is null)
             {
-                _scenarios.Add(new ScenarioAccumulator(definition));
+                Add(definition);
             }
         }
     }
@@ -39,8 +40,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
         if (acc is null)
         {
             // RunStarted may carry no order (its Scenarios is optional): append as they come.
-            acc = new ScenarioAccumulator(definition);
-            _scenarios.Add(acc);
+            acc = Add(definition);
         }
 
         acc.Started = true;
@@ -114,7 +114,15 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
     }
 
     private ScenarioAccumulator? Find(string scenarioId)
-        => _scenarios.Find(s => s.Definition.ScenarioId == scenarioId);
+        => _byId.GetValueOrDefault(scenarioId);
+
+    private ScenarioAccumulator Add(ScenarioDefinition definition)
+    {
+        var accumulator = new ScenarioAccumulator(definition);
+        _scenarios.Add(accumulator);
+        _byId.Add(definition.ScenarioId, accumulator);
+        return accumulator;
+    }
 
     private sealed class ScenarioAccumulator(ScenarioDefinition definition)
     {
