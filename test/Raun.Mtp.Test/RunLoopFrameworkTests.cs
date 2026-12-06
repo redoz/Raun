@@ -228,7 +228,8 @@ public class RunLoopFrameworkTests
             Node(0, "a", "a"),
             Node(1, "b", "b", dependsOn: [0])));
 
-        var framework = new RaunTestFramework(new TestPlatformServices());
+        var platform = new TestPlatformServices();
+        var framework = new RaunTestFramework(platform);
         var uid = new SessionUid("uf-run");
         await framework.CreateTestSession(uid);
 
@@ -239,6 +240,7 @@ public class RunLoopFrameworkTests
         Assert.True(completed);
         Assert.Contains(bus.Nodes, n => n.Uid.Value == Uid("uf-scn", "a"));
         Assert.Contains(bus.Nodes, n => n.Uid.Value == Uid("uf-scn", "b"));
+        Assert.Contains(platform.Printed, warning => warning.Contains(nameof(UnknownFilter), StringComparison.Ordinal));
     }
 
     [Fact]

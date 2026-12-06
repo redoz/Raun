@@ -437,6 +437,7 @@ public class ScenarioMtpReportSinkTests
 
             await sink.PublishAsync(new ScenarioFinished(def,
                 [WithAttachment(0, "request", "GET /a"), WithAttachment(1, "request", "GET /b")]));
+            await sink.PublishAsync(new RunFinished());
 
             var artifacts = bus.Nodes[^1].Properties.OfType<FileArtifactProperty>();
             Assert.Equal(

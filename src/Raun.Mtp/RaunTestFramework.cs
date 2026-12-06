@@ -226,7 +226,7 @@ internal sealed class RaunTestFramework :
         // TestNodeUidListFilter restricts discovery to the named nodes, matching xUnit's discovery
         // sink. The same parsing backs both discover and run so a single-step uid resolves identically.
         var selector = ReadSelector(filter, out var unsupported);
-        await WarnUnsupportedFilterAsync(unsupported).ConfigureAwait(false);
+        await WarnUnsupportedFilterAsync(unsupported, cancellationToken).ConfigureAwait(false);
 
         // Announced like any test, but never executed here: a discovery request must not start
         // containers or migrate databases.
@@ -280,7 +280,7 @@ internal sealed class RaunTestFramework :
         CancellationToken cancellationToken)
     {
         var selector = ReadSelector(filter, out var unsupported);
-        await WarnUnsupportedFilterAsync(unsupported).ConfigureAwait(false);
+        await WarnUnsupportedFilterAsync(unsupported, cancellationToken).ConfigureAwait(false);
 
         var attachmentRoot = RaunAttachments.Resolve(_services, sessionUid);
         var sinks = new List<IRunEventSink>
@@ -391,13 +391,17 @@ internal sealed class RaunTestFramework :
             return;
         }
 
+        await ShowWarningAsync(
+            $"Raun: the HTML report could not be written to '{reportPath}': {failure.GetType().Name}: {failure.Message}", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Shows a warning where the user looks: the console, or the output of an IDE.</summary>
+    private async Task ShowWarningAsync(string message, CancellationToken cancellationToken)
+    {
         if (_services.GetService(typeof(IOutputDevice)) is IOutputDevice output)
         {
-            await output.DisplayAsync(
-                this,
-                new WarningMessageOutputDeviceData(
-                    $"Raun: the HTML report could not be written to '{reportPath}': {failure.GetType().Name}: {failure.Message}"),
-                cancellationToken).ConfigureAwait(false);
+            await output.DisplayAsync(this, new WarningMessageOutputDeviceData(message), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -448,8 +452,8 @@ internal sealed class RaunTestFramework :
         return messageBus.PublishAsync(this, new TestNodeUpdateMessage(sessionUid, node));
     }
 
-    /// <summary>Warns through the platform logger that a filter type was ignored.</summary>
-    private async Task WarnUnsupportedFilterAsync(string? unsupported)
+    /// <summary>Warns that a filter type was ignored: the user asked for some tests and gets them all.</summary>
+    private async Task WarnUnsupportedFilterAsync(string? unsupported, CancellationToken cancellationToken)
     {
         if (unsupported is null)
         {
@@ -459,6 +463,7 @@ internal sealed class RaunTestFramework :
         var message = $"ignoring unsupported execution filter type '{unsupported}'; selecting every test";
         var logger = _services.GetLoggerFactory().CreateLogger(typeof(RaunTestFramework).FullName!);
         await logger.LogWarningAsync(message).ConfigureAwait(false);
+        await ShowWarningAsync("Raun: " + message, cancellationToken).ConfigureAwait(false);
 
         NodeDiagnostics.Log("unsupported-filter", message);
     }

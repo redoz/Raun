@@ -50,12 +50,11 @@ internal static class StepReporting
             : lines.Append($"[trace] {result.TraceId} span {result.SpanId}");
     }
 
-    public static void AddAttachments(TestNode testNode, string attachmentRoot, ScenarioDefinition definition, StepResult result)
+    /// <summary>Writes a step's attachments and adds them to its node. Returns a line for the step's
+    /// output for each one that could not be written.</summary>
+    public static List<string> AddAttachments(TestNode testNode, string attachmentRoot, ScenarioDefinition definition, StepResult result)
     {
-        if (result.Attachments.Count == 0)
-        {
-            return;
-        }
+        var problems = new List<string>();
 
         string? basePath = null;
         foreach (var (name, value) in result.Attachments)
@@ -73,12 +72,12 @@ internal static class StepReporting
                 File.WriteAllText(path, value);
                 testNode.Properties.Add(new FileArtifactProperty(new FileInfo(path), name));
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-            }
-            catch (UnauthorizedAccessException)
-            {
+                problems.Add($"[attachment] '{name}' could not be written: {ex.GetType().Name}: {ex.Message}");
             }
         }
+
+        return problems;
     }
 }

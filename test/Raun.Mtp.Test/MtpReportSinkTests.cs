@@ -80,6 +80,7 @@ public class MtpReportSinkTests
                 StartedAt = DateTimeOffset.UnixEpoch,
                 Attachments = new Dictionary<string, string> { ["reminder.txt"] = "hello" },
             }));
+            await sink.PublishAsync(new RunFinished());
 
             var artifact = Assert.Single(bus.Nodes[^1].Properties.OfType<FileArtifactProperty>());
             Assert.StartsWith(root, artifact.FileInfo.FullName, StringComparison.Ordinal);
@@ -92,6 +93,99 @@ public class MtpReportSinkTests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    private static StepFinished Finished(ScenarioDefinition definition, string? attachment = null) => new(definition, new StepResult
+    {
+        Node = definition.Nodes[0],
+        Status = StepStatus.Passed,
+        StartedAt = DateTimeOffset.UnixEpoch,
+        Attachments = attachment is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [attachment] = "hello" },
+    });
+
+    [Fact]
+    public async Task A_step_with_attachments_holds_up_neither_the_next_event_nor_its_own_scenarios_order()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "raun-attach-test-" + Guid.NewGuid().ToString("N"));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bus = new SlowForOneNode("slow:a", gate.Task);
+        var sink = new MtpReportSink(new SessionUid("sess"), bus, new StubProducer(), root);
+        var slow = Definition("slow", nodes: [Node(0, "a", "a"), Node(1, "b", "b")]);
+        var other = Definition("other");
+        try
+        {
+            await sink.PublishAsync(new ScenarioStarted(slow));
+            await sink.PublishAsync(new ScenarioStarted(other));
+
+            await sink.PublishAsync(Finished(slow, "big")).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await sink.PublishAsync(new StepStarted(slow, new StepContext { Node = slow.Nodes[1], DisplayName = "b" })).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await sink.PublishAsync(Finished(other)).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(["other:a"], bus.Sent);
+
+            var finished = sink.PublishAsync(new RunFinished()).AsTask();
+            Assert.False(finished.IsCompleted);
+            gate.SetResult();
+            await finished.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(["other:a", "slow:a", "slow:b"], bus.Sent);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
+        }
+    }
+
+    /// <summary>A platform that takes one node only after a gate opens.</summary>
+    private sealed class SlowForOneNode(string uid, Task gate) : IMessageBus
+    {
+        private readonly List<string> _sent = [];
+
+        public IReadOnlyList<string> Sent { get { lock (_sent) { return [.. _sent]; } } }
+
+        public async Task PublishAsync(IDataProducer dataProducer, IData data)
+        {
+            var node = ((TestNodeUpdateMessage)data).TestNode.Uid.Value;
+            if (node == uid) { await gate; }
+            lock (_sent) { _sent.Add(node); }
+        }
+    }
+
+    [Fact]
+    public async Task A_result_with_attachments_that_could_not_be_sent_fails_the_run_s_last_event()
+    {
+        var sink = new MtpReportSink(
+            new SessionUid("sess"), new SlowForOneNode("scn:a", Task.FromException(new IOException("the client went away"))), new StubProducer(), AttachmentRoot);
+        var def = Definition();
+        await sink.PublishAsync(new ScenarioStarted(def));
+        await sink.PublishAsync(Finished(def, "note"));
+
+        var error = await Assert.ThrowsAsync<IOException>(async () => await sink.PublishAsync(new RunFinished()));
+
+        Assert.Equal("the client went away", error.Message);
+    }
+
+    [Fact]
+    public async Task An_attachment_that_cannot_be_written_is_named_in_the_step_s_output()
+    {
+        // A file where the attachment folder should be.
+        var root = Path.Combine(Path.GetTempPath(), "raun-attach-test-" + Guid.NewGuid().ToString("N"));
+        await File.WriteAllTextAsync(root, "", TestContext.Current.CancellationToken);
+        try
+        {
+            var bus = new RecordingMessageBus();
+            var sink = new MtpReportSink(new SessionUid("sess"), bus, new StubProducer(), root);
+            var def = Definition();
+            await sink.PublishAsync(new ScenarioStarted(def));
+            await sink.PublishAsync(Finished(def, "request"));
+            await sink.PublishAsync(new RunFinished());
+
+            var node = Assert.Single(bus.Nodes);
+            Assert.Empty(node.Properties.OfType<FileArtifactProperty>());
+            Assert.Contains("[attachment] 'request' could not be written:", Assert.Single(node.Properties.OfType<StandardOutputProperty>()).StandardOutput, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(root);
         }
     }
 

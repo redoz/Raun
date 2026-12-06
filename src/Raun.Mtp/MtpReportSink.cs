@@ -21,6 +21,7 @@ internal sealed class MtpReportSink : RunEventSink
     private readonly IMessageBus _messageBus;
     private readonly IDataProducer _producer;
     private readonly string _attachmentRoot;
+    private readonly ScenarioOutbox _outbox = new();
     private readonly ConcurrentDictionary<string, IReadOnlyDictionary<int, string>> _labels =
         new(StringComparer.Ordinal);
 
@@ -52,7 +53,7 @@ internal sealed class MtpReportSink : RunEventSink
 
         var testNode = BuildNode(e.Definition, e.Context.Node, e.Context.DisplayName);
         testNode.Properties.Add(InProgressTestNodeStateProperty.CachedInstance);
-        await Publish(testNode).ConfigureAwait(false);
+        await _outbox.SendAsync(e.Definition.ScenarioId, writeFiles: null, () => Publish(testNode)).ConfigureAwait(false);
     }
 
     protected override async ValueTask OnStepFinishedAsync(StepFinished e)
@@ -78,14 +79,29 @@ internal sealed class MtpReportSink : RunEventSink
                 new TimingInfo(startedAt, startedAt + result.Duration, result.Duration)));
         }
 
-        var output = string.Concat(StepReporting.OutputLines(result).Select(line => line + Environment.NewLine));
-        if (output.Length > 0)
+        var problems = new List<string>();
+        Action? writeFiles = result.Attachments.Count == 0
+            ? null
+            : () => problems = StepReporting.AddAttachments(testNode, _attachmentRoot, e.Definition, result);
+        await _outbox.SendAsync(e.Definition.ScenarioId, writeFiles, () =>
         {
-            testNode.Properties.Add(new StandardOutputProperty(output));
-        }
+            var output = string.Concat(StepReporting.OutputLines(result).Concat(problems).Select(line => line + Environment.NewLine));
+            if (output.Length > 0)
+            {
+                testNode.Properties.Add(new StandardOutputProperty(output));
+            }
 
-        StepReporting.AddAttachments(testNode, _attachmentRoot, e.Definition, result);
-        await Publish(testNode).ConfigureAwait(false);
+            return Publish(testNode);
+        }).ConfigureAwait(false);
+    }
+
+    // With the host going down the report still has to be written, so nothing waits for files then.
+    protected override async ValueTask OnRunFinishedAsync(RunFinished e)
+    {
+        if (e.AbortReason is null)
+        {
+            await _outbox.FlushAsync().ConfigureAwait(false);
+        }
     }
 
     private TestNode BuildNode(ScenarioDefinition definition, ScenarioNode node, string displayName)

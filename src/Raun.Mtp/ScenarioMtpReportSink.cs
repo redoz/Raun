@@ -13,6 +13,7 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
     private readonly IMessageBus _messageBus;
     private readonly IDataProducer _producer;
     private readonly string _attachmentRoot;
+    private readonly ScenarioOutbox _outbox = new();
 
     public ScenarioMtpReportSink(SessionUid sessionUid, IMessageBus messageBus, IDataProducer producer, string attachmentRoot)
     {
@@ -56,14 +57,36 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
                 testNode.Properties.Add(new TimingProperty(new TimingInfo(start, end, end - start)));
             }
 
-            testNode.Properties.Add(new StandardOutputProperty(Describe(e.Definition, steps)));
-            foreach (var step in steps)
-            {
-                StepReporting.AddAttachments(testNode, _attachmentRoot, e.Definition, step);
-            }
         }
 
-        await Publish(testNode).ConfigureAwait(false);
+        var problems = new Dictionary<StepResult, List<string>>();
+        Action? writeFiles = steps.TrueForAll(step => step.Attachments.Count == 0)
+            ? null
+            : () =>
+            {
+                foreach (var step in steps)
+                {
+                    problems[step] = StepReporting.AddAttachments(testNode, _attachmentRoot, e.Definition, step);
+                }
+            };
+        await _outbox.SendAsync(e.Definition.ScenarioId, writeFiles, () =>
+        {
+            if (steps.Count > 0)
+            {
+                testNode.Properties.Add(new StandardOutputProperty(Describe(e.Definition, steps, problems)));
+            }
+
+            return Publish(testNode);
+        }).ConfigureAwait(false);
+    }
+
+    // With the host going down the report still has to be written, so nothing waits for files then.
+    protected override async ValueTask OnRunFinishedAsync(RunFinished e)
+    {
+        if (e.AbortReason is null)
+        {
+            await _outbox.FlushAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>The scenario's outcome as the state of its one test node.</summary>
@@ -78,7 +101,7 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
         _ => new SkippedTestNodeStateProperty(outcome.Reason ?? "skipped"),
     };
 
-    private static string Describe(ScenarioDefinition definition, List<StepResult> steps)
+    private static string Describe(ScenarioDefinition definition, List<StepResult> steps, Dictionary<StepResult, List<string>> problems)
     {
         var labels = StepNumbering.Compute(definition);
         var builder = new StringBuilder();
@@ -86,7 +109,7 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
         {
             builder.Append(StepNumbering.Format(labels, step.Node, step.DisplayName));
             builder.Append(" [").Append(Outcome(step)).AppendLine("]");
-            foreach (var line in StepReporting.OutputLines(step))
+            foreach (var line in StepReporting.OutputLines(step).Concat(problems.GetValueOrDefault(step) ?? []))
             {
                 builder.Append("  ").AppendLine(line);
             }
