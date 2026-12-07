@@ -28,33 +28,14 @@ Use your application's authentication when adapting the tests.
 
 ## Coverage and traces
 
-For per-test statement hits, build the sample in its separate instrumented configuration:
-
-```bash
-dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -c TraceCoverage -- --report-html --results-directory "$PWD/out"
-```
-
-In **Coverage**, hover over a statement in the API source. **Hit by** lists the scenario cases and steps that reached that exact span. Trace-only runs offer a source file picker and do not need a collector or OTLP exporter. To get the classified branch tree and its source snippets **with the same hover information**, run:
-
-```bash
-dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -c TraceCoverage -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/out"
-```
-
-To use this in your own suite, reference `Raun.Coverage` in the test host and register `UseTraceCoverage()`. Reference `Raun.Coverage.Runtime` in each owned C# project you want to measure and set `<Instrument>TestCoverage</Instrument>` **only in a dedicated build configuration**; use that configuration for the whole graph. You can apply both settings centrally in `Directory.Build.props` to selected projects. The runtime package has no dependency on Raun, Aspire or MTP.
-
-The sample also sets `<RaunBranchProbes>true</RaunBranchProbes>`, which is [experimental](../../docs/reference/running-tests.md#branch-probes-experimental) and tells the paths of a branch apart.
-
-For service processes pass a `TraceCoverageResources` instance to `UseTraceCoverage` and set `RAUN_STATEMENT_CAPTURE_DIRECTORY` to `resources.DirectoryFor(resourceName)` on each selected service during preflight, as in the test entry point. For an owned container, publish the instrumented service into the test image (this needs `RaunAllowInstrumentedOutput=true`), bind mount that directory read/write, and pass the **container-side** path. Its service identity needs write access to the mount. No coverage configuration belongs on third-party resources. The host requests a final checkpoint while services are still alive and marks missing acknowledgements as partial. Use the same version of `Raun.Coverage` and `Raun.Coverage.Runtime`; when the report says to rebuild the service image, the image was built with another one.
-
-Attribution follows the activity at **method entry**. In particular, Roslyn can assign a deferred lambda's probes to the method that created it; an inline HTTP handler created at startup can record under startup rather than the request. Named request handlers select a payload when they actually run. Statement hits do not distinguish both arms of a conditional expression; branch probes do, for supported code.
-
-For whole-run branch coverage choose either registered collector:
+Choose either registered collector:
 
 ```bash
 dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/out"
 dotnet run --project samples/AspireAppointments/AspireAppointments.Tests -- --report-html --coverlet --coverlet-output-format json --results-directory "$PWD/out"
 ```
 
+The Microsoft collector also measures the API, which runs in a process of its own. Coverlet measures the test process only.
 Raun.Coverage classifies the recorded branches. The report shows both logical-branch coverage and total branch coverage.
 To export traces, set `OTEL_EXPORTER_OTLP_ENDPOINT` to your collector before running the sample.
 The test process and the API then export spans to that collector. Without the variable, neither process exports spans.

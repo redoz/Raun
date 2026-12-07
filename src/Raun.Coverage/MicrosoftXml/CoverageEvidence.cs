@@ -20,7 +20,7 @@ internal sealed class CoverageEvidence(IReadOnlyList<CoverageModule> modules)
     private readonly Dictionary<string, string> _normalized = new(StringComparer.Ordinal);
     private readonly Dictionary<CoverageModule, ModuleIndex> _indexes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(SyntaxTree Tree, CoverageSource Source), bool> _verified = [];
-    private readonly Dictionary<(SyntaxTree Tree, string Assembly, string Suffix), CoverageRange[]> _merged = [];
+    private readonly Dictionary<(SyntaxTree Tree, string Assembly), CoverageRange[]> _merged = [];
     private readonly Dictionary<SyntaxTree, Dictionary<int, int>> _branchNodes = [];
 
     public IReadOnlyList<CoverageModule> Modules { get; } = modules;
@@ -49,22 +49,21 @@ internal sealed class CoverageEvidence(IReadOnlyList<CoverageModule> modules)
         return found.Select(module => module.Id).Distinct(StringComparer.Ordinal).Count() == 1 ? found : [];
     }
 
-    /// <summary>The ranges measured in the branch's file (or its companion, by suffix), or none unless every document matches the source.</summary>
-    public CoverageRange[] VerifiedRanges(InventoryBranch branch, string suffix = "")
+    /// <summary>The ranges measured in the branch's file, or none unless every document matches the source.</summary>
+    public CoverageRange[] VerifiedRanges(InventoryBranch branch)
     {
-        var path = branch.Syntax.SyntaxTree.FilePath + suffix;
-        var ranges = ModulesFor(branch).SelectMany(module => RangesIn(module, path)).ToArray();
+        var ranges = ModulesFor(branch).SelectMany(module => RangesIn(module, branch.Syntax.SyntaxTree.FilePath)).ToArray();
         return ranges.Select(range => range.Source).Distinct().All(source => Verify(branch, source)) ? ranges : [];
     }
 
     /// <summary>As <see cref="VerifiedRanges"/>, with the observations of one source range joined into one.</summary>
-    public CoverageRange[] MergedRanges(InventoryBranch branch, string suffix = "")
+    public CoverageRange[] MergedRanges(InventoryBranch branch)
     {
-        var key = (branch.Syntax.SyntaxTree, branch.Descriptor.Member.Assembly, suffix);
+        var key = (branch.Syntax.SyntaxTree, branch.Descriptor.Member.Assembly);
         if (!_merged.TryGetValue(key, out var merged))
         {
             var countsAvailable = ModulesFor(branch).All(module => module.HasFrequencyCounts);
-            merged = VerifiedRanges(branch, suffix).GroupBy(range => (range.Source, range.Start, range.End)).Select(group => group.First() with
+            merged = VerifiedRanges(branch).GroupBy(range => (range.Source, range.Start, range.End)).Select(group => group.First() with
             {
                 ExecutionCount = countsAvailable && group.Count() == 1 ? group.First().ExecutionCount : null,
                 Hit = group.Any(range => range.Hit == CoverageHit.Yes) ? CoverageHit.Yes

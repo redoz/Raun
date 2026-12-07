@@ -17,9 +17,7 @@ The name is Old Norse *raun*, meaning a trial, or proof by experience.
 | `src/Raun.CodeFixes` | Editor code fixes for the analyzer's diagnostics. Ships inside `Raun`, next to the generator |
 | `src/Raun.Mtp` | The MTP adapter: discovery, node reporter, filter translation, entry-point bootstrap |
 | `src/Raun.Aspire` | Aspire AppHost bootstrap as the run's preflight node |
-| `src/Raun.Coverage` | Optional coverage integration: classifies a collector's branches and adds per-test statement hits to the report |
-| `src/Raun.Coverage.Runtime` | Statement probes for measured projects, and the MSBuild targets that run the instrumentation tool |
-| `src/Raun.Coverage.Instrumentation` | The source-rewriting build tool. Ships inside `Raun.Coverage.Runtime` |
+| `src/Raun.Coverage` | Optional coverage integration: classifies a collector's branches for the report |
 | `test/*` | xUnit v3 test projects. Generator tests snapshot the emitted source with `test/Shared/Snapshot.cs` |
 | `test/Browser` | The HTML report's tests, in TypeScript: Playwright specs, Node unit tests, a load profiler |
 | `samples/AppointmentTests` | Canonical end-to-end sample with simulated time. It demonstrates the HTML report |

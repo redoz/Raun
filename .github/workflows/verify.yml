@@ -121,7 +121,7 @@ jobs:
         run: dotnet test --test-modules "test/*.Test/bin/Release/net1*/*.Test.dll"
 
   samples:
-    name: Report, mutation and trace coverage
+    name: Report, mutation and coverage
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -201,17 +201,10 @@ jobs:
             artifacts/browser-tests/
           if-no-files-found: ignore
 
-      - name: Verify per-test source coverage in owned Aspire services
+      - name: Classified coverage of the Aspire sample
         run: |
-          suite=samples/AspireAppointments/AspireAppointments.Tests
-          api=samples/AspireAppointments/AspireAppointments.Api
-          dotnet run --project "$suite" -c TraceCoverage --no-restore -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/artifacts/trace-project"
-          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-project/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test
-          dotnet publish "$api" -c TraceCoverageImage --no-restore -o artifacts/trace-image
-          cp "$api/Program.cs" artifacts/trace-image/
-          docker build -f "$api/Dockerfile.trace" -t raun-coverage-api artifacts/trace-image
-          RAUN_SAMPLE_API_IMAGE=raun-coverage-api dotnet run --project "$suite" -c TraceCoverage --no-build -- --report-html --results-directory "$PWD/artifacts/trace-container"
-          RAUN_ASPIRE_REPORT="$PWD/artifacts/trace-container/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test -- --grep-invert 'classified paths'
+          dotnet run --project samples/AspireAppointments/AspireAppointments.Tests --no-restore -- --report-html --coverage --coverage-output-format xml --results-directory "$PWD/artifacts/aspire-coverage"
+          RAUN_ASPIRE_REPORT="$PWD/artifacts/aspire-coverage/AspireAppointments.Tests_net10.0.html" npm --prefix test/Browser test
 
   packages:
     name: Package consumption
@@ -242,18 +235,6 @@ jobs:
           dotnet restore test/Raun.PackageTests/Raun.PackageTests.csproj --locked-mode
           dotnet build test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true
           dotnet run --project test/Raun.PackageTests/Raun.PackageTests.csproj -c Release --no-build -- --report-html --results-directory "$PWD/artifacts/package-consumption"
-
-      # The runner has .NET 10 installed, which hides a packaged build tool that needs it. This image
-      # has the .NET 11 SDK and nothing else. Rolling forward lets the net10.0 suite itself start
-      # there; the suite does not pass the setting on to the consumers it builds.
-      - name: Test package consumption with only the .NET 11 SDK
-        if: ${{ !cancelled() }}
-        env:
-          IMAGE: mcr.microsoft.com/dotnet/sdk:11.0.100@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
-        run: >
-          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" --env DOTNET_ROLL_FORWARD=Major "$IMAGE"
-          dotnet test/Raun.PackageTests/bin/Release/net10.0/Raun.PackageTests.dll
-          --treenode-filter '/*/*/*/an instrumented build*newest SDK*/*'
 
       - name: Upload package consumption report
         if: always()

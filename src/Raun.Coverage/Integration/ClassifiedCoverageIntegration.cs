@@ -13,17 +13,11 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
     private readonly CoverageSourceProjects _hostedByThisProcess;
     private CoverletReportEnricher? _coverletReport;
     private readonly CoverageConsole _console = new();
-    private readonly TraceCoverageResources _resources;
-    private readonly bool _traceEnabled;
 
     public ClassifiedCoverageIntegration(ITestApplicationBuilder builder)
     {
         var invocationDirectory = Directory.GetCurrentDirectory();
         var factories = CoverageRegistration.For(builder).Factories.ToArray();
-        var resources = CoverageRegistration.For(builder).StatementResources;
-        _traceEnabled = resources is not null;
-        _resources = resources ?? new();
-        builder.CommandLine.AddProvider(() => new TraceCoverageOptions());
         var sourceConfiguration = new CoverageSourceConfiguration();
         _hostedByThisProcess = builder.GetCoverageSourceProjects();
         var hostedByTestHost = new HostedProjectsHandoff();
@@ -80,9 +74,6 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
     }
     public Task AttachReportAsync(string session, HtmlReportSink report) => _coordinator.AttachReportAsync(session, report);
 
-    public IAsyncDisposable? BeginStatementCapture(HtmlReportSink report, bool requested) =>
-        requested || _traceEnabled ? _resources.Begin(report) : null;
-
     public async Task CompleteAsync()
     {
         if (HostedProjectsHandoff.FileNamedByController is { } file)
@@ -97,9 +88,5 @@ internal sealed class ClassifiedCoverageIntegration : IRaunCoverageIntegration
         await _coordinator.CompleteAsync().ConfigureAwait(false);
     }
 
-    public void Dispose()
-    {
-        _resources.Close();
-        _coordinator.Dispose();
-    }
+    public void Dispose() => _coordinator.Dispose();
 }

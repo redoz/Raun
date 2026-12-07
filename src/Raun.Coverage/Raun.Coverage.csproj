@@ -10,13 +10,11 @@
     <!-- MSBuildLocator loads MSBuild and StringTools from the installed SDK together. -->
     <PackageReference Include="Microsoft.NET.StringTools" ExcludeAssets="runtime" PrivateAssets="all" />
     <ProjectReference Include="../Raun/Raun.csproj" PrivateAssets="none" />
-    <ProjectReference Include="../Raun.Coverage.Runtime/Raun.Coverage.Runtime.csproj" />
     <ProjectReference Include="../Raun.Mtp/Raun.Mtp.csproj" PrivateAssets="none" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" GeneratePathProperty="true" ExcludeAssets="contentFiles" />
     <PackageReference Include="Microsoft.Build.Locator" PrivateAssets="build;buildTransitive;analyzers" />
     <InternalsVisibleTo Include="Raun.Coverage.Test" />
-    <Compile Include="../Raun.Coverage.Instrumentation/ProbeContract.cs" Link="MicrosoftXml/ProbeContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="buildTransitive/Raun.Coverage.targets" Pack="true" PackagePath="buildTransitive/" />
@@ -37,4 +35,3 @@
     </ItemGroup>
   </Target>
 </Project>
-

@@ -11,7 +11,6 @@ export interface ReportModel {
   aborted?: string;
   faults?: string[];
   notRun?: string;
-  statementCoverage?: StatementResource[];
   coverage?: ReportCoverage;
   generatedAtUtc: string;
   summary: ReportSummary;
@@ -23,54 +22,6 @@ export interface ReportSummary {
   failed: number;
   skipped: number;
   totalMs: number;
-}
-
-export interface StatementResource {
-  resource: string;
-  diagnostic: string | null;
-  snapshot: StatementSnapshot | null;
-}
-
-export interface StatementSnapshot {
-  methods: StatementMethod[];
-  hits: StatementHits[];
-  activities: RecordedActivity[];
-  sources: StatementSource[];
-  diagnostics: string[];
-}
-
-export interface StatementMethod {
-  module: string;
-  method: number;
-  assembly: string;
-  spans: StatementSpan[];
-}
-export interface StatementSpan {
-  path: string;
-  line: number;
-  column: number;
-  endLine: number;
-  endColumn: number;
-}
-export interface StatementHits {
-  module: string;
-  method: number;
-  trace: string;
-  span: string;
-  indices: number[];
-}
-export interface RecordedActivity {
-  trace: string;
-  span: string;
-  parent: string;
-  name: string;
-  start: string;
-  durationMs: number;
-}
-export interface StatementSource {
-  module: string;
-  path: string;
-  text: string;
 }
 
 export interface ReportScenario {

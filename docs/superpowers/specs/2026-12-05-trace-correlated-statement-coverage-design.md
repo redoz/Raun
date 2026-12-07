@@ -1,5 +1,7 @@
 # Trace-correlated statement coverage
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 - **Date:** 2026-12-05
 - **Status:** Implemented as an opt-in mode. An SDK 11.0.100 Aspire project-resource run and a browser test verified the accepted and rejected requests against API source and the responsible steps. The owned-container path has a separate CI check. No performance guarantee.
 - **Decision:** Add an opt-in compiler coverage mode for rebuildable C# projects, including first-party services launched by Aspire. Show the responsible tests directly in the report source viewer. This mode requires neither Coverlet nor the Microsoft collector.

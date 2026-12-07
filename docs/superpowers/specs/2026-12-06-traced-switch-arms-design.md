@@ -1,5 +1,7 @@
 # Switch expression arm coverage
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 The [branch probe rewriter](2026-12-06-branch-probe-rewriter-design.md) spec owns the implementation. These probes need `RaunBranchProbes=true`.
 
 For switch expressions returned by methods, lower eligible returns to a switch statement in the trace build's intermediate source. Map each selected return (or throw) to the original arm expression. Pattern matching and guards must still execute in source order, on one evaluation of the governing expression. A guard hit is not evidence that the arm was taken.

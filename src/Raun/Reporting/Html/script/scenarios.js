@@ -156,7 +156,6 @@ function renderScenario(sc,workspace=false){
 function buildScenarioCard(sc,workspace=false){
   const card = el("section", "card s-" + sc.status + (isExpanded(sc) ? "" : " collapsed"));
   card.dataset.scenario = sc.scenarioId;
-  if(!workspace)card.id="scenario-"+sc.scenarioId;
 
   // One compact narrative heading, with status carried by a quiet square mark.
   const head=el("div","card-head");

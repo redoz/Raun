@@ -35,7 +35,7 @@ function buildRunHeader(report){
     coverage.setAttribute("aria-description","Logical "+logical+", total "+overall);
   }
   const times=el("div","summary-times");row.appendChild(times);
-  if(report.coverage || report.statementCoverage)times.appendChild(runCoverageInfo(report.coverage));
+  if(report.coverage)times.appendChild(runCoverageInfo(report.coverage));
   metric("Wall clock",fmtDur(sum.totalMs),"",times).classList.add("summary-time-box");
   const generated=el("button","summary-time-box generated-toggle");generated.type="button";generated.setAttribute("data-generated","true");
   const label=coverageText("span","summary-label","Generated · UTC"), timestamp=el("time","summary-number");

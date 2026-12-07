@@ -1,7 +1,7 @@
 # Releasing Raun
 
 Versions come from git tags via [MinVer](https://github.com/adamralph/minver). There is no version
-number in any file. Five packages ship from one tag, in lockstep: `Raun`, `Raun.Mtp`, `Raun.Coverage.Runtime`,
+number in any file. Four packages ship from one tag, in lockstep: `Raun`, `Raun.Mtp`,
 `Raun.Coverage`, and `Raun.Aspire`. `.github/packages.txt` lists them in dependency order, and the pack script,
 the workflows and the package tests all read that list. `Raun` carries the source generator as an analyzer.
 
@@ -97,7 +97,7 @@ and the TLC version and hash. Move the image with the SDK version in `global.jso
 
 5. The `Release` workflow calls `verify.yml`, the same workflow CI runs. One job there packs the
    packages with a read-only token and no test tools. The other jobs test them: the .NET suites on
-   Linux and Windows, mutation testing, the report's browser tests, trace coverage in the Aspire
+   Linux and Windows, mutation testing, the report's browser tests, coverage of the Aspire
    sample, package consumption and the TLA+ models. The `publish` job is the only one that can write
    or log in to nuget.org. It builds nothing. It downloads the packages, checks them against the
    hashes the pack job reported, publishes them with trusted publishing, and creates the GitHub
@@ -105,7 +105,7 @@ and the TLC version and hash. Move the image with the SDK version in `global.jso
    - In nuget.org, configure a trusted publishing policy for the package owner with GitHub
      repository owner `redoz`, repository `Raun`, and workflow file `release.yml`. Enter the file
      name only. The environment can stay empty; see below for restricting it.
-     Grant the policy permission to publish new packages and new versions of all five package
+     Grant the policy permission to publish new packages and new versions of all four package
      IDs. A `Raun.*` scope does not include the bare `Raun` package.
    - In GitHub Actions, set the repository **variable** `NUGET_USER` to the nuget.org account's
      username, not its email address. No persistent NuGet API key is needed.
@@ -123,10 +123,10 @@ and the TLC version and hash. Move the image with the SDK version in `global.jso
    package, fix the cause and use **Re-run failed jobs** on that same run. The publish job accepts
    a tag that already points at the release commit, pushes the packages nuget.org does not have
    yet, and creates or completes the GitHub release. The job pushes packages in dependency order:
-   `Raun`, `Raun.Mtp`, `Raun.Coverage.Runtime`, `Raun.Coverage`, `Raun.Aspire`. A run that stops part way therefore never
+   `Raun`, `Raun.Mtp`, `Raun.Coverage`, `Raun.Aspire`. A run that stops part way therefore never
    leaves a package whose dependencies are missing. Do not start a new run instead. A new run
    would compute the next version and leave the failed one half published.
-6. Verify on nuget.org that `Raun`, `Raun.Coverage.Runtime`, `Raun.Coverage`, `Raun.Mtp`, and `Raun.Aspire` show the
+6. Verify on nuget.org that `Raun`, `Raun.Coverage`, `Raun.Mtp`, and `Raun.Aspire` show the
    tagged version, the Apache-2.0 license, and the README.
 
 ## Where the packages live

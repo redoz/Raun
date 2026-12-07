@@ -1,5 +1,7 @@
 # Statement capture: one set of records per boundary
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 - **Date:** 2026-12-06
 - **Status:** Implemented.
 - **Extends:** [trace-correlated statement coverage](2026-12-05-trace-correlated-statement-coverage-design.md).

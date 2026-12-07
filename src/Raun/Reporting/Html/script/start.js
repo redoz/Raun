@@ -40,28 +40,11 @@ function renderAll(){
   if(reportApp)return;
   for(const tag of new URLSearchParams(location.search).getAll("tag"))selectedTags.add(tag);
   const views=[{key:"tests",label:"Scenarios",build:()=>buildTestsReport(model,sc=>renderScenario(sc))}];
-  if(model.coverage || model.statementCoverage)views.push({key:"coverage",label:"Coverage",build:()=>{
-    const index=model.statementCoverage && indexStatementCoverage(model.statementCoverage,model.scenarios);
-    if(!model.coverage)return statementSourceReport(index);
-    const report=buildCoverageReport(model.coverage,index);
-    if(index && model.coverage.status!=="available")report.appendChild(statementSourceReport(index));
-    return report;
-  }});
+  if(model.coverage)views.push({key:"coverage",label:"Coverage",build:()=>buildCoverageReport(model.coverage)});
   reportApp=buildReportViews(views,document.getElementById("report-tabs"),key=>{document.body.dataset.reportView=key;},"tests");
   report.replaceChildren(reportApp);
 }
 renderAll();
-
-function followScenarioLink(){
-  const test=model.scenarios.find(sc=>location.hash==="#"+encodeURIComponent("scenario-"+sc.scenarioId));
-  if(!test)return;
-  /** @type {HTMLElement} */(document.querySelector(".statement-popover:popover-open"))?.hidePopover();
-  document.getElementById("report-tab-tests").click();
-  if(!scenarioMatchesTags(test))setSelectedTags([]);
-  const card=setExpanded(test,true);
-  /** @type {HTMLElement} */(card?.querySelector(".card-head"))?.focus({preventScroll:true});
-  card?.scrollIntoView({block:"start"});
-}
 
 function followCoverageLink(){
   const prefix="#coverage/assembly/";
@@ -73,11 +56,8 @@ function followCoverageLink(){
   document.querySelector("#report-view-coverage .coverage-section")?.dispatchEvent(new CustomEvent("coverage-scope",{detail:assembly}));
 }
 
-function followReportLink(){
-  if(location.hash.startsWith("#coverage/"))followCoverageLink();else followScenarioLink();
-}
-window.addEventListener("hashchange",followReportLink);
-if(location.hash)followReportLink();
+window.addEventListener("hashchange",followCoverageLink);
+if(location.hash)followCoverageLink();
 
 // a click outside a matrix clears its selected lane
 document.addEventListener("click",event=>{

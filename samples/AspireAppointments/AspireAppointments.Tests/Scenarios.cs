@@ -45,8 +45,7 @@ public sealed class Scenarios : AppointmentsSuite
             .Note($"The patient role must be rejected; the API returned status {status}.");
     }
 
-    // Both calls depend on the patient, not on each other. Their HTTP server spans share
-    // the scenario trace; only the initiating step distinguishes the two booking paths.
+    // Both calls depend on the patient, not on each other, so they run at the same time.
     [Scenario("the same booking is accepted for an admin and rejected for a patient")]
     public async Task CompareBookingRoles()
     {

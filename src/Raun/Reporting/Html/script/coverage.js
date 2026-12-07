@@ -210,7 +210,7 @@ function buildCoverageScope(node,onSelectBand,band,overview){
   overview.replaceChildren(coverageText("h3","coverage-preview-name",node.level==="method" ? coverageMethodName(node) : node.name),buildCoverageFlow(node.categories,onSelectBand,band));
 }
 
-function buildScopeReview(node,band,statementIndex){
+function buildScopeReview(node,band){
   const files=new Map();
   function collect(scope){
     if(scope.level!=="method"){for(const child of scope.children || [])collect(child);return;}
@@ -228,7 +228,7 @@ function buildScopeReview(node,band,statementIndex){
     const section=el("details","coverage-review-file");section.open=true;
     const header=coverageText("summary","",file.assembly+" · "+file.path.split(/[\\/]/).slice(-2).join("/"));
     header.title=file.path;section.appendChild(header);
-    section.appendChild(buildCoverageSource(fileReviewHunks(file.sources),band,source=>statementLines(statementIndex,file.assembly,source),false,
+    section.appendChild(buildCoverageSource(fileReviewHunks(file.sources),band,
       source=>source.startLine===source.endLine?"Line "+source.startLine:"Lines "+source.startLine+"–"+source.endLine));
     review.appendChild(section);
   }
@@ -243,12 +243,12 @@ function coverageRowTitle(node){
 }
 
 function runCoverageInfo(coverage){
-  const assemblies=new Set((coverage?.types || []).map(type=>type.assembly));
-  const available=coverage?.status==="available";
-  const expandable=available || coverage?.diagnostics?.length>0;
+  const assemblies=new Set((coverage.types || []).map(type=>type.assembly));
+  const available=coverage.status==="available";
+  const expandable=available || coverage.diagnostics?.length>0;
   const summary=el(expandable?"button":"div","summary-time-box coverage-run-info");
   summary.appendChild(coverageText("span","summary-label",available?"Assemblies covered":"Run coverage"));
-  summary.appendChild(coverageText("span","summary-number",available?String(assemblies.size):!coverage?"Statement coverage":coverage.status==="pending"?"Pending":"Unavailable"));
+  summary.appendChild(coverageText("span","summary-number",available?String(assemblies.size):coverage.status==="pending"?"Pending":"Unavailable"));
   if(!expandable)return summary;
   const details=el("div","coverage-collection"), notes=el("div","coverage-notes");
   notes.id="coverage-assembly-list";notes.setAttribute("popover","auto");
@@ -307,7 +307,7 @@ function runCoverageInfo(coverage){
   details.appendChild(notes);return details;
 }
 
-function buildCoverageReport(coverage, statementIndex){
+function buildCoverageReport(coverage){
   if(!coverage)return null;
   const section=el("section","coverage-section");section.setAttribute("aria-label","Branch coverage");
   const types=coverage.types || [];
@@ -339,7 +339,7 @@ function buildCoverageReport(coverage, statementIndex){
   const select=node=>{
     selected=node;
     buildCoverageScope(node,chooseBand,band,overview);
-    pane.replaceChildren(buildScopeReview(node,band,statementIndex));
+    pane.replaceChildren(buildScopeReview(node,band));
     pane.scrollTop=0;
   };
   const chooseBand=next=>{

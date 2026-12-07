@@ -1,5 +1,7 @@
 # Branch probe rewriter
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 - **Date:** 2026-12-06
 - **Status:** Implemented, experimental, off by default.
 - **Owns:** `src/Raun.Coverage.Instrumentation`, the targets in `src/Raun.Coverage.Runtime/buildTransitive`, and the probe contract. The earlier specs for [ternaries](2026-12-06-traced-ternary-arms-design.md), [switch arms](2026-12-06-traced-switch-arms-design.md), [implicit branches](2026-12-06-implicit-branch-evidence-design.md), [null guards](2026-12-06-null-guard-probes-design.md) and [short-circuit operators](2026-12-06-short-circuit-probes-design.md) explain what each probe measures. Where they differ from this one, this one applies.

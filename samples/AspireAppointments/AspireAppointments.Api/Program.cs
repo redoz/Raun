@@ -31,8 +31,6 @@ app.MapGet("/appointments", schedule.List);
 app.MapDelete("/appointments", schedule.Clear);
 app.Run();
 
-// Named handlers enter under the incoming request activity. Compiler probes in an
-// inline lambda can instead capture the enclosing startup method's payload.
 internal sealed class Schedule
 {
     private readonly ConcurrentDictionary<int, Appointment> _appointments = new();
@@ -61,8 +59,8 @@ internal sealed class Schedule
         ? Results.StatusCode(StatusCodes.Status401Unauthorized)
         : Results.Ok(_appointments.Values.OrderBy(a => a.Id).ToArray());
 
-// Admin-only. The suite's "clear the schedule" scenario uses this exclusively: run alongside a
-// booking scenario it would empty the schedule between "admin books" and "patient reads".
+    // Admin-only. The suite's "clear the schedule" scenario uses this exclusively: run alongside a
+    // booking scenario it would empty the schedule between "admin books" and "patient reads".
     public IResult Clear(HttpContext http)
     {
         if (RoleOf(http) is not "admin")

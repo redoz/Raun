@@ -1,5 +1,4 @@
 Raun
 Raun.Mtp
-Raun.Coverage.Runtime
 Raun.Coverage
 Raun.Aspire

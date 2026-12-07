@@ -31,7 +31,6 @@ public sealed class HtmlReportSink : RunEventSink
     private readonly object _gate = new();
     private HtmlReportModel? _model;
     private ReportCoverage? _coverage;
-    private IReadOnlyList<ReportStatementResource>? _statementCoverage;
     private Task _lastWrite = Task.CompletedTask;
 
     public HtmlReportSink(string path, TimeProvider timeProvider) : this(path, timeProvider, false) { }
@@ -121,17 +120,6 @@ public sealed class HtmlReportSink : RunEventSink
         }
     }
 
-    /// <summary>Adds trace-correlated statement hits independently of whole-run branch coverage.</summary>
-    public Task SetStatementCoverageAsync(IReadOnlyList<ReportStatementResource> resources)
-    {
-        ArgumentNullException.ThrowIfNull(resources);
-        lock (_gate)
-        {
-            _statementCoverage = resources;
-            return _model is null ? Task.CompletedTask : QueueWrite(CancellationToken.None);
-        }
-    }
-
     /// <summary>Enriches a completed report when a collector publishes from the controller process.</summary>
     public static async Task EnrichFileAsync(string path, ReportCoverage coverage, CancellationToken cancellationToken = default)
     {
@@ -182,7 +170,7 @@ public sealed class HtmlReportSink : RunEventSink
         var previous = _lastWrite;
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _lastWrite = completion.Task;
-        return WriteAsync(previous, completion, _model! with { Coverage = _coverage, StatementCoverage = _statementCoverage }, cancellationToken);
+        return WriteAsync(previous, completion, _model! with { Coverage = _coverage }, cancellationToken);
     }
 
     private async Task WriteAsync(Task previous, TaskCompletionSource completion, HtmlReportModel model, CancellationToken cancellationToken)

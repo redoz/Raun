@@ -81,25 +81,6 @@ public sealed class CoverageEnrichmentTests : IDisposable
     }
 
     [Fact]
-    public async Task Statement_coverage_keeps_the_json_the_report_reads()
-    {
-        var path = Path.Combine(_directory, "report.html");
-        var sink = new HtmlReportSink(path, TimeProvider.System);
-        await sink.PublishAsync(new RunStarted(0));
-        await sink.PublishAsync(new RunFinished());
-        await sink.SetStatementCoverageAsync([
-            new ReportStatementResource("api", new ReportStatementSnapshot(
-                [new(Guid.Empty, 3, "Api", [new("a.cs", 1, 2, 3, 4)])],
-                [new(Guid.Empty, 3, "trace", "span", [0, 2])],
-                [new("trace", "span", "parent", "GET /", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), 1.5)],
-                [new(Guid.Empty, "a.cs", "text")], ["note"]), null),
-            new ReportStatementResource("worker", null, "missing")]);
-        Assert.Contains("""
-            "statementCoverage":[{"resource":"api","snapshot":{"methods":[{"module":"00000000-0000-0000-0000-000000000000","method":3,"assembly":"Api","spans":[{"path":"a.cs","line":1,"column":2,"endLine":3,"endColumn":4}]}],"hits":[{"module":"00000000-0000-0000-0000-000000000000","method":3,"trace":"trace","span":"span","indices":[0,2]}],"activities":[{"trace":"trace","span":"span","parent":"parent","name":"GET /","start":"2026-01-02T03:04:05Z","durationMs":1.5}],"sources":[{"module":"00000000-0000-0000-0000-000000000000","path":"a.cs","text":"text"}],"diagnostics":["note"]},"diagnostic":null},{"resource":"worker","snapshot":null,"diagnostic":"missing"}]
-            """, await File.ReadAllTextAsync(path), StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task Concurrent_updates_write_complete_documents()
     {
         var path = Path.Combine(_directory, "report.html");

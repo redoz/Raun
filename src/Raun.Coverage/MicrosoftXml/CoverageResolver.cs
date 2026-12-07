@@ -1,9 +1,5 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Raun.Coverage.Instrumentation;
 using Raun.Coverage.Inventory;
 
 namespace Raun.Coverage.MicrosoftXml;
@@ -12,11 +8,12 @@ internal static class CoverageResolver
 {
     public static EvidenceStatus Resolve(InventoryBranch branch, CoverageEvidence evidence)
     {
+        if (branch.Measurement == MeasurementKind.Helper) { return EvidenceStatus.Unmeasurable; }
         var modules = evidence.ModulesFor(branch);
         var ranges = evidence.VerifiedRanges(branch);
         if (ranges.Length == 0)
         {
-            return branch.Measurement == MeasurementKind.Helper ? EvidenceStatus.Unmeasurable : EvidenceStatus.Unknown;
+            return EvidenceStatus.Unknown;
         }
         var pathHits = Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(branch, modules, evidence);
         if (pathHits.Length > 1 && branch.Measurement is MeasurementKind.Decision or MeasurementKind.Expression or MeasurementKind.Guard)
@@ -28,30 +25,12 @@ internal static class CoverageResolver
         {
             // A containing statement (or a line count) does not identify a selected arm.
             // Require distinct, exact, checksum-verified sequence points for every arm.
-            var measured = selection.Arms.Select(arm => ExactArmHit(arm.Expression, ranges)).ToArray();
+            var measured = selection.Arms.Select(arm => ExactHit(arm.Expression.GetLocation().GetLineSpan(), ranges)).ToArray();
             if (measured.Length > 0 && measured.All(hit => hit.HasValue))
             {
                 return measured.All(hit => hit == true) ? EvidenceStatus.Complete
                     : measured.Any(hit => hit == true) ? EvidenceStatus.Incomplete : EvidenceStatus.NotReached;
             }
-        }
-        if (!modules.Any(module => module.IsCoverlet))
-        {
-            var edges = branch.Descriptor.Form is BranchForm.If or BranchForm.ShortCircuit or BranchForm.Helper
-                ? evidence.VerifiedRanges(branch, ProbeContract.EdgeDocumentSuffix) : [];
-            if (branch.Syntax is not IfStatementSyntax { Else: not null } && MeasuredPaths(branch, ranges, edges) is { } pair)
-            {
-                if (branch.Measurement == MeasurementKind.Guard)
-                {
-                    return pair.First ? EvidenceStatus.Exercised : pair.Second ? EvidenceStatus.Untriggered : EvidenceStatus.NotReached;
-                }
-                return PairStatus(pair.First, pair.Second);
-            }
-        }
-        if (branch.Measurement == MeasurementKind.Helper) { return EvidenceStatus.Unmeasurable; }
-        if (!modules.Any(module => module.IsCoverlet) && TernaryOperands(branch, ranges) is { BypassExcluded: true })
-        {
-            return EvidenceStatus.Incomplete;
         }
         var hits = branch.Outcomes.Select(outcome => Match(outcome, branch, ranges)).ToArray();
         if (branch.Measurement == MeasurementKind.Decision && branch.Syntax is IfStatementSyntax conditional
@@ -98,71 +77,16 @@ internal static class CoverageResolver
             : hits.All(hit => hit == CoverageHit.No) ? EvidenceStatus.NotReached : EvidenceStatus.Incomplete;
     }
 
-    // Taking the true arm of A && B (or the false arm of A || B) requires evaluating B.
-    // Taking the opposite arm alone says nothing about B. Only an explicit miss on that
-    // opposite arm rules out bypassing B; absence of a sequence point is not a miss.
-    internal static (ExpressionSyntax Left, ExpressionSyntax? Right, bool BypassExcluded)? TernaryOperands(InventoryBranch branch, CoverageRange[] ranges)
+    /// <summary>Whether each side of a condition ran.</summary>
+    internal readonly record struct PathPair(bool First, bool Second)
     {
-        if (branch.Syntax is not BinaryExpressionSyntax binary ||
-            !(binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression) || binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression))) { return null; }
-        SyntaxNode condition = binary;
-        while (condition.Parent is ParenthesizedExpressionSyntax parent) { condition = parent; }
-        if (condition.Parent is not ConditionalExpressionSyntax ternary || ternary.Condition != condition ||
-            branch.SemanticModel.GetOperation(binary) is not Microsoft.CodeAnalysis.Operations.IBinaryOperation
-                { OperatorMethod: null, LeftOperand.Type.SpecialType: SpecialType.System_Boolean, RightOperand.Type.SpecialType: SpecialType.System_Boolean }) { return null; }
-        var yes = ExactArmHit(ternary.WhenTrue, ranges);
-        var no = ExactArmHit(ternary.WhenFalse, ranges);
-        if (yes != true && no != true) { return null; }
-        var (required, other) = binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression) ? (yes, no) : (no, yes);
-        return (binary.Left, required == true ? binary.Right : null, required == true && other == false);
+        public string? Reason => First == Second ? null : First ? "condition-true" : "condition-false";
     }
 
-    internal static bool? ExactArmHit(ExpressionSyntax arm, CoverageRange[] ranges)
-    {
-        // Entering a nested conditional starts by evaluating its condition.
-        var span = (arm switch { ConditionalExpressionSyntax nested => nested.Condition, SwitchExpressionSyntax selection => selection.GoverningExpression, _ => arm }).GetLocation().GetLineSpan();
-        return ExactHit(span, ranges);
-    }
-
-    internal readonly record struct PathPair(bool First, bool Second, string FirstOnly, string SecondOnly)
-    {
-        public string? Reason => First == Second ? null : First ? FirstOnly : SecondOnly;
-    }
-
-    internal static PathPair? MeasuredPaths(InventoryBranch branch, CoverageRange[] ranges, CoverageRange[] edges)
-    {
-        return branch.Syntax switch
-        {
-            IfStatementSyntax { Else: null } decision => Edge(decision.IfKeyword, "condition-true", "condition-false"),
-            IfStatementSyntax when branch.Measurement == MeasurementKind.Decision && branch.Outcomes is [{ } yes, { } no] =>
-                Pair(ExactHit(yes, ranges), ExactHit(no, ranges), "condition-true", "condition-false"),
-            ConditionalExpressionSyntax ternary => Pair(ExactArmHit(ternary.WhenTrue, ranges), ExactArmHit(ternary.WhenFalse, ranges), "condition-true", "condition-false"),
-            BinaryExpressionSyntax binary when binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) =>
-                Pair(ExactHit(binary.OperatorToken.GetLocation().GetLineSpan(), ranges), ExactArmHit(binary.Right, ranges), "value-present", "fallback-used"),
-            BinaryExpressionSyntax binary when branch.Descriptor.Form == BranchForm.ShortCircuit => Edge(binary.OperatorToken, "rhs-entered", "rhs-bypassed"),
-            InvocationExpressionSyntax call when branch.Measurement == MeasurementKind.Helper => Edge(HelperToken(call), "helper-threw", "helper-returned"),
-            _ => null,
-        };
-
-        PathPair? Edge(SyntaxToken token, string firstOnly, string secondOnly) => EdgePair(token, edges) is { } pair
-            ? new(pair.Entered, pair.Bypassed, firstOnly, secondOnly) : null;
-        static PathPair? Pair(bool? first, bool? second, string firstOnly, string secondOnly) =>
-            first.HasValue && second.HasValue ? new(first.Value, second.Value, firstOnly, secondOnly) : null;
-    }
-
-    private static SyntaxToken HelperToken(InvocationExpressionSyntax call) =>
-        (call.Expression is MemberAccessExpressionSyntax access ? access.Name : call.Expression) is SimpleNameSyntax name ? name.Identifier : default;
-
-    private static (bool Entered, bool Bypassed)? EdgePair(SyntaxToken token, CoverageRange[] edges)
-    {
-        var span = token.GetLocation().GetLineSpan();
-        var entered = ExactHit(new(span.Path, ProbeContract.Edge(span.StartLinePosition, 0)), edges);
-        var bypassed = ExactHit(new(span.Path, ProbeContract.Edge(span.StartLinePosition, 1)), edges);
-        return entered.HasValue && bypassed.HasValue ? (entered.Value, bypassed.Value) : null;
-    }
-
-    private static EvidenceStatus PairStatus(bool left, bool right) => left && right ? EvidenceStatus.Complete
-        : left || right ? EvidenceStatus.Incomplete : EvidenceStatus.NotReached;
+    /// <summary>The two sides of an if that has a separately measured statement on each. The compiler gives no other decision that.</summary>
+    internal static PathPair? MeasuredPaths(InventoryBranch branch, CoverageRange[] ranges)
+        => branch.Syntax is IfStatementSyntax && branch.Measurement == MeasurementKind.Decision && branch.Outcomes is [{ } yes, { } no]
+            && ExactHit(yes, ranges) is { } first && ExactHit(no, ranges) is { } second ? new(first, second) : null;
 
     internal static bool? ExactHit(FileLinePositionSpan span, CoverageRange[] ranges)
     {

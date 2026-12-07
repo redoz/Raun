@@ -1,5 +1,7 @@
 # Direct short-circuit evidence
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 The [branch probe rewriter](2026-12-06-branch-probe-rewriter-design.md) spec owns the implementation. These probes need `RaunBranchProbes=true`.
 
 In trace builds, measure the decision made after the left operand of a built-in boolean `&&` or `||` returns. Record the enter-right or bypass-right edge before evaluating the right operand. If the left operand throws, neither edge is taken. Do not infer this decision from the final boolean result.

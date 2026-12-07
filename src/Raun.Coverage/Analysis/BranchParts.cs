@@ -29,7 +29,7 @@ internal static class BranchParts
             case SwitchExpressionSyntax selection:
                 foreach (var arm in selection.Arms)
                 {
-                    AddPath("Switch arm", arm.SpanStart, arm.Span.End, CoverageResolver.ExactArmHit(arm.Expression, evidence));
+                    AddPath("Switch arm", arm.SpanStart, arm.Span.End, CoverageResolver.ExactHit(arm.Expression.GetLocation().GetLineSpan(), evidence));
                 }
                 break;
             case SwitchStatementSyntax selection:

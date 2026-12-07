@@ -118,26 +118,13 @@ interface ReportView {
  * this against the script; a test that calls a function it no longer has fails at the call.
  */
 interface CoverageViewScript {
-  statementScenario(owner: {
-    test: { scenarioId: string; steps: StatementStep[]; status: string };
-    name: string;
-    steps: Set<StatementStep>;
-  }): FakeElement;
-  statementCount: (statement: { minimum: number } | null, hits: string[], count: number | null) => string;
-  statementHeading(
-    statement: { tests: never[]; unattributed: boolean; partial: boolean },
-    hits: string[],
-    part: null,
-  ): string;
+  executionCount(hits: string[], count: number | null): string;
+  executionHeading(hits: string[]): string;
   coverageSegments: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageSegment[];
   coverageLabels: (counts: ReportCoverageCounts | OldFormatCounts) => CoverageLabel[];
   coverageHierarchy(types: readonly ReportCoverageType[]): HierarchyNode;
   coverageFlow(categories: readonly ReportCoverageCategory[]): { nodes: FlowNode[]; links: FlowLink[] };
-  buildCoverageSource(
-    sources: readonly AnySource[],
-    selection: BandSelection | null,
-    statements?: () => Map<number, { start: number; end: number; title: string; hit: boolean }[]>,
-  ): FakeElement;
+  buildCoverageSource(sources: readonly AnySource[], selection: BandSelection | null): FakeElement;
   buildCoverageReport(coverage: AnyCoverage): FakeElement;
   buildRunHeader(run: RunHeaderModel): FakeElement;
   buildReportViews(
@@ -165,21 +152,17 @@ const { coverageSegments, coverageLabels } = reportScript;
 const { COVERAGE_OUTCOMES, COVERAGE_REASONS } = reportScript.exposed;
 
 test('execution frequency distinguishes counters, hit flags and unmeasured paths', () => {
-  const count = reportScript.statementCount;
-  assert.equal(count({ minimum: 2 }, ['executed'], 9), '9 executions');
-  assert.equal(count({ minimum: 2 }, ['executed'], null), 'At least 2 executions');
-  assert.equal(count(null, ['executed'], null), 'At least 1 execution');
-  assert.equal(count(null, ['missed'], null), '0 executions');
-  assert.equal(count(null, ['partial'], null), 'Count not measured');
+  assert.equal(reportScript.executionCount(['executed'], 9), '9 executions');
+  assert.equal(reportScript.executionCount(['executed'], null), 'At least 1 execution');
+  assert.equal(reportScript.executionCount(['missed'], null), '0 executions');
+  assert.equal(reportScript.executionCount(['partial'], null), 'Count not measured');
 });
 
-test('aggregate execution remains visible without scenario attribution', () => {
-  const statement = { tests: [], unattributed: false, partial: false };
-  const heading = (hits: string[]) => reportScript.statementHeading(statement, hits, null);
-  assert.match(heading(['executed']), /^Executed/);
-  assert.match(heading(['partial']), /^Partly executed range/);
-  assert.equal(heading([]), 'No scenario attribution');
-  assert.equal(heading(['missed']), 'No recorded hits');
+test('the details of a range open with whether it ran', () => {
+  assert.equal(reportScript.executionHeading(['executed']), 'Executed');
+  assert.equal(reportScript.executionHeading(['partial']), 'Partly executed range');
+  assert.equal(reportScript.executionHeading(['missed']), 'Not executed');
+  assert.equal(reportScript.executionHeading([]), 'Not measured');
 });
 
 test('gutter distinguishes mixed, executed, missed and unmeasured lines', () => {
@@ -255,60 +238,7 @@ test('shared branch explanations do not repeat on a source line', () => {
   assert.equal(line.title.split('Several branches').length, 2);
 });
 
-test('statement attribution follows columns within a classified excerpt', () => {
-  const fixture = source({
-    path: 'Api.cs',
-    startLine: 8,
-    text: 'first(); second();',
-    branches: [branch({ start: 0, length: 7, outcome: 'covered', category: LOGIC })],
-  });
-  const statements = new Map([
-    [
-      7,
-      [
-        { start: 0, end: 8, title: 'Hit by:\nAdmin', hit: true },
-        { start: 9, end: 18, title: 'Hit by:\nPatient', hit: true },
-      ],
-    ],
-  ]);
-  const nodes = descendantsOf(reportScript.buildCoverageSource([fixture], null, () => statements));
-  const label = (text: string) =>
-    required(
-      nodes.find((n) => n.textContent === text),
-      text,
-    ).getAttribute('aria-label') ?? '';
-  assert.match(label('first()'), /Admin/);
-  assert.doesNotMatch(label('first()'), /Patient/);
-  assert.match(label('second();'), /Patient/);
-  assert.ok(firstWithClass(nodes, 'coverage-branch-match'));
-});
-
 const OUTCOME_KEYS = ['covered', 'partial', 'uncovered', 'unknown'];
-
-type StatementStep = Pick<ReportScenario['steps'][number], 'displayName' | 'status' | 'isValueMerge'>;
-
-test('statement scenario shows status and groups omitted visible steps', () => {
-  const steps = ['Setup', 'Read', 'Read', 'internal', 'Wait', 'Write', 'Teardown'].map((displayName, i) => ({
-    displayName,
-    status: i === 5 ? 'failed' : 'passed',
-    isValueMerge: i === 3,
-  }));
-  const row = reportScript.statementScenario({
-    test: { scenarioId: 's', steps, status: 'failed' },
-    name: 'Booking',
-    steps: new Set([steps[2], steps[5]]),
-  });
-  const nodes = descendantsOf(row);
-  assert.deepEqual(
-    withClass(nodes, 'statement-gap').map((n) => n.textContent),
-    ['2 steps omitted', '1 step omitted', '1 step omitted'],
-  );
-  assert.deepEqual(
-    nodes.filter((n) => n.classList.contains('scenario-status')).map((n) => n.getAttribute('aria-label')),
-    ['failed', 'passed', 'failed'],
-  );
-  assert.equal(nodes.filter((n) => n.textContent === 'Read').length, 1);
-});
 
 // Branch categories, as the report numbers them.
 const ARGUMENT_CHECKS = BranchCategory.ArgumentCheck;
@@ -527,17 +457,11 @@ test('the four coverage outcomes are one shared, ordered vocabulary with an expl
     'condition-false',
     'condition-true',
     'expression',
-    'fallback-used',
     'filter',
-    'helper-returned',
-    'helper-threw',
     'library',
-    'rhs-bypassed',
-    'rhs-entered',
     'shared-range',
     'unresolved',
     'untriggered',
-    'value-present',
   ]);
   assert.equal(
     COVERAGE_REASONS.filter,

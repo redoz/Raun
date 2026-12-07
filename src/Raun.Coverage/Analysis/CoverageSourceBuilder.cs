@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Raun.Coverage.Instrumentation;
 using Raun.Coverage.Inventory;
 using Raun.Coverage.MicrosoftXml;
 using Raun.Reporting.Coverage;
@@ -29,37 +28,13 @@ internal static class CoverageSourceBuilder
                     ? item with { Hit = CoverageHit.Partial } : item).ToArray();
                 evidence = [.. evidence, .. Raun.Coverage.Coverlet.CoverletConditionalExecution.Build(group.Select(fact => fact.Branch), collected)];
             }
-            else if (collected is not null && evidence.Length > 0)
+            else
             {
-                var operands = new List<CoverageRange>();
-                var edges = collected.MergedRanges(group.First().Branch, ProbeContract.EdgeDocumentSuffix);
                 foreach (var fact in group)
                 {
-                    var paths = CoverageResolver.MeasuredPaths(fact.Branch, evidence, edges);
-                    if (paths is { } measured) { measuredPairs.Add(fact.Branch.Syntax, measured); }
-                    if (paths?.Reason is { } reason && fact.Status == EvidenceStatus.Incomplete)
-                    {
-                        measuredReasons.Add(fact.Branch.Syntax, reason);
-                    }
-                    if (fact.Branch.Descriptor.Form == BranchForm.ShortCircuit && fact.Branch.Syntax is BinaryExpressionSyntax binary
-                        && paths is { } pair)
-                    {
-                        if (pair.First || pair.Second) { AddOperand(binary.Left); }
-                        AddOperand(binary.Right, pair.First ? CoverageHit.Yes : CoverageHit.No);
-                        continue;
-                    }
-                    if (CoverageResolver.TernaryOperands(fact.Branch, evidence) is not { } reached) { continue; }
-                    AddOperand(reached.Left);
-                    if (reached.Right is not null) { AddOperand(reached.Right); }
-                }
-                evidence = [.. evidence, .. operands];
-
-                void AddOperand(ExpressionSyntax operand, CoverageHit hit = CoverageHit.Yes)
-                {
-                    // Entering an operand doesn't establish that a nested conditional or deferred body ran.
-                    if (!ProbeContract.RunsAsAWhole(operand)) { return; }
-                    var span = operand.GetLocation().GetLineSpan();
-                    operands.Add(new(evidence[0].Source, span.StartLinePosition, span.EndLinePosition, hit));
+                    if (CoverageResolver.MeasuredPaths(fact.Branch, evidence) is not { } measured) { continue; }
+                    measuredPairs.Add(fact.Branch.Syntax, measured);
+                    if (measured.Reason is { } reason && fact.Status == EvidenceStatus.Incomplete) { measuredReasons.Add(fact.Branch.Syntax, reason); }
                 }
             }
             var ranges = group.Select(fact =>

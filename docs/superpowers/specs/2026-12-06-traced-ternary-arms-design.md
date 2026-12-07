@@ -1,5 +1,7 @@
 # Traced ternary returns
 
+> **Withdrawn 2026-12-07.** See [why](2026-12-07-withdraw-trace-coverage-design.md).
+
 The [branch probe rewriter](2026-12-06-branch-probe-rewriter-design.md) spec owns the implementation. These probes need `RaunBranchProbes=true`.
 
 In a `TestCoverage` build, lower eligible expression-bodied method returns into `if`/`else` returns in an intermediate source copy. Let Roslyn instrument the condition and each selected return as separate statements; map their locations to the original expressions. This reuses the bounded, activity-specific compiler payload and the existing checkpoint protocol. No instrumentation belongs in application source.
