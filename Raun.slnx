@@ -9,6 +9,8 @@
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Raun.Test/Raun.Test.csproj" />
+    <Project Path="test/Fixtures/CoverageShapes/Optimized/CoverageShapes.Optimized.csproj" />
+    <Project Path="test/Fixtures/CoverageShapes/Unoptimized/CoverageShapes.Unoptimized.csproj" />
     <Project Path="test/Fixtures/TimeoutHost/TimeoutHost.csproj" />
     <Project Path="test/Fixtures/RunFailureHost/RunFailureHost.csproj" />
     <Project Path="test/Raun.CodeFixes.Test/Raun.CodeFixes.Test.csproj" />

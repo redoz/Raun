@@ -73,6 +73,11 @@ public static class ClassifiedCoverageAnalyzer
             }
             var matchingModules = observations.Modules.Where(module => CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName)
                 && ModuleIdentity.Matches(project.OutputPath, module)).ToArray();
+            if (matchingModules.Length > 0 && !matchingModules[0].IsCoverlet)
+            {
+                var methods = CoverletPdbMapper.ReadMethods(project.OutputPath);
+                matchingModules = [.. matchingModules.Select(module => module with { Methods = methods })];
+            }
             var evidence = new CoverageEvidence(matchingModules);
             if (matchingModules.Length == 0 && Observed(project))
             {

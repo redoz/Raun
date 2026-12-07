@@ -14,6 +14,8 @@
     <PackageReference Include="xunit.v3.mtp-v2" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="../../src/Raun.Coverage/Raun.Coverage.csproj" />
+    <ProjectReference Include="../Fixtures/CoverageShapes/Optimized/CoverageShapes.Optimized.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../Fixtures/CoverageShapes/Unoptimized/CoverageShapes.Unoptimized.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup><Compile Remove="Fixtures/**/*.cs" /></ItemGroup>
 </Project>

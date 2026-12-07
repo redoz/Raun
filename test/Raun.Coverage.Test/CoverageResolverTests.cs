@@ -40,14 +40,14 @@ public sealed class CoverageResolverTests
     }
 
     [Fact]
-    public void Mixed_initializer_and_missed_lambda_do_not_decide_ternary_outcomes()
+    public void A_partly_executed_ternary_is_partial_without_saying_which_arm_ran()
     {
         var branch = Decision("class C { object M(bool b) => b ? null : new System.Func<int>(() => 42); }");
         var conditional = (Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax)branch.Syntax;
         var callback = Assert.Single(conditional.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax>());
         var observations = Read(Xml(branch, (conditional.GetLocation().GetLineSpan(), "partial"), (callback.Body.GetLocation().GetLineSpan(), "no")));
         var status = Evidence.Resolve(branch, observations);
-        Assert.Equal("unknown", CoverageOutcome.Of(status).Outcome);
+        Assert.Equal("partial", CoverageOutcome.Of(status).Outcome);
         var source = Assert.Single(Evidence.Sources([(branch, BranchCategory.Logic, status)], observations));
         var part = Assert.Single(source.Branches).Parts.Single(p => p.Label == "False arm");
         Assert.Equal("Not measured", part.Judgment);

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>CoverageShapes.Optimized</AssemblyName>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <Import Project="../CoverageShapes.props" />
+</Project>

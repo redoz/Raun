@@ -1,0 +1,27 @@
+<Project>
+  <!-- One set of shapes, compiled unoptimized and optimized whatever the configuration: the compiler gives them different
+       IL, and what a collector's numbers prove depends on it. CoverageShapeTests starts both. `dotnet test` must not. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <DebugType>portable</DebugType>
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The shapes are written to be compiled, not to be good code. -->
+    <Nullable>disable</Nullable>
+    <WarningLevel>0</WarningLevel>
+    <RunAnalyzers>false</RunAnalyzers>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" />
+    <None Include="$(MSBuildThisFileDirectory)testconfig.json" TargetPath="$(AssemblyName).testconfig.json" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../../src/Raun.Mtp/Raun.Mtp.csproj" />
+  </ItemGroup>
+</Project>

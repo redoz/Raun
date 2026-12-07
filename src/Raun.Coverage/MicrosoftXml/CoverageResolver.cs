@@ -54,13 +54,17 @@ internal static class CoverageResolver
         }
         if (branch.Measurement is MeasurementKind.Expression or MeasurementKind.Filter)
         {
+            Match(branch.Outcomes[0], branch, ranges, out var measured);
             return hits[0] switch
             {
-                CoverageHit.Yes => branch.Measurement == MeasurementKind.Filter ? EvidenceStatus.Evaluated : EvidenceStatus.Reached,
+                CoverageHit.Yes when branch.Measurement == MeasurementKind.Filter => EvidenceStatus.Evaluated,
+                CoverageHit.Yes => !evidence.IsCoverlet && SingleDecision.ProvesBothPaths(branch, measured!, evidence) ? EvidenceStatus.Complete : EvidenceStatus.Reached,
                 // Coverlet marks every sequence point of an executed multi-point line partial: the line ran, but not
                 // necessarily this range, so nothing about this branch's paths is known.
                 CoverageHit.Partial when modules.Any(module => module.IsCoverlet) => EvidenceStatus.Unknown,
-                CoverageHit.Partial when branch.Syntax is ConditionalExpressionSyntax => EvidenceStatus.Unknown,
+                CoverageHit.Partial when branch.Syntax is ConditionalExpressionSyntax =>
+                    SingleDecision.OwnsMissedBlock(branch, measured!, evidence) ? EvidenceStatus.Partial
+                        : SharesRange(branch, ranges) ? EvidenceStatus.SharedRange : EvidenceStatus.Unknown,
                 CoverageHit.Partial => SharesRange(branch, ranges) ? EvidenceStatus.SharedRange : EvidenceStatus.Partial,
                 _ => EvidenceStatus.NotReached,
             };

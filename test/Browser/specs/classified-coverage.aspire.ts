@@ -26,6 +26,12 @@ test('a check in the API is covered when both outcomes ran and partly covered wh
   ]);
 });
 
+test('a conditional expression in the API is partly covered when one arm never ran', ({ sample }) => {
+  // Nobody lists the schedule without a role. Get makes two decisions in one statement, which cannot be told apart.
+  expect(apiBranches(sample, 'List').map((branch) => branch.outcome)).toEqual(['partial']);
+  expect(apiBranches(sample, 'Get').map((branch) => branch.reason)).toEqual(['shared-range', 'shared-range']);
+});
+
 test('the assembly picker opens the file review of the API', async ({ page, openReport }) => {
   await openReport();
   const assemblies = page.locator('.coverage-collection');

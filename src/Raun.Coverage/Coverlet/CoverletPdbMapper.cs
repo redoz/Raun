@@ -10,6 +10,13 @@ namespace Raun.Coverage.Coverlet;
 internal static class CoverletPdbMapper
 {
     public static CoverageModule Map(CoverageModule module, string outputPath)
+        => Read(outputPath, (reader, pe) => Map(module, reader, pe)) ?? module;
+
+    /// <summary>The compiled methods with their source positions, or none without a matching portable PDB.</summary>
+    public static IReadOnlyList<CoverageMethod> ReadMethods(string outputPath)
+        => Read(outputPath, (reader, pe) => CoverletIlReader.Read(pe, reader, Sources(reader))) ?? [];
+
+    private static T? Read<T>(string outputPath, Func<MetadataReader, PEReader, T> read) where T : class
     {
         try
         {
@@ -20,7 +27,7 @@ internal static class CoverletPdbMapper
                 if (entry.Type == DebugDirectoryEntryType.EmbeddedPortablePdb)
                 {
                     using var embedded = pe.ReadEmbeddedPortablePdbDebugDirectoryData(entry);
-                    return Map(module, embedded.GetMetadataReader(), pe);
+                    return read(embedded.GetMetadataReader(), pe);
                 }
                 if (entry.Type != DebugDirectoryEntryType.CodeView) { continue; }
                 var pdbPath = Path.ChangeExtension(outputPath, ".pdb");
@@ -28,16 +35,16 @@ internal static class CoverletPdbMapper
                 using var stream = File.OpenRead(pdbPath);
                 using var provider = MetadataReaderProvider.FromPortablePdbStream(stream);
                 var reader = provider.GetMetadataReader();
-                if (reader.DebugMetadataHeader is not { } header) { return module; }
+                if (reader.DebugMetadataHeader is not { } header) { return null; }
                 var id = new BlobContentId(header.Id);
                 var view = pe.ReadCodeViewDebugDirectoryData(entry);
-                if (id.Guid != view.Guid || id.Stamp != entry.Stamp) { return module; }
-                return Map(module, reader, pe);
+                if (id.Guid != view.Guid || id.Stamp != entry.Stamp) { return null; }
+                return read(reader, pe);
             }
         }
         catch (IOException) { }
         catch (BadImageFormatException) { }
-        return module;
+        return null;
     }
 
     private static CoverageModule Map(CoverageModule module, MetadataReader reader, PEReader pe)
@@ -48,14 +55,7 @@ internal static class CoverletPdbMapper
             if (!normalized.TryGetValue(path, out var full)) { normalized.Add(path, full = CoverageEvidence.NormalizePath(path)); }
             return full;
         }
-        var sources = reader.Documents.ToDictionary(handle => handle, handle =>
-        {
-            var document = reader.GetDocument(handle);
-            var algorithm = reader.GetGuid(document.HashAlgorithm);
-            var name = algorithm == new Guid("8829d00f-11b8-4213-878b-770e8597ac16") ? "SHA256"
-                : algorithm == new Guid("ff1816ec-aa5e-4d10-87f7-6f4963833460") ? "SHA1" : "";
-            return new CoverageSource(reader.GetString(document.Name), name, Convert.ToHexString(reader.GetBlobBytes(document.Hash)));
-        });
+        var sources = Sources(reader);
         var points = reader.MethodDebugInformation.SelectMany(handle => reader.GetMethodDebugInformation(handle).GetSequencePoints())
             .Where(point => !point.IsHidden && sources.ContainsKey(point.Document))
             .Select(point => (Source: sources[point.Document], point.StartLine, point.StartColumn, point.EndLine, point.EndColumn))
@@ -77,4 +77,13 @@ internal static class CoverletPdbMapper
         }
         return module with { Id = Convert.ToHexString(reader.DebugMetadataHeader!.Id.AsSpan()), Ranges = ranges, Methods = CoverletIlReader.Read(pe, reader, sources) };
     }
+
+    private static Dictionary<DocumentHandle, CoverageSource> Sources(MetadataReader reader) => reader.Documents.ToDictionary(handle => handle, handle =>
+    {
+        var document = reader.GetDocument(handle);
+        var algorithm = reader.GetGuid(document.HashAlgorithm);
+        var name = algorithm == new Guid("8829d00f-11b8-4213-878b-770e8597ac16") ? "SHA256"
+            : algorithm == new Guid("ff1816ec-aa5e-4d10-87f7-6f4963833460") ? "SHA1" : "";
+        return new CoverageSource(reader.GetString(document.Name), name, Convert.ToHexString(reader.GetBlobBytes(document.Hash)));
+    });
 }

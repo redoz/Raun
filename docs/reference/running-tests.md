@@ -162,7 +162,7 @@ Coverlet or Microsoft Code Coverage records which code ran.
 Raun.Coverage maps those execution hits to source branches and classifies their purpose.
 The report shows coverage for logical branches and for all branches.
 
-Every branch has one outcome: covered, partly covered, not covered, or can't tell. With Microsoft coverage XML, an argument check counts as covered once a test triggers it. With Coverlet, it needs both the passing and the rejecting path. Microsoft coverage XML can show whether expressions such as `??` and `?:` ran, but not which path they took.
+Every branch has one outcome: covered, partly covered, not covered, or can't tell. With Microsoft coverage XML, an argument check counts as covered once a test triggers it. With Coverlet, it needs both the passing and the rejecting path. Microsoft coverage XML can show that both paths of `?:`, `&&`, `||` or `?.` ran, or that one did not, when the expression is the only decision in its statement. Several decisions in one statement, an `await` in it, and a `??` whose fallback ran are "can't tell".
 
 Classified coverage is optional. Add a `Raun.Coverage` package reference alongside a compatible collector.
 `Raun.Mtp` and `Raun.Aspire` do not depend on coverage or its Roslyn and MSBuild analysis assets.
