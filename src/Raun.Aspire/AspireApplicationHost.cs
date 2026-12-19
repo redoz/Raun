@@ -28,6 +28,7 @@ internal sealed class AspireApplicationHost(
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _gate = new();
     private Task _start = Task.CompletedTask;
+    private Task _disposal = Task.CompletedTask;
     private IAspireApplication? _application;
 
     public DistributedApplication? Application => Volatile.Read(ref _application)?.Application;
@@ -86,6 +87,7 @@ internal sealed class AspireApplicationHost(
         await DisposePreviousAsync(ctx).ConfigureAwait(false);
 
         using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(ctx.CancellationToken, _stopping.Token);
+        cancelled.Token.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancelled.Token);
         timeout.CancelAfter(options.StartupTimeout);
 
@@ -139,17 +141,15 @@ internal sealed class AspireApplicationHost(
     /// retry must not run a second copy next to it.</summary>
     private async Task DisposePreviousAsync(ScenarioContext ctx)
     {
-        if (Interlocked.Exchange(ref _application, null) is not { } previous)
-        {
-            return;
-        }
+        var disposal = DisposeApplicationAsync();
+        if (disposal.IsCompletedSuccessfully) return;
 
         ctx.Log("disposing the application from the failed earlier start");
         try
         {
-            await Task.Run(() => previous.DisposeAsync().AsTask()).WaitAsync(options.ShutdownTimeout, ctx.CancellationToken).ConfigureAwait(false);
+            await disposal.WaitAsync(options.ShutdownTimeout, ctx.CancellationToken).ConfigureAwait(false);
         }
-        catch (TimeoutException error)
+        catch (TimeoutException error) when (!disposal.IsCompleted)
         {
             throw new TimeoutException(
                 $"The application from the failed earlier start did not stop within the {options.ShutdownTimeout} ShutdownTimeout.", error);
@@ -211,11 +211,17 @@ internal sealed class AspireApplicationHost(
         }
     }
 
-    private async Task DisposeApplicationAsync()
+    // A caller can stop waiting, but the next retry and final shutdown must
+    // still observe this exact task, including any late disposal failure.
+    private Task DisposeApplicationAsync()
     {
-        if (Interlocked.Exchange(ref _application, null) is { } application)
+        lock (_gate)
         {
-            await application.DisposeAsync().ConfigureAwait(false);
+            if (Interlocked.Exchange(ref _application, null) is { } application)
+            {
+                _disposal = Task.Run(() => application.DisposeAsync().AsTask());
+            }
+            return _disposal;
         }
     }
 }

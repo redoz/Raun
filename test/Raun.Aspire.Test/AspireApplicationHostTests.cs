@@ -195,6 +195,52 @@ public class AspireApplicationHostTests
     }
 
     [Fact]
+    public async Task A_third_start_cannot_replace_an_application_whose_disposal_timed_out()
+    {
+        var options = WaitingFor();
+        options.ShutdownTimeout = Short;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new FakeApplication
+        {
+            OnStart = _ => Task.FromException(new InvalidOperationException("first")),
+            OnDispose = () => release.Task,
+        };
+        var next = new FakeApplication();
+        using var host = HostOf(options, first, next);
+        await Assert.ThrowsAsync<DistributedApplicationException>(() => Start(host));
+        await Assert.ThrowsAsync<TimeoutException>(() => Start(host));
+        try { await Assert.ThrowsAsync<TimeoutException>(() => Start(host)); }
+        finally { release.SetResult(); }
+        options.ShutdownTimeout = Ample;
+        await Start(host);
+        Assert.Same(next.Application, host.Application);
+        Assert.Equal(1, first.DisposeCount);
+    }
+
+    [Fact]
+    public async Task Cancelled_disposal_wait_preserves_the_failure_for_retry_and_shutdown()
+    {
+        using var session = new CancellationTokenSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new FakeApplication
+        {
+            OnStart = _ => Task.FromException(new InvalidOperationException("first")),
+            OnDispose = async () => { await session.CancelAsync(); await release.Task; },
+        };
+        using var host = HostOf(WaitingFor(), first, new FakeApplication());
+        await Assert.ThrowsAsync<DistributedApplicationException>(() => Start(host));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Start(host, Context(session.Token)));
+        var failure = new InvalidOperationException("late disposal fault");
+        release.SetException(failure);
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => Start(host)));
+        using var error = new StringWriter();
+        Assert.Equal(AspireApplicationHost.ShutdownFailedExitCode,
+            await host.RunAsync(() => Task.FromResult(0), new Services(), error));
+        Assert.Contains(failure.Message, error.ToString());
+        Assert.Equal(1, first.DisposeCount);
+    }
+
+    [Fact]
     public async Task A_cancelled_session_is_a_cancellation_and_not_a_startup_failure()
     {
         using var session = new CancellationTokenSource();
