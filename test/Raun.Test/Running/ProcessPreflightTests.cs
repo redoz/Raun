@@ -194,6 +194,41 @@ public class ProcessPreflightTests
     }
 
     [Fact]
+    public async Task Joining_session_can_cancel_during_synchronous_startup()
+    {
+        using var session = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var joining = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var preflight = new ProcessPreflight(_ =>
+        {
+            entered.SetResult();
+            release.Wait(TestContext.Current.CancellationToken);
+            return Task.CompletedTask;
+        });
+        var owner = Task.Run(() => Session(preflight), TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var waiter = Task.Run(() => Session(ctx =>
+        {
+            joining.SetResult();
+            return preflight.RunAsync(ctx);
+        }, session.Token), TestContext.Current.CancellationToken);
+        try
+        {
+            await joining.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await session.CancelAsync();
+            Assert.Equal(StepStatus.Skipped, (await waiter.WaitAsync(TimeSpan.FromSeconds(5))).StatusOf("preflight"));
+            Assert.False(owner.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await Task.WhenAll(owner, waiter);
+        }
+        Assert.Equal(StepStatus.Passed, (await owner).StatusOf("step"));
+    }
+
+    [Fact]
     public async Task Owner_keeps_its_scope_through_slow_unwind_and_reports_the_late_fault()
     {
         using var session = new CancellationTokenSource();

@@ -24,10 +24,20 @@ public sealed class ProcessPreflight
     private Attempt? attempt;
 
     /// <summary>One start of the preflight, and the token of the session that made it.</summary>
-    private sealed record Attempt(Lazy<Task> Start, CancellationToken Starter)
+    private sealed class Attempt
     {
-        // A value not yet created is a start whose first caller is just about to make it.
-        public bool Failed => Start.IsValueCreated && (Start.Value.IsFaulted || Start.Value.IsCanceled);
+        private readonly TaskCompletionSource<Task> published = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken Starter { get; }
+        public Task Start { get; }
+        public bool Failed => Start.IsFaulted || Start.IsCanceled;
+
+        public Attempt(CancellationToken starter)
+        {
+            Starter = starter;
+            Start = published.Task.Unwrap();
+        }
+
+        public void Publish(Task start) => published.SetResult(start);
     }
 
     /// <summary>Wraps <paramref name="preflight"/> so that every run in this process shares one start of it.</summary>
@@ -81,11 +91,8 @@ public sealed class ProcessPreflight
                 started = attempt is null || attempt.Failed;
                 if (started)
                 {
-                    // Invoked outside the lock: the delegate's synchronous part may be long. Through an
-                    // async method, so a preflight that throws before it returns a task still yields a
-                    // faulted task. Lazy would otherwise cache the exception without ever counting as
-                    // created, and every later session would rethrow it instead of retrying.
-                    attempt = new Attempt(new Lazy<Task>(() => InvokeAsync(context)), context.CancellationToken);
+                    // Publish a cancellable wait before invoking any synchronous startup code.
+                    attempt = new Attempt(context.CancellationToken);
                 }
 
                 current = attempt!;
@@ -95,14 +102,15 @@ public sealed class ProcessPreflight
             {
                 // This session owns the delegate's scope. Only joiners may abandon
                 // their wait; the scheduler supervises the owner's cancellation grace.
-                await current.Start.Value.ConfigureAwait(false);
+                current.Publish(InvokeAsync(context));
+                await current.Start.ConfigureAwait(false);
                 return;
             }
 
             context.Log("preflight already ran in this test host; reusing it");
             try
             {
-                await current.Start.Value.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                await current.Start.WaitAsync(context.CancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Exception) when (current.Failed && current.Starter.IsCancellationRequested && !context.CancellationToken.IsCancellationRequested)
