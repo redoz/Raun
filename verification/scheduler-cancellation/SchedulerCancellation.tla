@@ -30,7 +30,7 @@ VARIABLES
     wd,            \* the watchdog's pass; anything but "idle" means it holds the gate
     snap,          \* the pass's one reading of the clock and of the host token, now and runCancelled
     body,          \* where RunNodeAsync is with the step
-    returned,      \* the step body returned instead of throwing
+    returned,      \* deadline observation at return, independent of subsequent clock ticks
     outcome,       \* NodeOutcome.Result.Status as RunNodeAsync built it
     outCanceled,   \* NodeOutcome.Canceled, from operationWatch.CancellationStarted
     outTimedOut,   \* NodeOutcome.StepTimedOut, from operationWatch.TimedOut
@@ -50,7 +50,7 @@ Init ==
     /\ wd = "idle"
     /\ snap = [scen |-> FALSE, step |-> FALSE, stepFirst |-> FALSE, host |-> FALSE]
     /\ body = "running"
-    /\ returned = FALSE
+    /\ returned = "none"
     /\ outcome = "none"
     /\ outCanceled = FALSE
     /\ outTimedOut = FALSE
@@ -153,23 +153,29 @@ ExpireStep ==
 BodyReturns ==
     /\ body = "running"
     /\ body' = "completing"
-    /\ returned' = TRUE
+    /\ returned' = IF stepPassed \/ scenPassed THEN "late" ELSE "onTime"
     /\ UNCHANGED <<hostFlag, hostCallback, scen, step, scenPassed, stepPassed, order, wd, snap, outcome, outCanceled, outTimedOut, reported>>
 
 BodyThrowsOnCancel ==
     /\ body = "running"
     /\ step.started
     /\ body' = "completing"
-    /\ returned' = FALSE
+    /\ returned' = "threw"
     /\ UNCHANGED <<hostFlag, hostCallback, scen, step, scenPassed, stepPassed, order, wd, snap, outcome, outCanceled, outTimedOut, reported>>
 
-\* finally { await operationWatch.CompleteAsync(); }, first lock: if (!CancellationStarted) Completed = true;
+\* CompleteAsync's first lock judges both deadlines before sealing completion.
+\* Earlier step deadlines latch before scenario cancellation propagates.
 CompleteMarks ==
     /\ body = "completing"
     /\ wd = "idle"
     /\ body' = "awaitCallbacks"
-    /\ step' = IF step.started THEN step ELSE [step EXCEPT !.completed = TRUE]
-    /\ UNCHANGED <<hostFlag, hostCallback, scen, scenPassed, stepPassed, order, wd, snap, returned, outcome, outCanceled, outTimedOut, reported>>
+    /\ LET stop == ~step.started /\ ~scen.started /\ (hostFlag \/ scenPassed)
+           stepWins == ~hostFlag /\ ~scen.started /\ stepPassed /\ order = "step"
+       IN /\ scen' = IF stop THEN [started |-> TRUE, timedOut |-> ~hostFlag] ELSE scen
+          /\ step' = IF step.started THEN step
+                     ELSE IF stop \/ stepPassed THEN CancelStep(stepWins)
+                     ELSE [step EXCEPT !.completed = TRUE]
+    /\ UNCHANGED <<hostFlag, hostCallback, scenPassed, stepPassed, order, wd, snap, returned, outcome, outCanceled, outTimedOut, reported>>
 
 \* CompleteAsync after `await cancellation`, second lock: Completed = true;
 CompleteFinishes ==
@@ -185,7 +191,7 @@ Classify ==
     /\ body = "classify"
     /\ body' = "done"
     /\ outcome' =
-         IF returned
+         IF returned # "threw"
          THEN IF ~step.timedOut /\ step.started /\ scen.started THEN "Skipped"
               ELSE IF step.timedOut THEN "StepTimeout"
               ELSE "Passed"
@@ -218,6 +224,8 @@ Spec == Init /\ [][Next]_vars
 
 \* A step that stopped because the run or the scenario was cancelled is skipped, never failed.
 NeverFailedForCancellation == reported # "FailedCanceled"
+
+NoLatePass == returned = "late" => reported # "Passed"
 
 \* When both deadlines pass, the one that passed first owns the timeout; on a tie the scenario does.
 TimeoutHasOneOwner ==

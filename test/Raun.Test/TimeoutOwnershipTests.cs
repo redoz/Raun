@@ -11,6 +11,38 @@ namespace Raun.Test;
 public class TimeoutOwnershipTests
 {
     [Theory]
+    [InlineData(1, 10, "Step")]
+    [InlineData(10, 1, "Scenario")]
+    [InlineData(1, 2, "Step")]
+    [InlineData(2, 1, "Scenario")]
+    [InlineData(1, 1, "Scenario")]
+    [InlineData(3, 10, "Step")]
+    [InlineData(4, 4, null)]
+    public async Task Completion_checks_deadlines_before_the_next_poll(int step, int scenario, string? owner)
+    {
+        // Only the synchronous body and its completion see the elapsed time. The
+        // watchdog thread still sees the instant before the body started.
+        Thread? completing = null;
+        var clock = new DeadlineClock(() => Thread.CurrentThread == Volatile.Read(ref completing)
+            ? System.Diagnostics.Stopwatch.Frequency * 3 / 1000 : 0);
+        var definition = Definition("between-polls", (_, _) =>
+        {
+            Volatile.Write(ref completing, Thread.CurrentThread);
+            return Task.FromResult<object?>(null);
+        }, TimeSpan.FromMilliseconds(scenario), TimeSpan.FromMilliseconds(step));
+        var results = await new ScenarioScheduler { DeadlineClock = clock }.RunAsync(definition);
+        Assert.Equal(StepStatus.Passed, results[1].Status);
+        if (owner is null)
+        {
+            Assert.Equal(StepStatus.Passed, results[0].Status);
+            return;
+        }
+
+        Assert.Equal(StepStatus.Failed, results[0].Status);
+        Assert.StartsWith(owner + " '", Assert.IsType<TimeoutException>(results[0].Exception).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Scope_and_exclusive_admission_wait_for_the_timed_out_body(bool scenarioTimeout)

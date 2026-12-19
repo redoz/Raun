@@ -87,11 +87,7 @@ internal sealed class CancellationWatchdog : IDisposable
                 // cancellation as its own failure.
                 var runCancelled = hostToken.IsCancellationRequested;
 
-                if (scenario is { Completed: false } current)
-                {
-                    TimeOutStepsWhoseDeadlinePassedBeforeTheScenarios(current, now, runCancelled);
-                    Expire(current, now, runCancelled);
-                }
+                ExpireScenario(now, runCancelled);
                 foreach (var operation in operations)
                 {
                     if (operation.Completed) continue;
@@ -130,6 +126,13 @@ internal sealed class CancellationWatchdog : IDisposable
         return $"Raun: {trigger}{stuck} did not stop within cancellation grace {grace}. "
             + (others.Length == 0 ? "" : $"Also running: {others}. ")
             + "Terminating the test host; cleanup and reports may be incomplete.";
+    }
+
+    private void ExpireScenario(long now, bool runCancelled)
+    {
+        if (scenario is not { Completed: false } current) return;
+        TimeOutStepsWhoseDeadlinePassedBeforeTheScenarios(current, now, runCancelled);
+        Expire(current, now, runCancelled);
     }
 
     // When a step's deadline and the scenario's have both passed, the one that passed first owns
@@ -301,7 +304,15 @@ internal sealed class CancellationWatchdog : IDisposable
             lock (owner.gate)
             {
                 if (Completed) return;
-                // The body has stopped; no new timeout may start while this handle is completing.
+                // Completion can beat the next watchdog poll. Judge the same deadlines under
+                // the same gate before sealing the result, including earlier sibling deadlines.
+                if (!CancellationStarted && this != owner.scenario)
+                {
+                    var now = owner.timestamp();
+                    var runCancelled = owner.hostToken.IsCancellationRequested;
+                    owner.ExpireScenario(now, runCancelled);
+                    owner.Expire(this, now, runCancelled);
+                }
                 if (!CancellationStarted) Completed = true;
                 cancellation = callbacks;
             }
