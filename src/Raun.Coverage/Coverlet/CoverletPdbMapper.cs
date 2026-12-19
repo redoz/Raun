@@ -43,6 +43,7 @@ internal static class CoverletPdbMapper
             }
         }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
         catch (BadImageFormatException) { }
         return null;
     }

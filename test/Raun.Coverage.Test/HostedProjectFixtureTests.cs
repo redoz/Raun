@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Raun.Coverage.Projects;
 using Xunit;
 
@@ -49,18 +50,42 @@ public sealed class HostedProjectFixtureTests
     }
 
     [Fact]
-    public async Task A_measured_build_that_is_not_the_one_on_disk_is_a_warning_that_names_the_directory()
+    public async Task Unavailable_outputs_are_distinguished_from_a_verified_build_mismatch()
     {
         using var fixture = await Fixture.CreateAsync();
         var coverage = Path.Combine(fixture.Root, "coverage.xml");
-        File.WriteAllText(coverage, "<results><modules><module id='another-build' name='Linked.dll' /></modules></results>");
+        File.WriteAllText(coverage, $"<results><modules><module id='{new string('0', 40)}' name='Linked.dll' /></modules></results>");
 
-        var analysis = await ClassifiedCoverageAnalyzer.AnalyzeWithWarningsAsync(coverage, Path.Combine(fixture.Root, "Root"), new CollectorScope(),
-            [], [], TestContext.Current.CancellationToken);
+        async Task<string> Warning()
+        {
+            var analysis = await ClassifiedCoverageAnalyzer.AnalyzeWithWarningsAsync(coverage, Path.Combine(fixture.Root, "Root"), new CollectorScope(),
+                [], [], TestContext.Current.CancellationToken);
+            var warning = Assert.Single(analysis.Warnings);
+            Assert.Contains(warning, analysis.Report.Diagnostics);
+            return warning;
+        }
 
-        var warning = Assert.Single(analysis.Warnings);
-        Assert.StartsWith("Linked: the tests ran another build than the one in " + Path.Combine(fixture.Root, "Linked", "bin"), warning, StringComparison.Ordinal);
-        Assert.Contains(warning, analysis.Report.Diagnostics);
+        var configuration = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
+        var output = Path.Combine(fixture.Root, "Linked", "bin", configuration, "net10.0", "Linked.dll");
+        var pdb = Path.ChangeExtension(output, ".pdb");
+        var missing = await Warning();
+        Assert.Contains(output, missing);
+        Assert.Contains("not found", missing);
+        Assert.DoesNotContain("another build", missing);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        File.WriteAllText(output, "broken image");
+        using (File.Open(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Contains("cannot read file", await Warning());
+        }
+        Assert.Contains("invalid metadata", await Warning());
+        var assembly = typeof(HostedProjectFixtureTests).Assembly.Location;
+        File.Copy(assembly, output, true);
+        Assert.Contains(pdb, await Warning());
+        File.WriteAllText(pdb, "bad symbols");
+        Assert.Contains("invalid metadata", await Warning());
+        File.Copy(Path.ChangeExtension(assembly, ".pdb"), pdb, true);
+        Assert.StartsWith("Linked: the tests ran another build than the one in " + Path.GetDirectoryName(output), await Warning(), StringComparison.Ordinal);
     }
 
     private static IEnumerable<string> Names(SourceProjectLoadResult loaded)

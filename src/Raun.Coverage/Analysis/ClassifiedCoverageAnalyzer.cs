@@ -71,17 +71,22 @@ public static class ClassifiedCoverageAnalyzer
                     diagnostics.Add(project.Name + ": no execution evidence; source branches remain in inventory with unknown outcomes");
                 }
             }
-            var matchingModules = observations.Modules.Where(module => CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName)
-                && ModuleIdentity.Matches(project.OutputPath, module)).ToArray();
+            var candidates = observations.Modules.Where(module => CoverageEvidence.IsAssembly(module, project.Compilation.AssemblyName)).ToArray();
+            var identity = candidates.Length == 0 ? default : ModuleIdentity.Read(project.OutputPath);
+            var matchingModules = candidates.Where(module => string.Equals(identity.Id, module.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matchingModules.Length > 0 && !matchingModules[0].IsCoverlet)
             {
                 var methods = CoverletPdbMapper.ReadMethods(project.OutputPath);
                 matchingModules = [.. matchingModules.Select(module => module with { Methods = methods })];
             }
             var evidence = new CoverageEvidence(matchingModules);
-            if (matchingModules.Length == 0 && Observed(project))
+            if (matchingModules.Length == 0 && candidates.Length > 0)
             {
-                warnings.Add($"{project.Name}: the tests ran another build than the one in {Path.GetDirectoryName(project.OutputPath)}, so every outcome in it is unknown."
+                var problem = identity.Problem ?? (candidates.Any(module => module.Id.Length != identity.Id!.Length || !module.Id.All(Uri.IsHexDigit))
+                    ? $"missing or invalid collector identity for {project.OutputPath}" : null);
+                warnings.Add(problem is not null
+                    ? $"{project.Name}: cannot verify build identity: {problem}. Every outcome in it is unknown."
+                    : $"{project.Name}: the tests ran another build than the one in {Path.GetDirectoryName(project.OutputPath)}, so every outcome in it is unknown."
                     + " Build it again, and start the tests from the solution they belong to.");
             }
             foreach (var branch in BranchInventoryBuilder.Build(project.Compilation, scope, cancellationToken))

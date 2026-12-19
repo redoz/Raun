@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -6,39 +5,50 @@ namespace Raun.Coverage.MicrosoftXml;
 
 internal static class ModuleIdentity
 {
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Unavailable or incompatible build outputs cannot establish coverage identity.")]
     public static bool Matches(string outputPath, CoverageModule module)
+        => Read(outputPath).Id is { } id && string.Equals(id, module.Id, StringComparison.OrdinalIgnoreCase);
+
+    public static (string? Id, string? Problem) Read(string outputPath)
     {
+        var path = outputPath;
         try
         {
             using var stream = File.OpenRead(outputPath);
             using var pe = new PEReader(stream);
-            foreach (var entry in pe.ReadDebugDirectory())
+            foreach (var entry in pe.ReadDebugDirectory().OrderByDescending(entry => entry.Type == DebugDirectoryEntryType.EmbeddedPortablePdb))
             {
                 if (entry.Type == DebugDirectoryEntryType.EmbeddedPortablePdb)
                 {
                     using var pdb = pe.ReadEmbeddedPortablePdbDebugDirectoryData(entry);
-                    return Matches(pdb, module.Id);
+                    return Identity(pdb, path);
                 }
                 if (entry.Type == DebugDirectoryEntryType.CodeView)
                 {
-                    var path = Path.ChangeExtension(outputPath, ".pdb");
-                    if (!File.Exists(path)) { continue; }
+                    var codeView = pe.ReadCodeViewDebugDirectoryData(entry);
+                    path = Path.ChangeExtension(outputPath, ".pdb");
                     using var pdbStream = File.OpenRead(path);
                     using var pdb = MetadataReaderProvider.FromPortablePdbStream(pdbStream);
                     var header = pdb.GetMetadataReader().DebugMetadataHeader;
-                    if (header is null) { return false; }
+                    if (header is null) { return (null, $"{path}: missing debug metadata header"); }
                     var contentId = new BlobContentId(header.Id);
-                    var codeView = pe.ReadCodeViewDebugDirectoryData(entry);
-                    return contentId.Guid == codeView.Guid && contentId.Stamp == entry.Stamp && Matches(pdb, module.Id);
+                    return contentId.Guid == codeView.Guid && contentId.Stamp == entry.Stamp
+                        ? Identity(pdb, path) : (null, $"{path}: symbols do not match {outputPath}");
                 }
             }
         }
-        catch (Exception) { return false; }
-        return false;
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return (null, $"{path}: file not found");
+        }
+        catch (BadImageFormatException error) { return (null, $"{path}: invalid metadata: {error.Message}"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return (null, $"{path}: cannot read file: {error.Message}");
+        }
+        return (null, $"{path}: no portable PDB information");
     }
 
-    private static bool Matches(MetadataReaderProvider pdb, string id)
+    private static (string? Id, string? Problem) Identity(MetadataReaderProvider pdb, string path)
         => pdb.GetMetadataReader().DebugMetadataHeader is { } header
-            && string.Equals(Convert.ToHexString(header.Id.AsSpan()), id, StringComparison.OrdinalIgnoreCase);
+            ? (Convert.ToHexString(header.Id.AsSpan()), null) : (null, $"{path}: missing debug metadata header");
 }
