@@ -11,8 +11,22 @@ const report=({tests,mutants,file='a.cs',source=SOURCE})=>({
   testFiles:{'t.cs':{tests:tests.map(id=>({id,name:'n'}))}},
 });
 const healthyMutants=()=>[mutant(2,'Survived'),mutant(3,'Killed')];
-const scenario=(o={})=>report({tests:['s1','s2'],mutants:healthyMutants(),...o});
-const step=(o={})=>report({tests:['s1:a','s1:b','s2:a'],mutants:healthyMutants(),...o});
+const ids=['b1607459eb7c9415','26682cfcc2ce411c','0cf87f1d9f500af2'];
+const steps=ids.flatMap((id,i)=>Array.from({length:[5,7,5][i]},(_,j)=>`${id}:${j}`));
+const scenario=(o={})=>report({tests:ids,mutants:healthyMutants(),...o});
+const step=(o={})=>report({tests:steps,mutants:healthyMutants(),...o});
+
+test('rejects a scenario missing from both inventories',()=>{
+  const failures=check(scenario({tests:ids.slice(1)}),step({tests:steps.slice(5)}));
+  assert.ok(failures.some(f=>f.includes(ids[0])));
+});
+test('rejects a missing step even when all scenarios are present',()=>{
+  const failures=check(scenario(),step({tests:steps.slice(1)}));
+  assert.ok(failures.some(f=>f.includes(ids[0])));
+});
+test('duplicate steps cannot stand in for missing steps',()=>{
+  assert.notDeepEqual(check(scenario(),step({tests:[steps[1],...steps.slice(1)]})),[]);
+});
 
 test('passes for a healthy pair of runs',()=>assert.deepEqual(check(scenario(),step()),[]));
 test('fails when the scenario run lists step uids',()=>{
