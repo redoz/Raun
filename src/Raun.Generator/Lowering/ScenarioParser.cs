@@ -1651,18 +1651,15 @@ internal sealed class ScenarioParser
 
         var groupId = "g" + _nextIndex;
         var frontier = new List<int>();
-        TypeSyntax elementType = PredefinedType(Token(SyntaxKind.ObjectKeyword));
-
         for (var k = 0; k < count; k++)
         {
             // Each element is the lambda body with the loop variable bound to that element's value.
             var call = k == 0 ? first : ResolveCall(bodyCall, Descriptors.InvalidGroupElement, new LoopElement(loopVariable, start + k))!;
             var step = BuildStep(call, groupId, _prevFrontier);
-            elementType = ElementType(call);
             frontier.Add(step.Index);
         }
 
-        CloseArrayGroup(ok ? binding : null, frontier, elementType);
+        CloseArrayGroup(ok ? binding : null, frontier, ElementType(first));
         return ok;
     }
 

@@ -33,6 +33,15 @@ public class PlainCSharpParityTests
             "var all = await new[] { Given.Int(1), Given.Int(2) }; await Given.Say(all.Length + all[1]);"),
         new("a LINQ group",
             "var all = await Enumerable.Range(2, 3).Select(i => Given.Int(i * 10)).ToArray(); await Given.Say(string.Join(\",\", all));"),
+        new("an empty typed LINQ group",
+            "var all = await Enumerable.Range(0, 0).Select(i => Given.Int(i)).ToArray(); await Given.Say(all.GetType().Name); await Given.Say(Choose.Kind(all));",
+            ArrayOverloads),
+        new("a populated typed LINQ group",
+            "var all = await Enumerable.Range(0, 1).Select(i => Given.Int(i)).ToArray(); await Given.Say(Choose.Kind(all));",
+            ArrayOverloads),
+        new("a readonly struct member and a mutable array element",
+            "var c = await Given.Give(new Counter()); await Given.Say(c.Read()); var a = await Given.Give(new Counter[1]); await Given.Say(a[0].Next()); await Given.Say(a[0].Next());",
+            CounterTypes),
         new("a LINQ group over a range with named arguments",
             "var all = await Enumerable.Range(count: 3, start: 10).Select(i => Given.Int(i)).ToArray(); await Given.Say(all.Length);"),
 
@@ -204,6 +213,40 @@ public class PlainCSharpParityTests
             "await Given.Pair(second: Counter.Next(), first: Counter.Next());",
             "public static class Counter { private static int _last; public static string Next() => (++_last % 2).ToString(); }"),
     ];
+
+    private const string ArrayOverloads = """
+        public static class Choose
+        {
+            public static string Kind(int[] values) => "integers";
+            public static string Kind(object[] values) => "objects";
+        }
+        """;
+    private const string CounterTypes = """
+        public struct Outer { public Counter Field; }
+        public struct Counter
+        {
+            private int count;
+            public int Next() => ++count;
+            public int Value => ++count;
+            public int this[int index] => ++count;
+            public readonly int Read() => count;
+        }
+        """;
+
+    [Theory]
+    [InlineData("Counter", "c.Next()")]
+    [InlineData("Counter", "(c).Value")]
+    [InlineData("Counter", "c[0]")]
+    [InlineData("Outer", "c.Field.Next()")]
+    public void Mutating_a_struct_output_cannot_silently_change_the_result(string type, string expression)
+    {
+        var source = SourceOf(new Construct("mutable output",
+            $"var c = await Given.Give(new {type}()); await Given.Say({expression}); await Given.Say({expression});",
+            CounterTypes));
+        var result = GeneratorHarness.Run(source);
+        Assert.Contains(result.GeneratorDiagnostics, diagnostic => diagnostic.Id == "RAUN007"
+            && diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("readonly", StringComparison.Ordinal));
+    }
 
     public static TheoryData<string> Names => [.. Constructs.Select(construct => construct.Name)];
 

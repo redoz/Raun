@@ -159,6 +159,11 @@ A group returns values only when every step returns `Task<T>`.
 Arguments can construct objects or read earlier results, such as `Then.AppointmentExists(booked.Appointment)`.
 Raun records those dependencies and evaluates arguments when the consuming step starts.
 
+Each read of a struct result gives you a copy. Use `readonly` instance members when
+reading a mutable struct in an argument. Raun rejects potentially mutating calls and
+getters on that local with `RAUN007` because their changes would be lost. To update
+the value, pass it to a step and assign the returned value back to the local.
+
 A lambda in an argument gets the value a step local has at that point, not the variable. This matters only
 when a step keeps the lambda and the scenario assigns the local again: the kept lambda still sees the old value.
 

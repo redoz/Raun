@@ -169,6 +169,10 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
             if (symbol is ILocalSymbol local && node is IdentifierNameSyntax identifier)
             {
                 _reads.Add(new StepOutputRead(local, identifier));
+                if (local.Type is { IsValueType: true, IsReadOnly: false } && MutatesCopy(identifier))
+                {
+                    return Violate(identifier, "a step output is read by value; use a readonly struct member or return the updated value from a step");
+                }
             }
 
             // Note handlers capture the authored declared type, not the producer's result type.
@@ -297,6 +301,39 @@ internal sealed partial class ArgumentLowering : CSharpSyntaxRewriter
         }
 
         return base.VisitPostfixUnaryExpression(node);
+    }
+
+    // Writable struct fields share their receiver's storage. A reference, a
+    // by-value property or an array element breaks that chain.
+    private bool MutatesCopy(ExpressionSyntax receiver)
+    {
+        while (true)
+        {
+            switch (receiver.Parent)
+            {
+                case ParenthesizedExpressionSyntax parentheses:
+                    receiver = parentheses;
+                    continue;
+                case PostfixUnaryExpressionSyntax suppressed when suppressed.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                    receiver = suppressed;
+                    continue;
+                case MemberAccessExpressionSyntax access when access.Expression == receiver:
+                    var member = _model.GetSymbolInfo(access).Symbol;
+                    if (member is IFieldSymbol { IsReadOnly: false, Type: { IsValueType: true, IsReadOnly: false } })
+                    {
+                        receiver = access;
+                        continue;
+                    }
+
+                    return member is IPropertySymbol { GetMethod.IsReadOnly: false }
+                        || (access.Parent is InvocationExpressionSyntax { Expression: var called } && called == access
+                            && member is IMethodSymbol { IsReadOnly: false, IsStatic: false, ReducedFrom: null, ContainingType.IsValueType: true });
+                case ElementAccessExpressionSyntax element when element.Expression == receiver:
+                    return _model.GetSymbolInfo(element).Symbol is IPropertySymbol { GetMethod.IsReadOnly: false };
+                default:
+                    return false;
+            }
+        }
     }
 
     public override SyntaxNode? VisitArgument(ArgumentSyntax node)
