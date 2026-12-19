@@ -61,7 +61,8 @@ internal static class CoverageResolver
                 CoverageHit.Yes => !evidence.IsCoverlet && SingleDecision.ProvesBothPaths(branch, measured!, evidence) ? EvidenceStatus.Complete : EvidenceStatus.Reached,
                 // Coverlet marks every sequence point of an executed multi-point line partial: the line ran, but not
                 // necessarily this range, so nothing about this branch's paths is known.
-                CoverageHit.Partial when modules.Any(module => module.IsCoverlet) => EvidenceStatus.Unknown,
+                // Separate processes may have missed different blocks of the same expression.
+                CoverageHit.Partial when modules.Length != 1 || modules[0].IsCoverlet => EvidenceStatus.Unknown,
                 CoverageHit.Partial when branch.Syntax is ConditionalExpressionSyntax =>
                     SingleDecision.OwnsMissedBlock(branch, measured!, evidence) ? EvidenceStatus.Partial
                         : SharesRange(branch, ranges) ? EvidenceStatus.SharedRange : EvidenceStatus.Unknown,

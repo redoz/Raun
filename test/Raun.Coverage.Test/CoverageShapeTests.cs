@@ -9,6 +9,7 @@ using Raun.Coverage.Coverlet;
 using Raun.Coverage.Inventory;
 using Raun.Coverage.MicrosoftXml;
 using Raun.Coverage.Projects;
+using Raun.Reporting.Coverage;
 using Xunit;
 
 namespace Raun.Coverage.Test;
@@ -27,47 +28,72 @@ public sealed partial class CoverageShapeTests
     [InlineData("Optimized", 1)]
     public async Task Outcomes_match_the_paths_that_ran(string build, int column)
     {
-        var results = new List<IReadOnlyList<(string Shape, string Expected, string Outcome)>>();
-        foreach (var paths in Runs) { results.Add(await AnalyseAsync(build, column, paths)); }
-
-        var actual = results[0].Select((branch, i) => $"{branch.Shape}: {string.Concat(results.Select(run => Letter(run[i].Outcome)))}").ToArray();
-        TestContext.Current.TestOutputHelper?.WriteLine(string.Join(Environment.NewLine, actual));
-        // The one mistake that must never happen: one path ran, and the branch counts as covered.
-        // An argument check is the exception. It counts as covered once it has rejected something.
-        Assert.DoesNotContain(results.Take(2).SelectMany(run => run), branch => branch.Outcome == "covered" && branch.Shape != "GuardThrow If");
-        Assert.Equal(results[0].Select(branch => $"{branch.Shape}: {branch.Expected}"), actual);
-    }
-
-    private static char Letter(string outcome) => outcome switch { "covered" => 'C', "partial" => 'P', "uncovered" => 'U', _ => '?' };
-
-    private static async Task<IReadOnlyList<(string Shape, string Expected, string Outcome)>> AnalyseAsync(string build, int column, string paths)
-    {
         var token = TestContext.Current.CancellationToken;
         var fixture = Path.Combine(CoverageEnvironmentProbeTests.FindRoot(), "test", "Fixtures", "CoverageShapes");
         var configuration = typeof(CoverageShapeTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         var assembly = Path.Combine(fixture, build, "bin", configuration, "net10.0", $"CoverageShapes.{build}.dll");
-        var module = await CollectAsync(assembly, paths) with { Methods = CoverletPdbMapper.ReadMethods(assembly) };
-        Assert.True(ModuleIdentity.Matches(assembly, module));
-        var evidence = new CoverageEvidence([module]);
+        var modules = new List<CoverageModule>();
+        foreach (var paths in Runs)
+        {
+            var module = await CollectAsync(assembly, paths) with { Methods = CoverletPdbMapper.ReadMethods(assembly) };
+            Assert.True(ModuleIdentity.Matches(assembly, module));
+            modules.Add(module);
+        }
         var trees = new[] { "PathShapes.cs", "TrickyShapes.cs" }.Select(name => Parse(Path.Combine(fixture, name), token)).ToArray();
         var compilation = TestCompilation.Create("global using System; global using System.Collections.Generic; global using System.Linq; global using System.Threading.Tasks;")
             .AddSyntaxTrees(trees).WithAssemblyName("CoverageShapes." + build);
         Assert.DoesNotContain(compilation.GetDiagnostics(token), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        return [.. BranchInventoryBuilder.Build(compilation, new CollectorScope(), token)
-            .GroupBy(Marker).Where(line => line.Key.Length > 0)
-            .SelectMany(line => line.Zip(ShapeMarker().Match(line.Key).Groups["expected"].Value.Split(' ')[column].Split(','), (branch, expected) =>
-                (ShapeMarker().Match(line.Key).Groups["shape"].Value + " " + branch.Descriptor.Form, expected,
-                    CoverageOutcome.Of(CoverageResolver.Resolve(branch, evidence)).Outcome)))];
+        var inventory = BranchInventoryBuilder.Build(compilation, new CollectorScope(), token)
+            .ToLookup(branch => (branch.Syntax.SyntaxTree, branch.Descriptor.Location.StartLinePosition.Line));
+        var runs = modules.Select(module => new CoverageEvidence([module])).ToArray();
+        var expressions = new List<InventoryBranch>();
+        foreach (var tree in trees)
+        {
+            var markers = tree.GetText(token).Lines.Select(line => (line.LineNumber, Match: ShapeMarker().Match(line.ToString())))
+                .Where(item => item.Match.Success).ToArray();
+            Assert.NotEmpty(markers);
+            foreach (var (line, marker) in markers)
+            {
+                var name = marker.Groups["shape"].Value;
+                var expected = marker.Groups["expected"].Value.Split(' ')[column].Split(',');
+                var branches = inventory[(tree, line)].ToArray();
+                Assert.True(expected.Length == branches.Length,
+                    $"{tree.FilePath}:{line + 1} {name}: expected {expected.Length} branches, got {branches.Length}");
+                for (var i = 0; i < branches.Length; i++)
+                {
+                    var branch = branches[i];
+                    var actual = string.Concat(runs.Select(run => Letter(CoverageOutcome.Of(CoverageResolver.Resolve(branch, run)).Outcome)));
+                    Assert.Equal($"{name}: {expected[i]}", $"{name}: {actual}");
+                    if (name != "GuardThrow" || branch.Descriptor.Form.ToString() != "If")
+                    {
+                        Assert.DoesNotContain('C', actual.Take(2));
+                    }
+                    if (name is "And" or "Or" or "NullCond" or "Ternary") { expressions.Add(branch); }
+                }
+            }
+        }
+
+        Assert.Equal(4, expressions.Count);
+        var repeat = await CollectAsync(assembly, "first") with { Methods = modules[0].Methods };
+        Assert.True(ModuleIdentity.Matches(assembly, repeat));
+        foreach (var (second, expected) in new[] { (repeat, "unknown"), (modules[1], "unknown"), (modules[2], "covered") })
+        {
+            var combined = new CoverageEvidence([modules[0], second]);
+            var previews = CoverageSourceBuilder.Build(expressions.Select(branch =>
+                (branch, (BranchCategory?)null, CoverageResolver.Resolve(branch, combined))), combined);
+            var reported = previews.SelectMany(source => source.Branches).ToArray();
+            Assert.Equal(4, reported.Length);
+            Assert.All(reported, branch => Assert.Equal(expected, branch.Outcome));
+        }
     }
+
+    private static char Letter(string outcome) => outcome switch { "covered" => 'C', "partial" => 'P', "uncovered" => 'U', _ => '?' };
 
     private static SyntaxTree Parse(string path, CancellationToken token)
     {
         using var stream = File.OpenRead(path);
         return CSharpSyntaxTree.ParseText(SourceText.From(stream, checksumAlgorithm: SourceHashAlgorithm.Sha256), path: path, cancellationToken: token);
     }
-
-    private static string Marker(InventoryBranch branch) => ShapeMarker().Match(
-        branch.Syntax.SyntaxTree.GetText().Lines[branch.Descriptor.Location.StartLinePosition.Line].ToString()).Value;
 
     private static async Task<CoverageModule> CollectAsync(string assembly, string paths)
     {
