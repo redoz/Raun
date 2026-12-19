@@ -416,6 +416,9 @@ public class HtmlReportModelBuilderTests
         Assert.True(steps[0].GetProperty("IsLifecycle").GetBoolean());
         Assert.False(steps[1].TryGetProperty("IsLifecycle", out _));
         Assert.True(steps[2].GetProperty("IsLifecycle").GetBoolean());
+        Assert.False(steps[0].TryGetProperty("IsTeardown", out _));
+        Assert.False(steps[1].TryGetProperty("IsTeardown", out _));
+        Assert.True(steps[2].GetProperty("IsTeardown").GetBoolean());
     }
 
     [Fact]

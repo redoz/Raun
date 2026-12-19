@@ -52,6 +52,7 @@ export interface ReportStep {
   index: number;
   label: string;
   isLifecycle?: boolean;
+  isTeardown?: boolean;
   isBranchBinding?: boolean;
   isValueMerge?: boolean;
   /** The one array a local bound to an array group holds; drawn as no row of its own. */

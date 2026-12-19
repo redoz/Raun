@@ -166,11 +166,11 @@ const stepWithEvidence = (sample: ReportModel): ReportScenario =>
       { index: 1, name: 'Then the patient is ready', startMs: 100, durationMs: 50, after: [0] },
       {
         index: 2,
-        name: 'Teardown',
+        name: 'Release the world',
         startMs: 150,
         durationMs: 3.9,
-        after: [1],
         isLifecycle: true,
+        isTeardown: true,
         notes: ['Cleanup completed'],
         logMessages: [{ text: 'Disposed world' }],
       },
@@ -655,6 +655,14 @@ test('collapsed steps keep their status, duration, bar and lifecycle guides', as
   await expect(
     page.locator(`[data-join-step="${teardown.stepId}"] [data-source-step="${teardown.stepId}"]`).first(),
   ).toBeAttached();
+});
+
+test('renamed teardown still explains the last prerequisite', async ({ openReport, sample, page }) => {
+  await showScenario(openReport, sample, stepWithEvidence(sample));
+  const row = stepRow(page, 'flow-2');
+  await row.locator('.step-gantt').click();
+  await expect(row.locator('.step-prerequisites')).toContainText('After all steps. Last to finish:');
+  await expect(row.locator('.predecessor-link')).toHaveText('Then the patient is ready');
 });
 
 test('notes keep the evidence icon and duration centered on ordinary and lifecycle rows', async ({

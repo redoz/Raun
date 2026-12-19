@@ -275,6 +275,7 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
                     Index = r.Node.Index,
                     Label = r.Node.IsSetup ? "0" : labels[r.Node.Index],
                     IsLifecycle = r.Node.IsSetup || r.Node.IsTeardown,
+                    IsTeardown = r.Node.IsTeardown,
                     IsBranchBinding = r.Node.Kind == NodeKind.Case,
                     IsValueMerge = r.Node.Kind == NodeKind.Merge,
                     IsGroupArray = r.Node.Kind == NodeKind.Array,

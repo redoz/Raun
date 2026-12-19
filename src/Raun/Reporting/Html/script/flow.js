@@ -7,7 +7,7 @@ function scenarioShowsTiming(sc){
 }
 const timedStep=step=>['passed','failed'].includes(step.status) && Number.isFinite(step.offsetMs) && Number.isFinite(step.durationMs);
 const stepEnd=step=>step.offsetMs+step.durationMs;
-const implicitTeardown=step=>step.isLifecycle && step.displayName==='Teardown' && !step.dependsOn?.length;
+const implicitTeardown=step=>step.isTeardown && !step.dependsOn?.length;
 
 function bindScenarioFlow(drill,sc){
   const list=drill.querySelector('.step-list'),byIndex=new Map(sc.steps.map(step=>[step.index,step]));
