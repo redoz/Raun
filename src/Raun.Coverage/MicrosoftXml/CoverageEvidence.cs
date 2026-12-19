@@ -21,6 +21,18 @@ internal sealed class CoverageEvidence(IReadOnlyList<CoverageModule> modules)
     private readonly Dictionary<CoverageModule, ModuleIndex> _indexes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(SyntaxTree Tree, CoverageSource Source), bool> _verified = [];
     private readonly Dictionary<(SyntaxTree Tree, string Assembly), CoverageRange[]> _merged = [];
+    private readonly Dictionary<(SyntaxTree Tree, string Assembly), SourceRangeIndex> _previews = [];
+
+    public SourceRangeIndex PreviewIndex(InventoryBranch branch)
+    {
+        var key = (branch.Syntax.SyntaxTree, branch.Descriptor.Member.Assembly);
+        if (!_previews.TryGetValue(key, out var index))
+        {
+            index = new SourceRangeIndex(MergedRanges(branch));
+            _previews.Add(key, index);
+        }
+        return index;
+    }
     private readonly Dictionary<SyntaxTree, Dictionary<int, int>> _branchNodes = [];
 
     public IReadOnlyList<CoverageModule> Modules { get; } = modules;

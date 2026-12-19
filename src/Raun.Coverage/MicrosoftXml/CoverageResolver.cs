@@ -89,11 +89,11 @@ internal static class CoverageResolver
     }
 
     /// <summary>The two sides of an if that has a separately measured statement on each. The compiler gives no other decision that.</summary>
-    internal static PathPair? MeasuredPaths(InventoryBranch branch, CoverageRange[] ranges)
+    internal static PathPair? MeasuredPaths(InventoryBranch branch, SourceRangeIndex ranges)
         => branch.Syntax is IfStatementSyntax && branch.Measurement == MeasurementKind.Decision && branch.Outcomes is [{ } yes, { } no]
-            && ExactHit(yes, ranges) is { } first && ExactHit(no, ranges) is { } second ? new(first, second) : null;
+            && ranges.ExactHit(yes) is { } first && ranges.ExactHit(no) is { } second ? new(first, second) : null;
 
-    internal static bool? ExactHit(FileLinePositionSpan span, CoverageRange[] ranges)
+    internal static bool? ExactHit(FileLinePositionSpan span, IEnumerable<CoverageRange> ranges)
     {
         var hits = ranges.Where(r => r.Start == span.StartLinePosition && r.End == span.EndLinePosition).Select(r => r.Hit).ToArray();
         if (hits.Contains(CoverageHit.Yes)) { return true; }

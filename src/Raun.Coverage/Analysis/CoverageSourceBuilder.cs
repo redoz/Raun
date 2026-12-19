@@ -16,23 +16,31 @@ internal static class CoverageSourceBuilder
         {
             var tree = group.Key;
             var source = tree.GetText();
-            var evidence = collected?.MergedRanges(group.First().Branch) ?? [];
+            var index = collected?.PreviewIndex(group.First().Branch) ?? new SourceRangeIndex([]);
+            var partial = new HashSet<int>();
+            var extra = new SourceRangeIndex([]);
             var measuredReasons = new Dictionary<SyntaxNode, string>();
             var measuredPairs = new Dictionary<SyntaxNode, CoverageResolver.PathPair>();
             if (collected?.IsCoverlet == true)
             {
-                evidence = evidence.Select(item => item.Hit == CoverageHit.Yes && group.Any(fact =>
-                    fact.Branch.Measurement == MeasurementKind.Expression
-                    && item.Start.CompareTo(fact.Branch.Descriptor.Location.StartLinePosition) <= 0
-                    && item.End.CompareTo(fact.Branch.Descriptor.Location.EndLinePosition) >= 0)
-                    ? item with { Hit = CoverageHit.Partial } : item).ToArray();
-                evidence = [.. evidence, .. Raun.Coverage.Coverlet.CoverletConditionalExecution.Build(group.Select(fact => fact.Branch), collected)];
+                foreach (var fact in group.Where(fact => fact.Branch.Measurement == MeasurementKind.Expression))
+                {
+                    var location = fact.Branch.Descriptor.Location;
+                    foreach (var (item, order) in index.Overlapping(location.StartLinePosition.Line, location.StartLinePosition.Line))
+                    {
+                        if (item.Hit == CoverageHit.Yes && item.Start <= location.StartLinePosition && item.End >= location.EndLinePosition)
+                        {
+                            partial.Add(order);
+                        }
+                    }
+                }
+                extra = new SourceRangeIndex(Coverlet.CoverletConditionalExecution.Build(group.Select(fact => fact.Branch), collected));
             }
             else
             {
                 foreach (var fact in group)
                 {
-                    if (CoverageResolver.MeasuredPaths(fact.Branch, evidence) is not { } measured) { continue; }
+                    if (CoverageResolver.MeasuredPaths(fact.Branch, index) is not { } measured) { continue; }
                     measuredPairs.Add(fact.Branch.Syntax, measured);
                     if (measured.Reason is { } reason && fact.Status == EvidenceStatus.Incomplete) { measuredReasons.Add(fact.Branch.Syntax, reason); }
                 }
@@ -48,10 +56,10 @@ internal static class CoverageSourceBuilder
                 // of that measurement rather than cutting it off at the preview boundary.
                 var first = start;
                 var last = end;
-                foreach (var item in evidence)
+                foreach (var (item, _) in index.Overlapping(start, end).Concat(extra.Overlapping(start, end)))
                 {
-                    var lastLine = item.End.Character == 0 ? item.End.Line - 1 : item.End.Line;
-                    if (item.Start.Line >= 0 && lastLine < source.Lines.Count && item.Start.Line <= end && lastLine >= start)
+                    var lastLine = SourceRangeIndex.LastLine(item);
+                    if (item.Start.Line >= 0 && lastLine < source.Lines.Count)
                     {
                         first = Math.Min(first, item.Start.Line);
                         last = Math.Max(last, lastLine);
@@ -70,6 +78,9 @@ internal static class CoverageSourceBuilder
             }
             foreach (var range in merged)
             {
+                var evidence = index.Overlapping(range.Start, range.End).OrderBy(entry => entry.Order)
+                    .Select(entry => partial.Contains(entry.Order) ? entry.Range with { Hit = CoverageHit.Partial } : entry.Range)
+                    .Concat(extra.Overlapping(range.Start, range.End).OrderBy(entry => entry.Order).Select(entry => entry.Range)).ToArray();
                 var span = Microsoft.CodeAnalysis.Text.TextSpan.FromBounds(source.Lines[range.Start].Start, source.Lines[range.End].End);
                 var tokens = new List<ReportCoverageToken>();
                 foreach (var token in tree.GetRoot().DescendantTokens(span))
@@ -92,7 +103,7 @@ internal static class CoverageSourceBuilder
                         Reason = measuredReasons.GetValueOrDefault(fact.Branch.Syntax) ?? CoverageOutcome.Of(fact.Status).Reason,
                         Parts = BranchParts.Describe(fact.Branch, span.Start,
                             measuredPairs.TryGetValue(fact.Branch.Syntax, out var pair) ? pair : null,
-                            collected?.IsCoverlet == true ? [] : evidence),
+                            collected?.IsCoverlet == true ? null : index),
                         PathHits = collected is null || evidence.Length == 0 ? []
                             : Raun.Coverage.Coverlet.CoverletBranchEvidence.PathHits(fact.Branch, collected.Modules.Where(module => module.HasFrequencyCounts), collected),
                     }).ToArray();
@@ -105,11 +116,7 @@ internal static class CoverageSourceBuilder
                             item.Item.Hit == CoverageHit.Yes ? "executed" : item.Item.Hit == CoverageHit.No ? "missed" : "partial")
                         { ExecutionCount = item.Item.Hit == CoverageHit.Partial ? null : item.Item.ExecutionCount })
                         .OrderBy(item => item.Start).ToArray(),
-                    NotExecutedLines = Enumerable.Range(range.Start, range.End - range.Start + 1).Where(line =>
-                    {
-                        var hits = evidence.Where(item => item.Start.Line <= line && (item.End.Line > line || item.End.Line == line && item.End.Character > 0)).ToArray();
-                        return hits.Length > 0 && hits.All(item => item.Hit == CoverageHit.No);
-                    }).Select(line => line + 1).ToArray(),
+                    NotExecutedLines = SourceRangeIndex.MissedLines(range.Start, range.End, evidence),
                 });
                 void AddToken(Microsoft.CodeAnalysis.Text.TextSpan tokenSpan, string kind)
                 {

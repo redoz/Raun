@@ -17,6 +17,35 @@ public sealed class CoverageEvidenceTests
     private const string Source = "class C { int M(bool b) { return b ? 1 : 2; } }";
 
     [Theory]
+    [InlineData(100)]
+    [InlineData(400)]
+    [InlineData(1600)]
+    public void Large_file_previews_keep_each_methods_own_evidence(int methods)
+    {
+        var source = SourceText.From(LargeFile(0, methods), new UTF8Encoding(false), SourceHashAlgorithm.Sha256);
+        var tree = CSharpSyntaxTree.ParseText(source, path: "Large.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = TestCompilation.Create("").RemoveAllSyntaxTrees().AddSyntaxTrees(tree);
+        var branches = BranchInventoryBuilder.Build(compilation, new CollectorScope(), TestContext.Current.CancellationToken);
+        var document = new CoverageSource(tree.FilePath, "SHA256", Convert.ToHexString(source.GetChecksum().AsSpan()));
+        var ranges = source.Lines.Where(line => line.ToString() is "x++;" or "x--;").Select(line =>
+            new CoverageRange(document, new LinePosition(line.LineNumber, 0), new LinePosition(line.LineNumber, 4),
+                line.ToString() == "x++;" ? CoverageHit.Yes : CoverageHit.No)).ToArray();
+        var evidence = new CoverageEvidence([new CoverageModule("build", "Fixture.dll", ranges)]);
+        var groups = branches.GroupBy(branch => branch.Descriptor.Member).ToArray();
+        Assert.Equal(methods, groups.Length);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var group in groups)
+        {
+            var preview = Assert.Single(CoverageSourceBuilder.Build(group.Select(branch =>
+                (branch, (BranchCategory?)null, EvidenceStatus.Incomplete)), evidence));
+            Assert.Equal(2, preview.Execution.Count);
+            Assert.Equal("x--;", source.Lines[Assert.Single(preview.NotExecutedLines) - 1].ToString());
+            Assert.Contains(preview.Branches, branch => branch.Reason == "condition-true");
+        }
+        TestContext.Current.TestOutputHelper?.WriteLine($"{methods} previews: {watch.Elapsed.TotalMilliseconds:F2}ms");
+    }
+
+    [Theory]
     [InlineData(@"src\\fixture.cs", true)]
     [InlineData(@"src\other.cs", false)]
     public void Every_lookup_reads_a_path_with_doubled_separators_alike(string recorded, bool same)

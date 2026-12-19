@@ -10,7 +10,7 @@ namespace Raun.Coverage;
 
 internal static class BranchParts
 {
-    public static ReportCoveragePart[] Describe(InventoryBranch branch, int origin, CoverageResolver.PathPair? pair, CoverageRange[] evidence)
+    public static ReportCoveragePart[] Describe(InventoryBranch branch, int origin, CoverageResolver.PathPair? pair, SourceRangeIndex? evidence)
     {
         var syntax = branch.Syntax;
         var parts = new List<ReportCoveragePart>();
@@ -29,7 +29,7 @@ internal static class BranchParts
             case SwitchExpressionSyntax selection:
                 foreach (var arm in selection.Arms)
                 {
-                    AddPath("Switch arm", arm.SpanStart, arm.Span.End, CoverageResolver.ExactHit(arm.Expression.GetLocation().GetLineSpan(), evidence));
+                    AddPath("Switch arm", arm.SpanStart, arm.Span.End, evidence?.ExactHit(arm.Expression.GetLocation().GetLineSpan()));
                 }
                 break;
             case SwitchStatementSyntax selection:
@@ -38,7 +38,7 @@ internal static class BranchParts
                     var section = selection.Sections[i];
                     // Several case labels may lead to one body. Its entry does not identify a label.
                     var entry = branch.Outcomes[i];
-                    var hit = entry.HasValue ? CoverageResolver.ExactHit(entry.Value, evidence) : null;
+                    var hit = entry.HasValue ? evidence?.ExactHit(entry.Value) : null;
                     Add("Switch section", hit switch { true => "Entered", false => "Not entered", null => "Not measured" }, section.Span);
                 }
                 break;
