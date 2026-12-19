@@ -308,6 +308,24 @@ public class ScenarioMtpReportSinkTests
     }
 
     [Fact]
+    public async Task Scenario_failure_preserves_the_secondary_teardown_exception_under_its_step()
+    {
+        var def = WithLifecycle();
+        var cause = new InvalidOperationException("booking failed");
+        var cleanup = new IOException("cleanup failed");
+        var node = await Finish(def,
+            Result(def, 0, StepStatus.Passed),
+            Result(def, 1, StepStatus.Failed, cause),
+            Result(def, 2, StepStatus.Skipped, skipReason: "dependency failed"),
+            Result(def, 3, StepStatus.Failed, cleanup));
+
+        Assert.Same(cause, State<ErrorTestNodeStateProperty>(node).Exception);
+        var output = Assert.Single(node.Properties.OfType<StandardOutputProperty>()).StandardOutput;
+        Assert.Contains("step a [failed]", output);
+        Assert.Contains("Teardown [failed]" + Environment.NewLine + "  " + cleanup, output);
+    }
+
+    [Fact]
     public async Task A_failing_teardown_fails_the_scenario()
     {
         var def = WithLifecycle();

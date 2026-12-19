@@ -73,7 +73,7 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
         {
             if (steps.Count > 0)
             {
-                testNode.Properties.Add(new StandardOutputProperty(Describe(e.Definition, steps, problems)));
+                testNode.Properties.Add(new StandardOutputProperty(Describe(e.Definition, steps, problems, e.Outcome.Decisive)));
             }
 
             return Publish(testNode);
@@ -101,7 +101,7 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
         _ => new SkippedTestNodeStateProperty(outcome.Reason ?? "skipped"),
     };
 
-    private static string Describe(ScenarioDefinition definition, List<StepResult> steps, Dictionary<StepResult, List<string>> problems)
+    private static string Describe(ScenarioDefinition definition, List<StepResult> steps, Dictionary<StepResult, List<string>> problems, StepResult? decisive)
     {
         var labels = StepNumbering.Compute(definition);
         var builder = new StringBuilder();
@@ -109,6 +109,10 @@ internal sealed class ScenarioMtpReportSink : RunEventSink
         {
             builder.Append(StepNumbering.Format(labels, step.Node, step.DisplayName));
             builder.Append(" [").Append(Outcome(step)).AppendLine("]");
+            if (!ReferenceEquals(step, decisive) && step.Exception is { } error)
+            {
+                builder.Append("  ").AppendLine(error.ToString());
+            }
             foreach (var line in StepReporting.OutputLines(step).Concat(problems.GetValueOrDefault(step) ?? []))
             {
                 builder.Append("  ").AppendLine(line);

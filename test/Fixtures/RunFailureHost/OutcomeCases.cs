@@ -17,6 +17,11 @@ internal static class OutcomeCases
         ScenarioDefinition[] scenarios = name switch
         {
             "step-failure" => [Scenario(null, Step(0, "Given a failure", body: _ => throw new InvalidOperationException("broken")))],
+            "step-and-teardown" => [Scenario(null, Step(0, "Given a failure", body: context =>
+            {
+                context.OnTeardown(Cleanup.Required, () => Task.FromException(new IOException("cleanup failed")));
+                throw new InvalidOperationException("booking failed");
+            }), Step(1, "Teardown", kind: NodeKind.Teardown))],
             "step-timeout" => [Scenario(null, Step(0, "Given a wait", body: WaitForCancellation, timeout: TimeSpan.FromMilliseconds(200)))],
             "between-steps-timeout" =>
                 [Scenario(Deadline, DeadlinePassesAfterThisStep(), Step(1, "Given the step the deadline caught", dependsOn: [0]))],
@@ -57,10 +62,10 @@ internal static class OutcomeCases
     };
 
     private static ScenarioNode Step(
-        int index, string name, int[]? dependsOn = null, Func<ScenarioContext, Task>? body = null, TimeSpan? timeout = null) => new()
+        int index, string name, int[]? dependsOn = null, Func<ScenarioContext, Task>? body = null, TimeSpan? timeout = null, NodeKind kind = NodeKind.Step) => new()
     {
         Index = index, StepId = $"step-{index}", Phase = "Given", OperationName = $"Step{index}", DisplayNameTemplate = name,
-        DependsOn = dependsOn ?? [], Timeout = timeout,
+        DependsOn = dependsOn ?? [], Timeout = timeout, Kind = kind,
         Invoke = async (_, context) =>
         {
             await (body?.Invoke(context) ?? Task.CompletedTask).ConfigureAwait(false);

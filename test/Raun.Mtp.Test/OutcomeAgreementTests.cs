@@ -17,6 +17,7 @@ public partial class OutcomeAgreementTests
 
     [Theory]
     [InlineData("step-failure", "Error", "Error", "failed", 0, TestsFailed)]
+    [InlineData("step-and-teardown", "Error,Error", "Error", "failed", 0, TestsFailed)]
     [InlineData("step-timeout", "Timeout", "Timeout", "failed", 0, TestsFailed)]
     [InlineData("between-steps-timeout", "Passed,Timeout", "Timeout", "failed", 0, TestsFailed)]
     [InlineData("disposal-fault", "Passed", "Passed", "passed", 1, TestsFailed)]
@@ -32,6 +33,12 @@ public partial class OutcomeAgreementTests
         Assert.All(runs, run =>
         {
             Assert.Equal(exitCode, run.ExitCode);
+            if (outcomeCase == "step-and-teardown")
+            {
+                var results = run.Report.GetProperty("scenarios")[0].GetProperty("steps");
+                Assert.Contains("booking failed", results[0].GetRawText());
+                Assert.Contains("cleanup failed", results[1].GetRawText());
+            }
             Assert.Equal(reported, run.Report.GetProperty("scenarios")[0].GetProperty("status").GetString());
             Assert.Equal(faults, run.Report.TryGetProperty("faults", out var listed) ? listed.GetArrayLength() : 0);
             Assert.Equal(faults > 0, run.States.ContainsKey(RaunTestFramework.RunFailureUid));
