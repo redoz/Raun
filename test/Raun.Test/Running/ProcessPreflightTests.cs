@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Raun.Model;
 using Raun.Reporting;
 using Raun.Running;
@@ -190,6 +191,46 @@ public class ProcessPreflightTests
         Assert.Equal(StepStatus.Passed, secondSession.StatusOf("preflight"));
         Assert.Equal(StepStatus.Passed, secondSession.StatusOf("step"));
         Assert.Equal(2, runs);
+    }
+
+    [Fact]
+    public async Task Owner_keeps_its_scope_through_slow_unwind_and_reports_the_late_fault()
+    {
+        using var session = new CancellationTokenSource();
+        using var provider = new ServiceCollection().AddScoped(_ => new MemoryStream()).BuildServiceProvider();
+        var entered = new TaskCompletionSource<MemoryStream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cause = new InvalidOperationException("late startup fault");
+        var attempts = 0;
+        var preflight = new ProcessPreflight(async ctx =>
+        {
+            if (Interlocked.Increment(ref attempts) > 1) return;
+            entered.SetResult(ctx.Services!.GetRequiredService<MemoryStream>());
+            await release.Task;
+            throw cause;
+        });
+        var sink = new Recorder();
+        var run = new RunLoop(() => [Scenario], services: provider, preflight: preflight.RunAsync)
+            .RunAsync(null, sink, session.Token);
+        var stream = await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await session.CancelAsync();
+        var waiter = Session(preflight);
+        try
+        {
+            // Cross the old five-second abandonment boundary while holding the delegate open.
+            await Task.Delay(TimeSpan.FromSeconds(6), TestContext.Current.CancellationToken);
+            Assert.True(stream.CanWrite);
+            Assert.False(run.IsCompleted);
+            Assert.False(waiter.IsCompleted);
+            Assert.Equal(1, attempts);
+        }
+        finally { release.SetResult(); }
+
+        await run;
+        Assert.False(stream.CanWrite);
+        Assert.Same(cause, Assert.Single(sink.Finished, e => e.Result.Node.StepId == "preflight").Result.Exception);
+        Assert.Equal(StepStatus.Passed, (await waiter).StatusOf("step"));
+        Assert.Equal(2, attempts);
     }
 
     [Fact]

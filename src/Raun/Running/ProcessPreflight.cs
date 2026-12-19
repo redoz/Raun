@@ -30,10 +30,6 @@ public sealed class ProcessPreflight
         public bool Failed => Start.IsValueCreated && (Start.Value.IsFaulted || Start.Value.IsCanceled);
     }
 
-    /// <summary>How long a cancelled session waits for the start it made to stop, so that the next
-    /// session does not start a second one beside it. Shorter than the default cancellation grace.</summary>
-    private static readonly TimeSpan UnwindBudget = TimeSpan.FromSeconds(5);
-
     /// <summary>Wraps <paramref name="preflight"/> so that every run in this process shares one start of it.</summary>
     public ProcessPreflight(Func<ScenarioContext, Task> preflight)
     {
@@ -97,7 +93,9 @@ public sealed class ProcessPreflight
 
             if (started)
             {
-                await WaitForOwnStartAsync(current.Start.Value, context.CancellationToken).ConfigureAwait(false);
+                // This session owns the delegate's scope. Only joiners may abandon
+                // their wait; the scheduler supervises the owner's cancellation grace.
+                await current.Start.Value.ConfigureAwait(false);
                 return;
             }
 
@@ -111,19 +109,6 @@ public sealed class ProcessPreflight
             {
                 context.Log("the session that was starting preflight was cancelled; starting it again");
             }
-        }
-    }
-
-    private static async Task WaitForOwnStartAsync(Task start, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await start.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!start.IsCompleted)
-        {
-            await Task.WhenAny(start, Task.Delay(UnwindBudget, CancellationToken.None)).ConfigureAwait(false);
-            throw;
         }
     }
 
