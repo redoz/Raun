@@ -39,6 +39,7 @@ internal sealed class ScenarioParser
 
     /// <summary>Locals declared with a type other than their step's result; see <see cref="CanHold"/>.</summary>
     private readonly HashSet<ILocalSymbol> _readAsDeclared = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<ILocalSymbol> _boxedOutputs = new(SymbolEqualityComparer.Default);
 
     private readonly Dictionary<int, IReadOnlyList<ITypeSymbol>> _unionCasesByNode = [];
 
@@ -1424,6 +1425,7 @@ internal sealed class ScenarioParser
         }
 
         _readAsDeclared.Add(local);
+        if (conversion.IsBoxing) _boxedOutputs.Add(local);
         return true;
     }
 
@@ -1827,6 +1829,10 @@ internal sealed class ScenarioParser
     {
         ILocalSymbol local when _vars.TryGetValue(local, out var source)
             => source is FailedOutput ? IdentifierName(local.Name)
+                // The runtime has already boxed this result. Reading the struct
+                // first and casting it back would create a fresh box on every use.
+                : source is StepOutput output && _boxedOutputs.Contains(local)
+                    ? InputsGet(TypeSyntaxFactory.From(local.Type), output.Index)
                 : _readAsDeclared.Contains(local)
                     ? ParenthesizedExpression(CastExpression(TypeSyntaxFactory.From(local.Type), ParenthesizedExpression(Spell(source))))
                     : Spell(source),

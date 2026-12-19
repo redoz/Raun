@@ -25,6 +25,9 @@ public class PlainCSharpParityTests
     [
         new("a step's result read by later steps",
             "var x = await Given.Int(1); await Given.Say(x); await Given.Say(x + 1);"),
+        new("a boxed result keeps its identity and mutations",
+            "ICounter c = await Given.Give(new Counter()); await Given.Say(c.Next()); await Given.Say(c.Next()); await Given.Say(object.ReferenceEquals(c, c));",
+            CounterTypes),
         new("a local assigned again",
             "var x = await Given.Int(1); x = await Given.Int(x + 1); await Given.Say(x);"),
         new("a tuple group",
@@ -223,7 +226,8 @@ public class PlainCSharpParityTests
         """;
     private const string CounterTypes = """
         public struct Outer { public Counter Field; }
-        public struct Counter
+        public interface ICounter { int Next(); }
+        public struct Counter : ICounter
         {
             private int count;
             public int Next() => ++count;
