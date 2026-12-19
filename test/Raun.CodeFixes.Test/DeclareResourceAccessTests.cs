@@ -6,6 +6,27 @@ namespace Raun.CodeFixes.Test;
 
 public sealed class DeclareResourceAccessTests
 {
+    [Theory]
+    [InlineData("ResourceAttribute", "Resource")]
+    [InlineData("ResourceAttribute<T>", "Resource<int>")]
+    [InlineData("ResourceLinkAttribute<T, U>", "ResourceLink<int, int>")]
+    public async Task Foreign_lookalikes_do_not_hide_the_missing_return_action(string declaration, string usage)
+    {
+        using var host = new CodeFixTestHost(ResourceSources.Models + $$"""
+            namespace Raun { public sealed class {{declaration}} : System.Attribute { } }
+            public sealed class Steps : When
+            {
+                [return: {{usage}}]
+                public Task<Booking> Book([Read] Patient patient) => Task.FromResult(new Booking("b"));
+            }
+            """, useCore: true);
+        var actions = await host.ActionsAsync(new DeclareResourceAccessCodeFixProvider());
+        var action = Assert.Single(actions, a => a.Title == "Add [return: Created] to 'Book'");
+        var changed = await CodeFixTestHost.ApplyChangingAsync(action, host.Document);
+        await CodeFixTestHost.AssertCompilesAsync(changed);
+        await CodeFixTestHost.AssertAnalyzerCleanAsync(changed);
+    }
+
     private static CodeFixTestHost Host(string parameters, string returnAttribute = "[return: Created]", string fileName = "Steps.cs")
         => new(ResourceSources.Models + $$"""
             public sealed class Steps : When

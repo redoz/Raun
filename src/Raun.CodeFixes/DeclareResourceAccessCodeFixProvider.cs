@@ -117,23 +117,13 @@ public sealed class DeclareResourceAccessCodeFixProvider : CodeFixProvider
         if (node is MethodDeclarationSyntax methodSyntax && methodSyntax.Identifier.Span.IntersectsWith(span)
             && model.GetDeclaredSymbol(methodSyntax, cancellationToken) is { } returning
             && ResourceCodeModel.TryGetReturn(model.Compilation, returning, out _)
-            && !returning.GetReturnTypeAttributes().Concat(returning.GetAttributes()).Any(a => IsResourceDeclaration(a.AttributeClass)))
+            && !returning.GetReturnTypeAttributes().Concat(returning.GetAttributes()).Any(a => ResourceCodeModel.IsResourceDeclaration(a.AttributeClass)))
             return new AccessState(root, model, methodSyntax, returning, null, null);
         return null;
     }
 
     private static bool IsBuiltin(INamedTypeSymbol type)
         => type.ContainingAssembly.Name == "Raun" && type.ContainingNamespace.ToDisplayString() == "Raun";
-
-    // Any action or link, valid or not, is a declaration RAUN009 does not flag; never add a second one.
-    private static bool IsResourceDeclaration(INamedTypeSymbol? type)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-            if (current.ContainingNamespace?.ToDisplayString() == "Raun"
-                && (current.Name == "ResourceAttribute" || current is { Name: "ResourceLinkAttribute", Arity: 2 }))
-                return true;
-        return false;
-    }
 
     private static int ValidOn(INamedTypeSymbol type)
     {

@@ -23,6 +23,10 @@ public static class ResourceCodeModel
 {
     private static readonly ConditionalWeakTable<Compilation, ResourceMappingDiscovery> Mappings = new();
 
+    /// <summary>Recognizes action and link declarations, even before validating their arguments.</summary>
+    public static bool IsResourceDeclaration(INamedTypeSymbol? type)
+        => ResourceDefinitionReader.IsAction(type) || ResourceDefinitionReader.LinkBase(type) is not null;
+
     /// <summary>Gets one normalized input action. Competing or malformed declarations return Invalid.</summary>
     public static ResourceActionBindingStatus GetParameterAction(Compilation compilation, IParameterSymbol parameter, out ResourceActionInfo? action)
     {
