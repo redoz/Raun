@@ -253,22 +253,23 @@ public sealed class RunLoop
         List<Exception> faults,
         CancellationToken cancellationToken)
     {
-        var pending = selected.Select(definition => new Candidate(definition, ContentionGate.Reduce(definition.Uses))).ToList();
+        var pending = new LinkedList<Candidate>(selected.Select(definition => new Candidate(definition, ContentionGate.Reduce(definition.Uses))));
         var running = new Dictionary<Task<ScenarioRun>, Candidate>();
         var gate = new ContentionGate();
         var started = false;
 
         while (pending.Count > 0 || running.Count > 0)
         {
-            var i = 0;
-            while (i < pending.Count && running.Count < MaxParallelScenarios)
+            var cursor = pending.First;
+            while (cursor is { } current && running.Count < MaxParallelScenarios)
             {
                 if ((started && cancellationToken.IsCancellationRequested) || stopSignal?.IsStopRequested == true)
                 {
                     break;
                 }
 
-                var candidate = pending[i];
+                cursor = current.Next;
+                var candidate = current.Value;
                 Type? refusedBy;
                 try
                 {
@@ -278,7 +279,7 @@ public sealed class RunLoop
                 {
                     // A mis-declared resource token (no kind attribute, or a pool capacity below 1):
                     // this scenario cannot be admitted, the others can.
-                    pending.RemoveAt(i);
+                    pending.Remove(current);
                     faults.Add(new ScenarioRunException(candidate.Definition, ex));
                     continue;
                 }
@@ -287,11 +288,10 @@ public sealed class RunLoop
                 {
                     // A slot was free and the gate said no: that is contention, worth reporting.
                     candidate.Wait ??= new Wait(Stopwatch.GetTimestamp(), refusedBy);
-                    i++;
                     continue;
                 }
 
-                pending.RemoveAt(i);
+                pending.Remove(current);
                 var waited = candidate.Wait is { } wait ? Stopwatch.GetElapsedTime(wait.Since) : TimeSpan.Zero;
                 var run = RunOneAsync(candidate.Definition, bus, selector, runContext, runId, waited, candidate.Wait?.By, cancellationToken);
                 running[run] = candidate;

@@ -343,41 +343,35 @@ public class RunLoopTests
     [Fact]
     public async Task Pooled_capacity_caps_concurrent_holders_below_the_degree()
     {
-        // Degree 4, pool capacity 2. The rendezvous trips one PAST capacity (current == 3) rather
-        // than at capacity itself: tripping at capacity would let the test's own synchronization pin
-        // max at 2 even with the gate removed (every body's await would then resume synchronously
-        // and decrement before the next launch gets scheduled). Un-gated, all four bodies run and
-        // current reaches 3, tripping the breach and pushing max past 2 -> red. Gated, only two
-        // bodies ever run at once, current never reaches 3, breach never trips, and the fallback
-        // delay is what releases each pair instead -> green, and the fallback keeps this from hanging.
-        var current = 0;
-        var max = 0;
-        var sync = new object();
-        var breach = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // An unrelated fifth scenario marks the end of the first admission pass.
+        // No holder can finish before that marker, even if the gate is bypassed.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pair = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = 0;
 
         async Task<object?> Body(IStepInputs _, ScenarioContext __)
         {
-            lock (sync)
-            {
-                current++;
-                max = Math.Max(max, current);
-                if (current == 3) { breach.TrySetResult(); }
-            }
-
-            await Task.WhenAny(breach.Task, Task.Delay(TimeSpan.FromMilliseconds(250)));
-            lock (sync) { current--; }
+            if (Interlocked.Increment(ref entered) == 2) pair.SetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(20));
             return null;
         }
 
+        var marker = Definition("marker", "Marker", Node(0, "marker", "marker", invoke: async (_, _) =>
+        {
+            try { await pair.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+            finally { release.SetResult(); }
+            return null;
+        }));
         var definitions = Enumerable.Range(0, 4)
             .Select(i => Definition($"m{i}", $"M{i}", [Shared<PooledSmtp>()], Node(0, "x", "x", invoke: Body)))
+            .Append(marker)
             .ToArray();
 
         var sink = new RecordingSink();
-        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 4 }).RunAsync(selector: null, sink, CancellationToken.None);
+        await new RunLoop(() => definitions, new() { MaxParallelScenarios = 5 }).RunAsync(selector: null, sink, CancellationToken.None);
 
-        Assert.Equal(2, max);
-        Assert.Equal(4, sink.PassedUids.Count());
+        Assert.Equal(["m0", "m1", "marker", "m2", "m3"], sink.Events.OfType<ScenarioStarted>().Select(e => e.Definition.ScenarioId));
+        Assert.Equal(5, sink.PassedUids.Count());
     }
 
     [Fact]
