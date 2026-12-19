@@ -23,9 +23,18 @@ public abstract class Phase
     /// </summary>
     /// <exception cref="InvalidOperationException">No step is running on this flow.</exception>
 #pragma warning disable CA1822 // An instance member on purpose: a step reads this.Context next to this.World.
-    protected ScenarioContext Context => ScenarioContext.Current
-        ?? throw new InvalidOperationException(
-            "Context is only available while a step runs; this code ran outside one.");
+    protected ScenarioContext Context
+    {
+        get
+        {
+            var context = ScenarioContext.Current;
+            if (context is null)
+            {
+                throw new InvalidOperationException("Context is only available while a step runs; this code ran outside one.");
+            }
+            return context;
+        }
+    }
 #pragma warning restore CA1822
 
     /// <summary>
@@ -37,9 +46,18 @@ public abstract class Phase
         where T : Phase
         => Scope.Steps<T>();
 
-    private protected IScenarioScope Scope => _scope
-        ?? throw new InvalidOperationException(
-            $"{GetType().Name} was not created by Raun. Step classes are created per scenario; reach them through a phase property such as Given.");
+    private protected IScenarioScope Scope
+    {
+        get
+        {
+            if (_scope is null)
+            {
+                throw new InvalidOperationException(
+                    $"{GetType().Name} was not created by Raun. Step classes are created per scenario; reach them through a phase property such as Given.");
+            }
+            return _scope;
+        }
+    }
 
     [EditorBrowsable(EditorBrowsableState.Never)]
     internal virtual void Bind(IScenarioScope scope) => _scope = scope;

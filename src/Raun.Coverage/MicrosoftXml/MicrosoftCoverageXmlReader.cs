@@ -78,5 +78,12 @@ internal static class MicrosoftCoverageXmlReader
             ? number : throw new InvalidDataException("Invalid coverage source position.");
 
     private static string Required(XElement element, string name)
-        => element.Attribute(name)?.Value ?? throw new InvalidDataException("Missing coverage attribute: " + name);
+    {
+        var attribute = element.Attribute(name);
+        if (attribute is null)
+        {
+            throw new InvalidDataException("Missing coverage attribute: " + name);
+        }
+        return attribute.Value;
+    }
 }

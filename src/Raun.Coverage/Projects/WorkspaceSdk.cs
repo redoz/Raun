@@ -20,8 +20,11 @@ internal static class WorkspaceSdk
                 DiscoveryTypes = DiscoveryType.DotNetSdk,
                 WorkingDirectory = workingDirectory,
             }).ToArray();
-            var instance = instances.FirstOrDefault()
-                ?? throw new InvalidOperationException("No compatible .NET SDK was found for the source solution.");
+            var instance = instances.FirstOrDefault();
+            if (instance is null)
+            {
+                throw new InvalidOperationException("No compatible .NET SDK was found for the source solution.");
+            }
             MSBuildLocator.RegisterInstance(instance);
             _version = instance.Version;
             return _version;

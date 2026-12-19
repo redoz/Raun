@@ -154,7 +154,13 @@ internal sealed record ParseOutcome
     public EquatableArray<ScenarioDiagnostic> Diagnostics { get; }
 
     public static ParseOutcome Lowered(ParsedScenario scenario)
-        => new(scenario ?? throw new System.ArgumentNullException(nameof(scenario)), EquatableArray<ScenarioDiagnostic>.Empty);
+    {
+        if (scenario is null)
+        {
+            throw new System.ArgumentNullException(nameof(scenario));
+        }
+        return new(scenario, EquatableArray<ScenarioDiagnostic>.Empty);
+    }
 
     public static ParseOutcome Refused(EquatableArray<ScenarioDiagnostic> diagnostics)
         => diagnostics.Count > 0

@@ -33,6 +33,10 @@ public sealed class CoverageEnvironmentProbeTests
         {
             directory = directory.Parent;
         }
-        return directory?.FullName ?? throw new InvalidOperationException("Repository not found.");
+        if (directory is null)
+        {
+            throw new InvalidOperationException("Repository not found.");
+        }
+        return directory.FullName;
     }
 }

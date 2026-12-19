@@ -84,8 +84,11 @@ internal static class Snapshot
                 + "test projects must build with DeterministicSourcePaths=false (see Directory.Build.targets).");
         }
 
-        var sourceDirectory = Path.GetDirectoryName(sourceFile)
-            ?? throw new InvalidOperationException($"Could not take a directory from '{sourceFile}'.");
+        var sourceDirectory = Path.GetDirectoryName(sourceFile);
+        if (sourceDirectory is null)
+        {
+            throw new InvalidOperationException($"Could not take a directory from '{sourceFile}'.");
+        }
         var folder = directory is null ? sourceDirectory : Path.Combine(sourceDirectory, directory);
         var name = $"{Path.GetFileNameWithoutExtension(sourceFile)}.{testName}{nameSuffix}.verified.{extension}";
         return Path.Combine(folder, name);

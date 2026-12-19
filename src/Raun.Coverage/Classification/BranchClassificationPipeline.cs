@@ -12,8 +12,17 @@ internal sealed class BranchClassificationPipeline(IBranchClassificationMiddlewa
     {
         try
         {
-            return new BranchClassificationPipeline(factories.Select(factory =>
-                factory?.Invoke() ?? throw new InvalidOperationException("A classification middleware factory returned null.")).ToArray(), null);
+            var instances = new List<IBranchClassificationMiddleware>(factories.Count);
+            foreach (var factory in factories)
+            {
+                var instance = factory?.Invoke();
+                if (instance is null)
+                {
+                    throw new InvalidOperationException("A classification middleware factory returned null.");
+                }
+                instances.Add(instance);
+            }
+            return new BranchClassificationPipeline(instances.ToArray(), null);
         }
         catch (Exception error)
         {

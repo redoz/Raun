@@ -31,8 +31,11 @@ internal static partial class HtmlReportTemplate
 
     private static string Read(string name)
     {
-        using var stream = typeof(HtmlReportTemplate).Assembly.GetManifestResourceStream(ResourcePrefix + name)
-            ?? throw new InvalidOperationException($"Embedded report file '{name}' not found.");
+        using var stream = typeof(HtmlReportTemplate).Assembly.GetManifestResourceStream(ResourcePrefix + name);
+        if (stream is null)
+        {
+            throw new InvalidOperationException($"Embedded report file '{name}' not found.");
+        }
         using var reader = new StreamReader(stream);
         // A browser turns CRLF into LF before it hashes a script, so hash and write LF.
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);

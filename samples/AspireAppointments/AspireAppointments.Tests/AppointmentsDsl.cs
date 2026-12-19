@@ -21,8 +21,11 @@ public sealed class AppointmentsWorld : IScenarioWorld<AppointmentsWorld>
     public static ValueTask<AppointmentsWorld> CreateAsync(ScenarioContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var services = context.Services
-            ?? throw new InvalidOperationException("The appointments suite runs through RaunAspire, which provides its services.");
+        var services = context.Services;
+        if (services is null)
+        {
+            throw new InvalidOperationException("The appointments suite runs through RaunAspire, which provides its services.");
+        }
         return ValueTask.FromResult(new AppointmentsWorld(services.GetRequiredService<AppointmentsApi>()));
     }
 }
@@ -57,8 +60,11 @@ public sealed class AppointmentsWhen : When<AppointmentsWorld>
             throw new InvalidOperationException($"booking failed: {response.StatusCode}");
         }
 
-        var created = await response.Content.ReadFromJsonAsync<AppointmentDto>()
-            ?? throw new InvalidOperationException("booking returned no body");
+        var created = await response.Content.ReadFromJsonAsync<AppointmentDto>();
+        if (created is null)
+        {
+            throw new InvalidOperationException("booking returned no body");
+        }
 
         Context.Log($"Booked {created}.");
         return created;

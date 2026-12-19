@@ -42,7 +42,13 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
     {
         var repo = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(repo.FullName, "Raun.slnx")))
-            repo = repo.Parent ?? throw new InvalidOperationException("Cannot find repository root.");
+        {
+            repo = repo.Parent;
+            if (repo is null)
+            {
+                throw new InvalidOperationException("Cannot find repository root.");
+            }
+        }
         return repo.FullName;
     }
 
@@ -73,7 +79,11 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
         var props = XDocument.Load(Path.Combine(FindRepository(), "src", "Raun", "buildTransitive", "Raun.props"));
         var floor = System.Version.Parse(props.Descendants().Single(e => e.Name.LocalName == "RaunMinimumSdkVersion").Value);
         var start = new ProcessStartInfo("dotnet", "--list-sdks") { RedirectStandardOutput = true, UseShellExecute = false };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet.");
+        using var process = Process.Start(start);
+        if (process is null)
+        {
+            throw new InvalidOperationException("Could not start dotnet.");
+        }
         var installed = process.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => line.Split(' ')[0])
             .Where(sdk => !sdk.Contains('-', StringComparison.Ordinal))
@@ -359,7 +369,11 @@ public sealed partial class PackageConsumer : Raun.IResource<PackageConsumer>
         {
             start.Environment.Remove(inherited);
         }
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet.");
+        using var process = Process.Start(start);
+        if (process is null)
+        {
+            throw new InvalidOperationException("Could not start dotnet.");
+        }
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);

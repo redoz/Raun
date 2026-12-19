@@ -46,9 +46,15 @@ public static class RaunAspire
         CoverageSourceProjects? hosted = null;
 
         var services = new ServiceCollection();
-        services.AddSingleton(_ => host.Application
-            ?? throw new InvalidOperationException(
-                "The Aspire application is not available: preflight has not run."));
+        services.AddSingleton(_ =>
+        {
+            var application = host.Application;
+            if (application is null)
+            {
+                throw new InvalidOperationException("The Aspire application is not available: preflight has not run.");
+            }
+            return application;
+        });
         options.ApplyServices(services);
 
         // Disposed by the host, together with the application.
@@ -63,8 +69,14 @@ public static class RaunAspire
                     hosted = builder.GetCoverageSourceProjects();
                 },
                 services: provider,
-                preflight: ctx => host.StartAsync(
-                    hosted ?? throw new InvalidOperationException("Preflight ran before the test application was configured."), ctx),
+                preflight: ctx =>
+                {
+                    if (hosted is null)
+                    {
+                        throw new InvalidOperationException("Preflight ran before the test application was configured.");
+                    }
+                    return host.StartAsync(hosted, ctx);
+                },
                 sessionPreflight: options.SessionPreflightCallback),
             provider,
             Console.Error).ConfigureAwait(false);
@@ -84,10 +96,14 @@ public static class ScenarioContextAspireExtensions
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        return context.Services?.GetService<DistributedApplication>()
-            ?? throw new InvalidOperationException(
+        var application = context.Services?.GetService<DistributedApplication>();
+        if (application is null)
+        {
+            throw new InvalidOperationException(
                 "No DistributedApplication is registered. Start the run with "
                 + "RaunAspire.RunAsync<TAppHost>(args, ...) from your own Program.cs "
                 + "(and set <RaunGenerateProgram>false</RaunGenerateProgram>).");
+        }
+        return application;
     }
 }

@@ -57,9 +57,11 @@ internal sealed class HtmlReportModelBuilder(HtmlReportSourceOptions? sourceOpti
 
     public void OnStepFinished(ScenarioDefinition definition, StepResult result)
     {
-        var acc = Find(definition.ScenarioId)
-                  ?? throw new InvalidOperationException(
-                      $"StepFinished for '{definition.ScenarioId}' before its ScenarioStarted.");
+        var acc = Find(definition.ScenarioId);
+        if (acc is null)
+        {
+            throw new InvalidOperationException($"StepFinished for '{definition.ScenarioId}' before its ScenarioStarted.");
+        }
         acc.Add(result);
     }
 

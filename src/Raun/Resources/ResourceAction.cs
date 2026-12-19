@@ -20,8 +20,14 @@ public sealed class ResourceAction
 
     /// <summary>Get one declared relationship role by its exact name.</summary>
     public RelationshipDefinition GetRelationship(string propertyName)
-        => Relationships.FirstOrDefault(property => property.Name == propertyName)
-            ?? throw new ArgumentException("No relationship role has that name.", nameof(propertyName));
+    {
+        var relationship = Relationships.FirstOrDefault(property => property.Name == propertyName);
+        if (relationship is null)
+        {
+            throw new ArgumentException("No relationship role has that name.", nameof(propertyName));
+        }
+        return relationship;
+    }
 
     /// <summary>Gets action metadata without creating the attribute.</summary>
     public static ResourceAction For<TAttribute>() where TAttribute : ResourceAttribute => For(typeof(TAttribute));

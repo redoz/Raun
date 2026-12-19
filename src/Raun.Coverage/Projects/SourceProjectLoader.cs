@@ -240,7 +240,11 @@ internal static class SourceProjectLoader
         start.ArgumentList.Add("-property:Configuration=" + configuration);
         start.ArgumentList.Add("-getItem:ProjectReference");
         if (targetFramework is not null) { start.ArgumentList.Add("-property:TargetFramework=" + targetFramework); }
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not evaluate source project properties.");
+        using var process = Process.Start(start);
+        if (process is null)
+        {
+            throw new InvalidOperationException("Could not evaluate source project properties.");
+        }
         var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var error = process.StandardError.ReadToEndAsync(cancellationToken);
         try

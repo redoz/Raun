@@ -2,6 +2,9 @@ root = true
 
 [*.cs]
 
+# Keep null checks and exception paths separate from value expressions.
+csharp_style_throw_expression = false
+
 # --- Analyzer rules deliberately turned off, repo-wide ---
 
 # CA1716: the DSL phase types (Given/When/Then) and IStepInputs.Get read as natural language in a

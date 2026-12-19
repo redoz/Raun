@@ -63,8 +63,11 @@ public static class ScenarioScope
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var world = await TWorld.CreateAsync(context).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"{typeof(TWorld).Name}.CreateAsync returned null.");
+        var world = await TWorld.CreateAsync(context).ConfigureAwait(false);
+        if (world is null)
+        {
+            throw new InvalidOperationException($"{typeof(TWorld).Name}.CreateAsync returned null.");
+        }
 
         switch (world)
         {

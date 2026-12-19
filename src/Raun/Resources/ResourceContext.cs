@@ -69,8 +69,11 @@ public sealed class ResourceContext
             var elementType = type.IsArray ? type.GetElementType() : sequence?.GenericTypeArguments[0];
             foreach (var item in values)
             {
-                var value = item ?? throw new ArgumentException("A resource collection cannot contain null.", nameof(resource));
-                yield return (elementType ?? value.GetType(), value);
+                if (item is null)
+                {
+                    throw new ArgumentException("A resource collection cannot contain null.", nameof(resource));
+                }
+                yield return (elementType ?? item.GetType(), item);
             }
         }
         else { yield return (type, resource); }
