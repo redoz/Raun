@@ -47,7 +47,9 @@ internal static class MicrosoftCoverageXmlReader
                 };
                 ranges.Add(new CoverageRange(source, start, end, hit));
             }
-            result.Add(new CoverageModule(Required(module, "id"), Required(module, "name"), ranges));
+            // Retain the module name so analysis can explain which output couldn't
+            // be verified without discarding unrelated modules from the report.
+            result.Add(new CoverageModule((string?)module.Attribute("id") ?? "", Required(module, "name"), ranges));
         }
         return new CoverageObservations(result) { Diagnostics = diagnostics };
     }

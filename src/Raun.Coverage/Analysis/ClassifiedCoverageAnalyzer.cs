@@ -80,14 +80,9 @@ public static class ClassifiedCoverageAnalyzer
                 matchingModules = [.. matchingModules.Select(module => module with { Methods = methods })];
             }
             var evidence = new CoverageEvidence(matchingModules);
-            if (matchingModules.Length == 0 && candidates.Length > 0)
+            if (matchingModules.Length < candidates.Length)
             {
-                var problem = identity.Problem ?? (candidates.Any(module => module.Id.Length != identity.Id!.Length || !module.Id.All(Uri.IsHexDigit))
-                    ? $"missing or invalid collector identity for {project.OutputPath}" : null);
-                warnings.Add(problem is not null
-                    ? $"{project.Name}: cannot verify build identity: {problem}. Every outcome in it is unknown."
-                    : $"{project.Name}: the tests ran another build than the one in {Path.GetDirectoryName(project.OutputPath)}, so every outcome in it is unknown."
-                    + " Build it again, and start the tests from the solution they belong to.");
+                warnings.Add(IdentityWarning(project, identity, candidates, matchingModules.Length));
             }
             foreach (var branch in BranchInventoryBuilder.Build(project.Compilation, scope, cancellationToken))
             {
@@ -110,6 +105,24 @@ public static class ClassifiedCoverageAnalyzer
     }
 
     internal sealed record CoverageAnalysis(ReportCoverage Report, IReadOnlyList<string> Warnings);
+
+    private static string IdentityWarning(SourceProject project, (string? Id, string? Problem) identity, CoverageModule[] candidates, int matched)
+    {
+        if (identity.Problem is { } problem)
+        {
+            return $"{project.Name}: cannot verify build identity: {problem}. Every outcome in it is unknown.";
+        }
+
+        var excluded = candidates.Length - matched;
+        var invalid = candidates.Count(module => module.Id.Length != identity.Id!.Length || !module.Id.All(Uri.IsHexDigit));
+        var causes = new List<string>();
+        if (invalid < excluded) causes.Add($"the tests ran another build than the one in {Path.GetDirectoryName(project.OutputPath)}");
+        if (invalid > 0) causes.Add($"missing or invalid collector identity for {project.OutputPath}");
+        var reason = string.Join("; ", causes);
+        return matched == 0
+            ? $"{project.Name}: {reason}. Every outcome in it is unknown."
+            : $"{project.Name}: excluded {excluded} of {candidates.Length} observations: {reason}. Only matching observations contribute.";
+    }
 
     internal static ReportCoverageBranchPaths? SummarizeBranchPaths(CoverageObservations observations)
     {

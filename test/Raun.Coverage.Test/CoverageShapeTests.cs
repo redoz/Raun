@@ -45,6 +45,9 @@ public sealed partial class CoverageShapeTests
         Assert.DoesNotContain(compilation.GetDiagnostics(token), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var inventory = BranchInventoryBuilder.Build(compilation, new CollectorScope(), token)
             .ToLookup(branch => (branch.Syntax.SyntaxTree, branch.Descriptor.Location.StartLinePosition.Line));
+        var unmarked = inventory.Where(group => !ShapeMarker().IsMatch(group.Key.SyntaxTree.GetText(token).Lines[group.Key.Line].ToString()))
+            .Select(group => $"{group.Key.SyntaxTree.FilePath}:{group.Key.Line + 1} ({group.Count()})");
+        Assert.Empty(unmarked);
         var runs = modules.Select(module => new CoverageEvidence([module])).ToArray();
         var expressions = new List<InventoryBranch>();
         foreach (var tree in trees)

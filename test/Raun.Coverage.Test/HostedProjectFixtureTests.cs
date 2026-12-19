@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using Raun.Coverage.MicrosoftXml;
 using Raun.Coverage.Projects;
 using Xunit;
 
@@ -86,6 +87,16 @@ public sealed class HostedProjectFixtureTests
         Assert.Contains("invalid metadata", await Warning());
         File.Copy(Path.ChangeExtension(assembly, ".pdb"), pdb, true);
         Assert.StartsWith("Linked: the tests ran another build than the one in " + Path.GetDirectoryName(output), await Warning(), StringComparison.Ordinal);
+        File.WriteAllText(coverage, "<results><modules><module name='Linked.dll' /></modules></results>");
+        var absentId = await Warning();
+        Assert.Contains("missing or invalid collector identity", absentId);
+        Assert.Contains(output, absentId);
+        var valid = ModuleIdentity.Read(output).Id;
+        File.WriteAllText(coverage, $"<results><modules><module id='{valid}' name='Linked.dll' /><module id='{new string('0', 40)}' name='Linked.dll' /></modules></results>");
+        var mixed = await Warning();
+        Assert.Contains("another build", mixed);
+        Assert.Contains("excluded 1 of 2", mixed);
+        Assert.DoesNotContain("every outcome", mixed, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<string> Names(SourceProjectLoadResult loaded)
