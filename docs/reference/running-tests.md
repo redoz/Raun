@@ -89,6 +89,8 @@ With Aspire, the same settings are on `aspire.Run`, as in `aspire.Run.MaxParalle
 Raun does not redact. The report contains logs, attachments, errors, and a JSON snapshot of every object used as a resource, so use synthetic
 test data or treat the file as confidential. `--report-html-no-snapshots` leaves the snapshots out.
 [Snapshot rules](resources.md#choosing-what-a-snapshot-captures) limit them per type. Neither changes logs, attachments, titles, or keys.
+CI logs and test-result artifacts can also contain exception messages and stack traces, including
+secondary cleanup failures, even when HTML reporting is off.
 A step's log keeps its first and last 256 K characters in the report; a marker shows where lines are missing.
 Select a resource reference to highlight its uses; click outside the matrix or press Esc to clear the selection.
 The IDE reports each step as a test. Selecting a step runs its dependencies, branch conditions, merge sources, and cleanup, but no later steps.

@@ -1394,7 +1394,8 @@ internal sealed class ScenarioParser
     /// or the nullable form of a value type. A numeric or user-defined conversion (<c>double d =
     /// await AnInt()</c>) would need code to run at the declaration, and none does. A local accepted
     /// with a type other than the step's own is read through a cast (<see cref="_readAsDeclared"/>),
-    /// so overload resolution and inference see what the author wrote.
+    /// except that boxed results are read directly as the declared type to preserve object identity.
+    /// In both cases overload resolution and inference see what the author wrote.
     /// </summary>
     private bool CanHold(ILocalSymbol local, ITypeSymbol? produced, SyntaxNode step)
     {
