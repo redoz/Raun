@@ -4,13 +4,13 @@
     "net10.0": {
       "Aspire.Hosting.Testing": {
         "type": "Direct",
-        "requested": "[17.0.1, )",
-        "resolved": "17.0.1",
-        "contentHash": "3bw5MxitwN+r9qLD/qPyw7dKTp1NAwal6gAouQQC/mw+7/1UdQvRCANNWBljaxQZMXf4WMTRc9egyFYCxHq2LQ==",
+        "requested": "[17.0.2, )",
+        "resolved": "17.0.2",
+        "contentHash": "2W2jNmizSt4z89+68ocXfYmAKETCDfztPSGjSfh6tboC8StC1LtveZKbOjfxt9PAi0WDa3GtR/OIPQdPEG3AWQ==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
-          "Aspire.Hosting": "17.0.1",
-          "Aspire.Hosting.AppHost": "17.0.1",
+          "Aspire.Hosting": "17.0.2",
+          "Aspire.Hosting.AppHost": "17.0.2",
           "Google.Protobuf": "3.36.1",
           "Grpc.AspNetCore": "2.83.0",
           "Grpc.Net.ClientFactory": "2.83.0",
@@ -53,8 +53,8 @@
       },
       "Aspire.Hosting": {
         "type": "Transitive",
-        "resolved": "17.0.1",
-        "contentHash": "g6VwTAGkMrq2fY4OIKihxLz7mGpmdhNZa3EH35W3exwECXEc02xdK9myV7furN+nCJK6xZMImDGsCazXaOBSwg==",
+        "resolved": "17.0.2",
+        "contentHash": "vmQe+EiHLXlGOE99gzJApgR/Z6XrZNq4hFiMAkRvFPlkDRVnCpal/ENHrHP7bL8+eXrqYC6MSNzdAl4hsrEJHA==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
           "Google.Protobuf": "3.36.1",
@@ -746,26 +746,26 @@
       "raun": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )"
         }
       },
       "raun.mtp": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
           "Microsoft.Testing.Platform": "[2.5.3, )",
           "Raun": "[1.0.0, )"
         }
       },
       "Aspire.Hosting.AppHost": {
         "type": "CentralTransitive",
-        "requested": "[17.0.1, )",
-        "resolved": "17.0.1",
-        "contentHash": "swP9aLwDJ3EIHZbCl8C11sj6ERFNXkWQ07dO6ogidcZd+vu+0GUDdifT90FXv5a4hRNWR+SGJq+DdwPE89Zq3Q==",
+        "requested": "[17.0.2, )",
+        "resolved": "17.0.2",
+        "contentHash": "AWsfrM9rmWuErYmfoY33I4XODExAAvzmJUfLiuCQMa+N5KiKBQ2QlpYVf01LU0kB5klhGgpEfUpgNJIii2svgg==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
-          "Aspire.Hosting": "17.0.1",
+          "Aspire.Hosting": "17.0.2",
           "Google.Protobuf": "3.36.1",
           "Grpc.AspNetCore": "2.83.0",
           "Grpc.Net.ClientFactory": "2.83.0",
@@ -799,7 +799,7 @@
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "10.0.15",
         "contentHash": "7DUIgHeJpBs1RG0hYwWDOImXP03+uPrV5KtyUPxrZsiWadlg95aYijNKCZ2j2UmufQAmN6XEQfx4B/J6TuE7lg==",
         "dependencies": {
@@ -808,19 +808,19 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "KczR2nV7ooeimtZxAawPht/FJUHnX+uoWy7y4pba+iaRQBwUM2NwtiqZg+/FpZDHUf2RkkzveGkhMTWDNzmDUA=="
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "kKh8j78Ec09QGH5Vp82pHxlPIa6U1svZPpGDdKSLK9/3sj02Ot93CDLGZQe8rX8T0ga8dGmD4cOJM302qwMzxw=="
       },
       "Microsoft.Extensions.FileSystemGlobbing": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "10.0.15",
         "contentHash": "2Vc8lDEufnkNpp/8Q3mP77Hz2BnPhuKzj9MiMTINiRJ23gCudPewm3yQdxvBbWpZZw68PxQ61CZMo0rS/WwDAg=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "10.0.15",
         "contentHash": "Vya6t+hqCLeoZsbsJo5FzrEoOTK7syIeuaxLl3F8QagD3sXVxAQgmVEq5+jaA4gQ4yreg27fZ8gJH96bWtxoBQ==",
         "dependencies": {
@@ -831,11 +831,11 @@
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "s5xzXGWqqlmmThMnQ1rnmL7QLwbluB2JqX9NaK8C9HPuHzN7kfmiddTRbwts5rQssATkh2B18RrofjeUD8g14A==",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "DBqfxE5p/mFWbrJECJHtSUL5PYVjcdFabCdhiolUiMAUNGAI56m2yxKKcpXvWczgNk0YECquO9lC5kh1T9nzig==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.15"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16"
         }
       },
       "Microsoft.NET.StringTools": {
@@ -885,13 +885,13 @@
     "net11.0": {
       "Aspire.Hosting.Testing": {
         "type": "Direct",
-        "requested": "[17.0.1, )",
-        "resolved": "17.0.1",
-        "contentHash": "3bw5MxitwN+r9qLD/qPyw7dKTp1NAwal6gAouQQC/mw+7/1UdQvRCANNWBljaxQZMXf4WMTRc9egyFYCxHq2LQ==",
+        "requested": "[17.0.2, )",
+        "resolved": "17.0.2",
+        "contentHash": "2W2jNmizSt4z89+68ocXfYmAKETCDfztPSGjSfh6tboC8StC1LtveZKbOjfxt9PAi0WDa3GtR/OIPQdPEG3AWQ==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
-          "Aspire.Hosting": "17.0.1",
-          "Aspire.Hosting.AppHost": "17.0.1",
+          "Aspire.Hosting": "17.0.2",
+          "Aspire.Hosting.AppHost": "17.0.2",
           "Google.Protobuf": "3.36.1",
           "Grpc.AspNetCore": "2.83.0",
           "Grpc.Net.ClientFactory": "2.83.0",
@@ -928,8 +928,8 @@
       },
       "Aspire.Hosting": {
         "type": "Transitive",
-        "resolved": "17.0.1",
-        "contentHash": "g6VwTAGkMrq2fY4OIKihxLz7mGpmdhNZa3EH35W3exwECXEc02xdK9myV7furN+nCJK6xZMImDGsCazXaOBSwg==",
+        "resolved": "17.0.2",
+        "contentHash": "vmQe+EiHLXlGOE99gzJApgR/Z6XrZNq4hFiMAkRvFPlkDRVnCpal/ENHrHP7bL8+eXrqYC6MSNzdAl4hsrEJHA==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
           "Google.Protobuf": "3.36.1",
@@ -1495,12 +1495,12 @@
       },
       "Aspire.Hosting.AppHost": {
         "type": "CentralTransitive",
-        "requested": "[17.0.1, )",
-        "resolved": "17.0.1",
-        "contentHash": "swP9aLwDJ3EIHZbCl8C11sj6ERFNXkWQ07dO6ogidcZd+vu+0GUDdifT90FXv5a4hRNWR+SGJq+DdwPE89Zq3Q==",
+        "requested": "[17.0.2, )",
+        "resolved": "17.0.2",
+        "contentHash": "AWsfrM9rmWuErYmfoY33I4XODExAAvzmJUfLiuCQMa+N5KiKBQ2QlpYVf01LU0kB5klhGgpEfUpgNJIii2svgg==",
         "dependencies": {
           "AspNetCore.HealthChecks.Uris": "9.0.0",
-          "Aspire.Hosting": "17.0.1",
+          "Aspire.Hosting": "17.0.2",
           "Google.Protobuf": "3.36.1",
           "Grpc.AspNetCore": "2.83.0",
           "Grpc.Net.ClientFactory": "2.83.0",
@@ -1528,19 +1528,19 @@
       },
       "Microsoft.Extensions.DependencyInjection": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "11.0.0",
         "contentHash": "KygQMITBDDPXw7+AAgdwQvVAaTXuDsc1iCAuvhO73ERxKX+d92cdbgZmpoYF7DIUq2hfs/yO2KD87uIreRy3MA=="
       },
       "Microsoft.Extensions.FileSystemGlobbing": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "11.0.0",
         "contentHash": "Ycwu/y22NK/ZyJpaFRJc4FB88mjOnsttk2AVHaKgEeShq0vodXZ4FJErpMM2Jju3r3t/2VYWrcHuIxj3ZT/aow=="
       },
       "Microsoft.Extensions.Logging": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
+        "requested": "[10.0.16, )",
         "resolved": "11.0.0",
         "contentHash": "zsse8MOgo0bj2KAEsSkg9WtNAfZbHbTlGeqfhy5PGozomM3zQM0XzumSQzQ0451IWNSJWLqYaSIQEpCi2j1sCA==",
         "dependencies": {
